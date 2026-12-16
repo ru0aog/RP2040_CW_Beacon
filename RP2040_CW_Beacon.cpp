@@ -291,14 +291,22 @@ static void st_tx_stop() {
   rt.is_transmitting = false;  
   wd_suspend(WD_CH_TX);  
   
-  if (rt.last_tx_stop_reason == TX_STOP_OK) {  
-    diag_event(EV_TX_FINISH, (uint8_t)s_tx_task);  
-  } else {  
-    diag_event(EV_TX_ABORT, rt.last_tx_stop_reason);  
-    diag_count_tx_abort();  
-    // Потерянный бэкенд → попытка отката на резервный  
-    if (rt.last_tx_stop_reason == TX_STOP_VFO_ERROR) vfo_fallback();  
-  }  
+  if (rt.last_tx_stop_reason == TX_STOP_OK) {    
+    diag_event(EV_TX_FINISH, (uint8_t)s_tx_task);    
+    // Отметка конца TX — точка отсчёта паузы для S-задач (interval_sec).    
+    // Только при штатном финишe: после ABORT задача перезапустится    
+    // на следующей минуте — повтор после сбоя, а не молчание до паузы.    
+    uint16_t y; uint8_t mo, d, h, mi, sec, wd;    
+    if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {    
+      scheduler_note_tx_end((uint32_t)h * 3600UL +    
+                            (uint32_t)mi * 60UL + sec);    
+    }    
+  } else {    
+    diag_event(EV_TX_ABORT, rt.last_tx_stop_reason);    
+    diag_count_tx_abort();    
+    // Потерянный бэкенд → попытка отката на резервный    
+    if (rt.last_tx_stop_reason == TX_STOP_VFO_ERROR) vfo_fallback();    
+  }
   s_tx_task = -1;        
   s_tx_loop = false;                 // одноразовый режим: стоп снимает loop        
   g_tx_freq_override = 0;            // и принудительная частота        

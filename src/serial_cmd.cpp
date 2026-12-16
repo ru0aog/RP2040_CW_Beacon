@@ -220,22 +220,27 @@ static void sched_days_str(uint8_t mask, char* out, size_t n) {
   
 static void cmd_sched() {    
   const TaskItem* t = scheduler_tasks();    
-  Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));    
-  Serial.println(F("| N   | мода | дни       |   окно      | мин | частота   | парам |"));    
-  Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));    
-  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {    
-    if (!t[i].active) continue;    
-    char days[24];    
-    sched_days_str(t[i].days, days, sizeof(days));    
-    Serial.printf("| %3u | %-4s | %-9s | %02u:%02u-%02u:%02u | %3u | %9lu | %5u |\r\n",    
-      i, sched_mode_name(t[i].mode), days,    
-      t[i].start_hour, t[i].start_min,    
-      t[i].end_hour,   t[i].end_min,    
-      (unsigned)t[i].interval_min,    
-      (unsigned long)t[i].freq_hz,    
-      (unsigned)t[i].param);    
-  }    
-  Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));    
+  Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));      
+  Serial.println(F("| N   | мода | дни       |   окно      | инт | частота   | парам |"));      
+  Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));      
+  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {      
+    if (!t[i].active) continue;      
+    char days[24];      
+    sched_days_str(t[i].days, days, sizeof(days));      
+    char ivl[8];      
+    if (t[i].interval_sec)      
+      snprintf(ivl, sizeof(ivl), "S%u", (unsigned)t[i].interval_sec);  // пауза от конца TX, сек    
+    else      
+      snprintf(ivl, sizeof(ivl), "%u", (unsigned)t[i].interval_min);   // сетка, мин    
+    Serial.printf("| %3u | %-4s | %-9s | %02u:%02u-%02u:%02u | %3s | %9lu | %5u |\r\n",      
+      i, sched_mode_name(t[i].mode), days,      
+      t[i].start_hour, t[i].start_min,      
+      t[i].end_hour,   t[i].end_min,      
+      ivl,      
+      (unsigned long)t[i].freq_hz,      
+      (unsigned)t[i].param);      
+  }      
+  Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));
   int32_t next = scheduler_next_start_minute();  
   if (next < 0) {  
     Serial.println(F("след. старт: нет активных задач"));  

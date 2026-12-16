@@ -23,7 +23,8 @@ struct TaskItem {
                             // 0 = каждый день  
   uint8_t  start_hour, start_min;   // начало окна  
   uint8_t  end_hour,   end_min;     // конец окна (включительно)  
-  uint16_t interval_min;    // период внутри окна; 0 = разовая в start  
+  uint16_t interval_min;    // период внутри окна; 0 = разовая в start
+  uint16_t interval_sec;    // пауза от конца TX, сек; 0 = режим сетки (interval_min)
   uint32_t freq_hz;         // частота передачи  
 };  
   
@@ -45,9 +46,14 @@ TaskItem* scheduler_tasks();
 //   - просроченные события пропускаются.  
 int8_t scheduler_check();  
   
-// Ближайший старт любой активной задачи — минуты от полуночи,  
-// -1 если задач нет. Для расчёта длительности сна.  
-int32_t scheduler_next_start_minute();  
+// Ближайший старт любой активной задачи — минуты от полуночи,    
+// -1 если задач нет. Для расчёта длительности сна.    
+int32_t scheduler_next_start_minute();    
+  
+// Отметка конца передачи — вызывается из st_tx_stop() при TX_FINISH.    
+// now_min — минуты суток (как в scheduler_check). Нужен для режима    
+// «пауза от конца TX» (interval_sec > 0).    
+void scheduler_note_tx_end(uint32_t now_sec);   // секунды суток (0..86399)
   
 // Отладочная печать расписания.  
 void scheduler_print();  

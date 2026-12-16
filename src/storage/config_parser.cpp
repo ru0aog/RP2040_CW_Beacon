@@ -162,7 +162,8 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
 //   ПАРАМ     — опционально: для RSID — код моды (напр. 39 = RTTY-45)    
 //   ДНИ       — 1,3,5 или DAILY  
 //   СТАРТ/СТОП— ЧЧ:ММ (окно включительно)  
-//   ИНТЕРВАЛ  — минуты, 0 = разовая  
+//   ИНТЕРВАЛ  — минуты по сетке от СТАРТ (0 = разовая);  
+//               Sxx — пауза xx секунд от конца предыдущей TX («активный» режим)
 //   ЧАСТОТА   — Гц  
 // ----------------------------------------------------------------------------  
 bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {    
@@ -201,8 +202,15 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     it->days   = parse_days(f[1]);    
     parse_hm(f[2], &it->start_hour, &it->start_min);    
     parse_hm(f[3], &it->end_hour,   &it->end_min);    
-    it->interval_min = (uint16_t)constrain(f[4].toInt(), 0, 1440);    
-    it->freq_hz      = (uint32_t)f[5].toInt();    
+    // ИНТЕРВАЛ: "Sxx" — пауза xx сек от конца TX; число — минуты по сетке  
+    if (f[4].charAt(0) == 'S' || f[4].charAt(0) == 's') {  
+      it->interval_sec = (uint16_t)constrain(f[4].substring(1).toInt(), 1, 65535);  
+      it->interval_min = 0;  
+    } else {  
+      it->interval_min = (uint16_t)constrain(f[4].toInt(), 0, 1440);  
+      it->interval_sec = 0;  
+    }  
+    it->freq_hz      = (uint32_t)f[5].toInt();
     it->param        = (nf > 6) ? (uint16_t)f[6].toInt() : 0;  // код RSID и пр.    
   }  
   return true;  
@@ -243,9 +251,12 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
 void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {    
   *out_len = put_str(buf,    
     "; Расписание передач\r\n"    
-    "; [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ_МИН,ЧАСТОТА_ГЦ[,ПАРАМ]\r\n"      
-    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | RSID(код в ПАРАМ, напр. 39=RTTY-45) | OFF\r\n"
-    "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"
+    "; [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ,ЧАСТОТА_ГЦ[,ПАРАМ]\r\n"        
+    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | RSID(код в ПАРАМ, напр. 39=RTTY-45) | OFF\r\n"  
+    "; ИНТЕРВАЛ: минуты — сетка от СТАРТ (ленивый маяк);\r\n"  
+    ";           Sxx — пауза xx сек от конца предыдущей TX (активный маяк)\r\n"  
+    "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"  
+    ";          [TASK_01]=JTTY,DAILY,00:00,23:59,S300,3600000\r\n"  
     "; OFF в поле МОДА — задача выключена (парсер пропускает)\r\n"  
     "[CALL]=N0CALL\r\n"      
     "[QTH]=XX00XX\r\n"      

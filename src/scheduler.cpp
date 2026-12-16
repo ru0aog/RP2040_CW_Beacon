@@ -13,12 +13,17 @@ static TaskItem s_tasks[MAX_SCHEDULE_TASKS];
 // Последняя минута суток, когда задача уже срабатывала (защита от повторов  
 // внутри одной минуты). -1 = не срабатывала.  
 static int16_t s_last_fired[MAX_SCHEDULE_TASKS];  
-  
+
+// Конец последней TX — секунды суток (0..86399). -1 = ещё не было TX.    
+// Общий для всех задач: пауза считается от конца ЛЮБОЙ передачи.    
+static int32_t s_last_tx_end_s = -1;   
+
 // ----------------------------------------------------------------------------  
-void scheduler_init() {  
-  memset(s_tasks, 0, sizeof(s_tasks));  
-  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) s_last_fired[i] = -1;  
-}  
+void scheduler_init() {    
+  memset(s_tasks, 0, sizeof(s_tasks));    
+  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) s_last_fired[i] = -1;    
+  s_last_tx_end_s = -1;    
+} 
   
 TaskItem* scheduler_tasks() { return s_tasks; }  
   
@@ -40,15 +45,23 @@ static bool in_window(const TaskItem* t, uint16_t now_min) {
 // Интервал отсчитывается от начала окна: start + k*interval <= now < start+(k+1)*interval.  
 // Срабатывание — в первую минуту каждого интервала.  
 // ----------------------------------------------------------------------------  
-static bool due_now(const TaskItem* t, uint16_t now_min) {  
-  uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;  
-  
-  // Смещение внутри окна с учётом перехода через полночь  
-  uint16_t off = (now_min >= s) ? (now_min - s) : (now_min + 1440 - s);  
-  
-  if (t->interval_min == 0) return (off == 0);   // разовая — ровно в start  
-  return (off % t->interval_min) == 0;  
-}  
+static bool due_now(const TaskItem* t, uint32_t now_sec) {    
+  // Режим «активный маяк»: пауза interval_sec от конца предыдущей TX    
+  if (t->interval_sec > 0) {    
+    if (s_last_tx_end_s < 0) return true;        // первая TX — сразу в окне    
+    uint32_t d = (now_sec >= (uint32_t)s_last_tx_end_s)    
+               ? (now_sec - (uint32_t)s_last_tx_end_s)    
+               : (now_sec + 86400UL - (uint32_t)s_last_tx_end_s);    
+    return d >= t->interval_sec;    
+  }    
+    
+  // Режим «ленивый маяк»: сетка минут от начала окна    
+  uint16_t now_min = (uint16_t)(now_sec / 60);    
+  uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;    
+  uint16_t off = (now_min >= s) ? (now_min - s) : (now_min + 1440 - s);    
+  if (t->interval_min == 0) return (off == 0);   // разовая — ровно в start    
+  return (off % t->interval_min) == 0;    
+}    
   
 // ----------------------------------------------------------------------------  
 int8_t scheduler_check() {  
@@ -58,17 +71,18 @@ int8_t scheduler_check() {
   uint16_t y; uint8_t mo, d, h, mi, se, wd;  
   if (!rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd)) return -1;  
   
-  uint16_t now_min = (uint16_t)h * 60 + mi;  
-  
-  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {  
+  uint16_t now_min = (uint16_t)h * 60 + mi;    
+  uint32_t now_sec = (uint32_t)h * 3600UL + (uint32_t)mi * 60UL + se;    
+    
+  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {
     TaskItem* t = &s_tasks[i];  
     if (!t->active) continue;  
   
     // Маска дней: 0 = каждый день; иначе бит wd (1..7)  
     if (t->days != 0 && !(t->days & (1 << wd))) continue;  
   
-    if (!in_window(t, now_min)) continue;  
-    if (!due_now(t, now_min))   continue;  
+    if (!in_window(t, now_min)) continue;    
+    if (!due_now(t, now_sec))   continue;
   
     // Одна минута — одно срабатывание (защита от повторного входа)  
     if (s_last_fired[i] == (int16_t)now_min) continue;  
@@ -78,7 +92,11 @@ int8_t scheduler_check() {
   }  
   return -1;  
 }  
-  
+
+void scheduler_note_tx_end(uint32_t now_sec) {    
+  s_last_tx_end_s = (int32_t)(now_sec % 86400UL);    
+}    
+
 // ----------------------------------------------------------------------------  
 int32_t scheduler_next_start_minute() {  
   if (!rt.rtc_time_valid) return -1;  
@@ -93,8 +111,29 @@ int32_t scheduler_next_start_minute() {
     if (!t->active) continue;  
     if (t->days != 0 && !(t->days & (1 << wd))) continue;  
   
-    uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;    
-    uint16_t e = (uint16_t)t->end_hour   * 60 + t->end_min;    
+    uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;      
+    uint16_t e = (uint16_t)t->end_hour   * 60 + t->end_min;      
+  
+    // Режим «пауза»: следующий старт = конец последней TX + interval_sec.    
+    // TX ещё не было → старт сразу при входе в окно → ближайший = сейчас.    
+    if (t->interval_sec > 0) {    
+      int32_t cand;    
+      if (s_last_tx_end_s < 0) {    
+        cand = (int32_t)now_min;                       // «уже пора»    
+      } else {      
+        uint32_t nxt = (uint32_t)s_last_tx_end_s + t->interval_sec;      
+        cand = (int32_t)(nxt / 60UL);                  // минуты суток (+сутки)      
+        // Если пауза истекает вне окна — реальный старт не раньше    
+        // ближайшего открытия окна (сегодня или завтра)    
+        uint16_t cand_min = (uint16_t)(cand % 1440);    
+        if (!in_window(t, cand_min)) {    
+          int32_t ws = (s > now_min) ? (int32_t)s : (int32_t)s + 1440;    
+          if (ws > cand) cand = ws;    
+        }    
+      }      
+      if (best < 0 || cand < best) best = cand;    
+      continue;    
+    }  
   
     // Смещение now внутри окна (как в due_now, с учётом полночи)    
     uint16_t off = (now_min >= s) ? (now_min - s) : (now_min + 1440 - s);    
