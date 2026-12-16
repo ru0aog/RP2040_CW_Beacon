@@ -37,6 +37,7 @@
 #include "src/vfo/vfo_dds.h"      // vfo_dds_poll — дизер clk_gpout.div, Core 1
 #include "src/vfo/vfo_pdds.h"     // vfo_pdds_poll — MASH-дизер sm.clkdiv, Core 1
 #include "hardware/watchdog.h"    // watchdog_hw->scratch — маркер OCTEST    
+#include "tusb.h"   // tud_disconnect  
 
 extern bool report_generate_save(uint32_t t0, uint32_t t1, int16_t thr, bool auto_rpt);    
 // ----------------------------------------------------------------------------  
@@ -93,11 +94,11 @@ static void st_idle() {
   // 3. Климатический замер    
 
   // 4. Конфигурация с ПК — применить и закоммитить во Flash    
-  if (rt.config_pending) {    
-    s_idle_enter_ms = 0;    
-    beacon_set_state(ST_CONFIG_UPDATE);    
-    return;    
-  }  
+  if (rt.config_pending || flash_store_pending()) {      
+    s_idle_enter_ms = 0;      
+    beacon_set_state(ST_CONFIG_UPDATE);      
+    return;      
+  }
   // 5. Авто-отчёт: раз в сутки после 15:00 UTC, за последние 24 часа.  
   //    Порог — hw_cfg.report_thr_x10 (ключ REPORT_THR в SET.TXT, дефолт 0).  
   //    Без верхней границы окна: если в 15:00 шёл TX — сгенерируется  
@@ -158,11 +159,12 @@ static void st_config_update() {
   if (new_topo != active_topology) {    
     msg_printf("[CFG] PIN_FREQ_OUT=%d: смена движка DDS, перезагрузка\n",    
                (int)hw_cfg.pin_freq_out);    
-    Serial.flush();             // дать CDC донести сообщение до хоста    
-    delay(500);                 // и USB-диску завершить ответ хосту    
-    watchdog_reboot(0, 0, 0);   // не возвращается    
-  }    
-  
+    Serial.flush();             // дать CDC донести сообщение до хоста
+    tud_disconnect();   // штатный detach — хост сразу видит отвал
+    delay(500);                 // и USB-диску завершить ответ хосту
+    watchdog_reboot(0, 0, 0);   // не возвращается
+  }
+
   beacon_set_state(ST_IDLE);    
 }    
   

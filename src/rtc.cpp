@@ -5,7 +5,9 @@
 #include "rtc.h"    
 #include "diagnostics.h"    
 #include "beacon_state.h"    
-#include "board_init.h"        // device_DS — шина/пины/адрес из DEVICES.TBL    
+#include "board_init.h"        // device_DS — шина/пины/адрес из DEVICES.TBL
+#include "storage/flash_store.h"  // HwPassport — сохранение epoch внутреннего RTC
+
 #include <pico/stdlib.h>    
 #include <hardware/rtc.h>    
 #include <pico/util/datetime.h>    
@@ -17,6 +19,21 @@ static RtcStatus s_st   = { RTC_NONE, false, false, false };
 static uint32_t  s_last_poll_ms = 0;  
 #define RTC_POLL_INTERVAL_MS  30000UL  
   
+// Дефолтное время внутреннего RTC при отсутствии внешнего модуля:    
+// маяк без DS3231/DS1307 стартует с этой даты — расписание работает,    
+// TIME_INVALID не блокирует передачи.    
+#define RTC_DEF_YEAR   2026    
+#define RTC_DEF_MON    1    
+#define RTC_DEF_DAY    1    
+#define RTC_DEF_HOUR   0    
+#define RTC_DEF_MIN    0    
+#define RTC_DEF_SEC    0    
+#define RTC_DEF_WDAY   4     // 01.01.2026 — четверг (1=Пн..7=Вс)   
+
+static uint32_t  s_last_save_ms = 0;    
+#define RTC_SAVE_INTERVAL_MS  (10UL * 60UL * 1000UL)  // epoch -> паспорт раз в 10 мин    
+#define RTC_DEFAULT_EPOCH     1767225600UL            // 2026-01-01 00:00:00 UTC 
+
 // ----------------------------------------------------------------------------  
 // BCD helpers  
 // ----------------------------------------------------------------------------  
@@ -162,19 +179,55 @@ void rtc_dev_init(TwoWire* pWire) {
     if (s_wire) { s_wire->begin(); s_wire->setClock(100000); }    
   }    
     
-  if (!s_wire || !rtc_ping()) {    
-    // Внешний RTC не отвечает — резерв: внутренний RTC RP2040  
-    s_st.type = RTC_INTERNAL;  
-    rtc_init();                          // Pico SDK: запуск внутреннего RTC  
-    s_st.responding = true;  
-    s_st.oscillator_status_ok = true;  
-    s_st.time_valid = false;             // время не установлено → TIME_INVALID  
-    diag_event(EV_RTC_ERROR, 2);  
-    rt.rtc_responding = true;  
-    rt.rtc_oscillator_status_ok = true;  
-    rt.rtc_time_valid = false;  
-    return;  
-  }  
+  if (!s_wire || !rtc_ping()) {      
+    // Внешний RTC не отвечает — резерв: внутренний RTC RP2040    
+    s_st.type = RTC_INTERNAL;    
+    rtc_init();                          // Pico SDK: запуск внутреннего RTC    
+    s_st.responding = true;    
+    s_st.oscillator_status_ok = true;    
+    // Политика А: часы идут, time_valid=true, расписание не заморожено.      
+    // Приоритет — сохранённый epoch из паспорта (переживает ребут),      
+    // иначе дефолтная дата. Оператор ставит точное время по SET TIME.      
+    const HwPassport* pp = flash_store_passport();      
+    if (pp && pp->rtc_epoch_saved >= RTC_DEFAULT_EPOCH) {      
+      // epoch -> datetime: грубая конверсия через days-счёт      
+      uint32_t e = pp->rtc_epoch_saved;      
+      uint32_t days = e / 86400UL;      
+      uint32_t rem  = e % 86400UL;      
+      uint16_t y = 1970;      
+      while (true) {      
+        uint16_t dy = 365 + ((y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 1 : 0);      
+        if (days < dy) break;      
+        days -= dy; y++;      
+      }      
+      static const uint8_t md[12] = {31,28,31,30,31,30,31,31,30,31,30,31};      
+      uint8_t mo = 1;      
+      while (true) {      
+        uint8_t dm = md[mo - 1];      
+        if (mo == 2 && (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0))) dm = 29;      
+        if (days < dm) break;      
+        days -= dm; mo++;      
+      }      
+      uint8_t wd = (uint8_t)(((e / 86400UL) + 4) % 7);   // 01.01.1970 = четверг      
+      if (wd == 0) wd = 7;      
+      rtc_set_datetime(y, mo, (uint8_t)(days + 1),      
+                       (uint8_t)(rem / 3600), (uint8_t)((rem % 3600) / 60),      
+                       (uint8_t)(rem % 60), wd);      
+      if (debug_flag)      
+        Serial.printf("[RTC] внутренний RTC: восстановлен epoch %lu\n",      
+                      (unsigned long)e);      
+    } else {      
+      rtc_set_datetime(RTC_DEF_YEAR, RTC_DEF_MON, RTC_DEF_DAY,      
+                       RTC_DEF_HOUR, RTC_DEF_MIN, RTC_DEF_SEC, RTC_DEF_WDAY);      
+    }      
+    diag_event(EV_RTC_ERROR, 2);      
+    rt.rtc_responding = true;    
+    rt.rtc_oscillator_status_ok = true;    
+    rt.rtc_time_valid = s_st.time_valid;   // true, если SDK принял дату    
+    if (debug_flag)    
+      Serial.println(F("[RTC] внешний не найден — внутренний RTC, дефолтная дата"));    
+    return;    
+  }    
   
   s_st.responding = true;  
   s_st.type = rtc_detect();  
@@ -302,12 +355,23 @@ RtcType rtc_type()            { return s_st.type; }
 // ----------------------------------------------------------------------------  
 // Периодический контроль живости RTC  
 // ----------------------------------------------------------------------------  
-void rtc_poll() {    
-  uint32_t now = millis();    
-  if ((uint32_t)(now - s_last_poll_ms) < RTC_POLL_INTERVAL_MS) return;    
-  s_last_poll_ms = now;    
-    
-  if (s_st.type == RTC_INTERNAL) return;   // внутренний не опрашиваем    
+void rtc_poll() {      
+  uint32_t now = millis();      
+  if ((uint32_t)(now - s_last_poll_ms) < RTC_POLL_INTERVAL_MS) return;      
+  s_last_poll_ms = now;      
+      
+  if (s_st.type == RTC_INTERNAL) {      
+    // Внутренний RTC: раз в 10 мин пишем epoch в паспорт —      
+    // после ребута часы продолжатся с точки последнего сейва.      
+    if (s_st.time_valid &&      
+        (uint32_t)(now - s_last_save_ms) >= RTC_SAVE_INTERVAL_MS) {      
+      s_last_save_ms = now;      
+      HwPassport p = *flash_store_passport();      
+      p.rtc_epoch_saved = rtc_epoch();      
+      flash_store_update_passport(&p);   // коммит — через flash_store_pending()      
+    }      
+    return;   // внутренний не опрашиваем      
+  }
   if (beacon_i2c_busy()) return;           // шина у Si5351 — пинг после TX    
   
   if (!rtc_ping()) {  

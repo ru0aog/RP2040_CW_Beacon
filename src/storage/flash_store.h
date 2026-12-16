@@ -31,6 +31,8 @@ struct HwPassport {
   int32_t  xosc_corr_ppb;     // коррекция кварца, ppb (знаковая)  
   uint32_t watchdog_resets;   // накопленный счётчик сбросов по watchdog  
   uint32_t boot_count;        // счётчик загрузок  
+  uint32_t rtc_epoch_saved;   // последний сохранённый epoch внутреннего RTC    
+                              // (0 = не сохранялся; для RTC_INTERNAL)
 };  
   
 // ----------------------------------------------------------------------------  
