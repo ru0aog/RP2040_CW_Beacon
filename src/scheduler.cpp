@@ -10,9 +10,14 @@
   
 static TaskItem s_tasks[MAX_SCHEDULE_TASKS];  
   
-// Последняя минута суток, когда задача уже срабатывала (защита от повторов  
-// внутри одной минуты). -1 = не срабатывала.  
-static int16_t s_last_fired[MAX_SCHEDULE_TASKS];  
+// Последняя минута суток, когда задача уже срабатывала (защита от повторов    
+// внутри одной минуты — для сетки interval_min). -1 = не срабатывала.    
+static int16_t s_last_fired[MAX_SCHEDULE_TASKS];    
+  
+// Последняя секунда суток срабатывания S-задачи (interval_sec).    
+// Пауза от конца TX может истечь в той же минуте — поминутный    
+// s_last_fired для S-режима не подходит. -1 = не срабатывала.    
+static int32_t s_last_fired_sec[MAX_SCHEDULE_TASKS]; 
 
 // Конец последней TX — секунды суток (0..86399). -1 = ещё не было TX.    
 // Общий для всех задач: пауза считается от конца ЛЮБОЙ передачи.    
@@ -21,7 +26,10 @@ static int32_t s_last_tx_end_s = -1;
 // ----------------------------------------------------------------------------  
 void scheduler_init() {    
   memset(s_tasks, 0, sizeof(s_tasks));    
-  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) s_last_fired[i] = -1;    
+  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {    
+    s_last_fired[i]     = -1;    
+    s_last_fired_sec[i] = -1;    
+  }  
   s_last_tx_end_s = -1;    
 } 
   
@@ -84,11 +92,20 @@ int8_t scheduler_check() {
     if (!in_window(t, now_min)) continue;    
     if (!due_now(t, now_sec))   continue;
   
-    // Одна минута — одно срабатывание (защита от повторного входа)  
-    if (s_last_fired[i] == (int16_t)now_min) continue;  
-    s_last_fired[i] = (int16_t)now_min;  
-  
-    return (int8_t)i;  
+    // Защита от повторного входа между due_now и фактическим стартом TX    
+    // (is_transmitting ещё не выставлен).    
+    if (t->interval_sec > 0) {    
+      // S-режим: дедупликация по секунде — пауза может истечь    
+      // в той же минуте, что и предыдущее срабатывание    
+      if (s_last_fired_sec[i] == (int32_t)now_sec) continue;    
+      s_last_fired_sec[i] = (int32_t)now_sec;    
+    } else {    
+      // Сетка: одна минута — одно срабатывание    
+      if (s_last_fired[i] == (int16_t)now_min) continue;    
+      s_last_fired[i] = (int16_t)now_min;    
+    }    
+    
+    return (int8_t)i; 
   }  
   return -1;  
 }  
@@ -126,8 +143,10 @@ int32_t scheduler_next_start_minute() {
         cand = in_window(t, now_min) ? (int32_t)now_min        
              : (s > now_min) ? (int32_t)s : (int32_t)s + 1440;        
       } else {
-        uint32_t nxt = (uint32_t)s_last_tx_end_s + t->interval_sec;      
-        cand = (int32_t)(nxt / 60UL);                  // минуты суток (+сутки)      
+        uint32_t nxt = (uint32_t)s_last_tx_end_s + t->interval_sec;        
+        cand = (int32_t)(nxt / 60UL);                  // минуты суток (+сутки)        
+        // Пауза уже истекла → старт «сейчас», а не в прошлом  
+        if (cand < (int32_t)now_min && in_window(t, now_min)) cand = (int32_t)now_min;
         // Если пауза истекает вне окна — реальный старт не раньше    
         // ближайшего открытия окна (сегодня или завтра)    
         uint16_t cand_min = (uint16_t)(cand % 1440);    
@@ -185,7 +204,7 @@ int32_t scheduler_next_due_sec() {
   for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {    
     TaskItem* t = &s_tasks[i];    
     if (!t->active) continue;    
-    if (t->days && !(t->days & (1u << (wd - 1)))) continue;    
+    if (t->days && !(t->days & (1u << wd))) continue;
   
     uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;    
     uint16_t e = (uint16_t)t->end_hour   * 60 + t->end_min;    
@@ -203,21 +222,25 @@ int32_t scheduler_next_due_sec() {
                                       : (int32_t)(open_s + 86400UL - now_sec_d);    
         }    
       } else {    
-        uint32_t due = (uint32_t)s_last_tx_end_s + t->interval_sec;    
-        if (due <= now_sec_d) {    
+        uint32_t due = ((uint32_t)s_last_tx_end_s + t->interval_sec) % 86400UL;  
+        // elapsed — та же формула, что в due_now (с переходом через полночь)  
+        uint32_t elapsed = (now_sec_d >= (uint32_t)s_last_tx_end_s)  
+                         ? (now_sec_d - (uint32_t)s_last_tx_end_s)  
+                         : (now_sec_d + 86400UL - (uint32_t)s_last_tx_end_s);  
+        if (elapsed >= t->interval_sec) {
           cand = in_window(t, now_min) ? 0    
                  : (int32_t)(((s * 60UL) > now_sec_d)    
                              ? (s * 60UL - now_sec_d)    
                              : (s * 60UL + 86400UL - now_sec_d));    
-        } else {    
-          uint32_t delta = due - now_sec_d;    
-          // истечение паузы должно попасть в окно — иначе ждём открытия    
-          uint16_t due_min = (uint16_t)((due / 60UL) % 1440UL);    
-          cand = in_window(t, due_min) ? (int32_t)delta    
-                 : (int32_t)(((s * 60UL) > now_sec_d)    
-                             ? (s * 60UL - now_sec_d)    
-                             : (s * 60UL + 86400UL - now_sec_d));    
-        }    
+        } else {      
+          uint32_t delta = t->interval_sec - elapsed;   // wrap-безопасно  
+          // истечение паузы должно попасть в окно — иначе ждём открытия      
+          uint16_t due_min = (uint16_t)((due / 60UL) % 1440UL);      
+          cand = in_window(t, due_min) ? (int32_t)delta      
+                 : (int32_t)(((s * 60UL) > now_sec_d)      
+                             ? (s * 60UL - now_sec_d)      
+                             : (s * 60UL + 86400UL - now_sec_d));      
+        }
       }    
     } else {    
       // ---- Сетка: ближайший слот start + k*interval ----    
@@ -257,10 +280,17 @@ void scheduler_print() {
                      (t->mode == MODE_RTTY) ? "RTTY" :  
                      (t->mode == MODE_RSID) ? "RSID" :  
                      (t->mode == MODE_CW)   ? "CW"   : "?";
-    Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "    
-                  "int=%umin freq=%lu Hz param=%u\n",    
-                  i, mn, t->days,    
-                  t->start_hour, t->start_min, t->end_hour, t->end_min,    
-                  t->interval_min, (unsigned long)t->freq_hz, t->param);    
+    if (t->interval_sec)    
+      Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "      
+                    "int=S%lus freq=%lu Hz param=%u\n",      
+                    i, mn, t->days,      
+                    t->start_hour, t->start_min, t->end_hour, t->end_min,      
+                    (unsigned long)t->interval_sec, (unsigned long)t->freq_hz, t->param);      
+    else    
+      Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "      
+                    "int=%umin freq=%lu Hz param=%u\n",      
+                    i, mn, t->days,      
+                    t->start_hour, t->start_min, t->end_hour, t->end_min,      
+                    t->interval_min, (unsigned long)t->freq_hz, t->param);  
   }  
 }  
