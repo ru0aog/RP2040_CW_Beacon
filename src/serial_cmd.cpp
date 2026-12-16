@@ -769,11 +769,25 @@ static void cmd_pdds(const char* arg) {
                 (unsigned long long)pdds_current_clk_sys_hz);    
 }
 
-static void serial_cmd_exec(char* cmd) {        
-  // обрезка пробелов, верхний регистр  
-  while (*cmd == ' ') cmd++;  
-  for (char* p = cmd; *p; p++) *p = toupper(*p);  
-  if (!*cmd) return;  
+static void serial_cmd_exec(char* cmd) {          
+  // обрезка пробелов, верхний регистр    
+  while (*cmd == ' ') cmd++;    
+  for (char* p = cmd; *p; p++) *p = toupper(*p);    
+  if (!*cmd) return;    
+  
+  // Эхо команды с меткой времени: ЧЧ:ММ:СС>>КОМАНДА  
+  {  
+    uint16_t y; uint8_t mo, d, h, mi, s, wd;  
+    if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &s, &wd)) {  
+      Serial.printf("%02u:%02u:%02u>>%s\r\n", h, mi, s, cmd);  
+    } else {  
+      uint32_t up = millis() / 1000;  
+      Serial.printf("%02lu:%02lu:%02lu>>%s\r\n",  
+                    (unsigned long)(up / 3600) % 24,  
+                    (unsigned long)(up / 60) % 60,  
+                    (unsigned long)(up % 60), cmd);  
+    }  
+  }  
   
   if      (!strcmp(cmd, "HELP") || !strcmp(cmd, "?"))  cmd_help();
   else if (!strcmp(cmd, "STATS"))  cmd_status();  

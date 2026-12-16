@@ -99,22 +99,29 @@ int32_t scheduler_next_start_minute() {
     // Смещение now внутри окна (как в due_now, с учётом полночи)    
     uint16_t off = (now_min >= s) ? (now_min - s) : (now_min + 1440 - s);    
   
-    int32_t cand;    
-    if (t->interval_min == 0) {    
-      // Разовая — ровно в start: сегодня если впереди, иначе завтра    
-      cand = (s > now_min) ? (int32_t)s : (int32_t)s + 1440;    
-    } else {    
-      // Ближайшая граница интервала: start + k*interval    
-      uint16_t k = off / t->interval_min;    
-      uint32_t next = (uint32_t)s + (uint32_t)(k + 1) * t->interval_min;    
-      // Если следующая граница ещё внутри окна — она и есть срабатывание    
-      uint16_t win_len = (e >= s) ? (uint16_t)(e - s) : (uint16_t)(1440 - s + e);    
-      if (next - s <= win_len && next < 1440) {    
-        cand = (int32_t)next;    
+    // now внутри окна? (для s<=e: s<=now<=e; для окна через полночь: now>=s || now<=e)  
+    bool in_window = (s == e) ? true                            // «весь день» — как в in_window()  
+                    : (s < e) ? (now_min >= s && now_min <= e)    
+                              : (now_min >= s || now_min <= e);
+  
+    int32_t cand;  
+    if (!in_window) {  
+      // Окно ещё не началось (или уже кончилось): старт сегодня или завтра  
+      cand = (s > now_min) ? (int32_t)s : (int32_t)s + 1440;  
+    } else if (t->interval_min == 0) {  
+      cand = (int32_t)s + 1440;   // разовая в start уже прошла — завтра  
+    } else {  
+      uint16_t k = off / t->interval_min;  
+      uint32_t next = (uint32_t)s + (uint32_t)(k + 1) * t->interval_min;  
+      uint16_t win_len = (e > s) ? (uint16_t)(e - s)    
+                        : (e < s) ? (uint16_t)(1440 - s + e)    
+                        : 1440;   // s == e — «весь день»
+      if (next - s <= win_len) {    
+        cand = (int32_t)next;          // next может быть >=1440 — это «завтра», легально    
       } else {    
-        cand = (int32_t)s + 1440;   // окно исчерпано — следующий старт завтра    
-      }    
-    }    
+        cand = (int32_t)s + 1440;    
+      }
+    }
     if (best < 0 || cand < best) best = cand;  
   }  
   return best;   // минуты от полуночи сегодня; >1440 = завтра  
@@ -128,7 +135,8 @@ void scheduler_print() {
     if (!t->active) continue;  
     const char* mn = (t->mode == MODE_JTTY) ? "JTTY" :  
                      (t->mode == MODE_RTTY) ? "RTTY" :  
-                     (t->mode == MODE_RSID) ? "RSID" : "?";  
+                     (t->mode == MODE_RSID) ? "RSID" :  
+                     (t->mode == MODE_CW)   ? "CW"   : "?";
     Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "    
                   "int=%umin freq=%lu Hz param=%u\n",    
                   i, mn, t->days,    
