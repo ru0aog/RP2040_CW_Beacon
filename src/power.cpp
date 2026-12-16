@@ -9,7 +9,8 @@
 #include "scheduler.h"  
 #include "rtc.h"  
 #include "vfo/vfo.h"  
-#include "vfo/si5351_driver.h"  
+#include "vfo/si5351_driver.h"
+#include "vfo/vfo_dds.h"  
 #include "storage/config_parser.h"   // hw_cfg  
 #include "board_init.h"            // device_SI  
 #include "pico/stdlib.h"  
@@ -48,14 +49,13 @@ void power_enter_idle() {
   vfo_key(false);  
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
   
-  // 2. DDS-бэкенд: снять boost и припарковать Core 1.  
+  // 2. DDS-бэкенд: снять gpout и припарковать Core 1.  
   //    power.cpp не знает внутреннее устройство DDS — только  
   //    публичные точки vfo_dds_release()/core_sync.  
   if (vfo_active_backend() == VFO_BACKEND_DDS) {  
-    extern void vfo_1tone_release(void); // vfo_1tone.cpp  
-    vfo_1tone_release();  
+    vfo_dds_release();   // gpout off + running=false, разгон pll_sys сохраняется  
     // Core 1 остаётся в loop1() и обслуживает запросы парковки —  
-    // полного сна ядра нет, но MASH-дизер остановлен.  
+    // полного сна ядра нет, но дизер остановлен.  
   }  
   
   // 3. Датчики — обесточены между замерами (если топология позволяет)  

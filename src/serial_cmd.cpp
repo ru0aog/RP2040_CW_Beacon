@@ -640,34 +640,42 @@ static void cmd_ddsoff() {
   Serial.println(F("DDS off: gpout off, pll_usb -> 48 MHz (pll_sys 192 MHz сохраняется)"));  
 }  
 
-// PDDS <freq_hz> — одиночный тон PIO-DDS на GP19: автотюн pll_sys + MASH-дизер.  
-// PDDS OFF — стоп (SM off, pll_sys -> номинал).  
+// PDDS <freq_hz> — одиночный тон DDS на pin_freq_out: ближайшая раскладка  
+// pll_usb + clk_gpout (как DDSNEAR, но пин из конфига).  
+// PDDS OFF — стоп (gpout off, разгон pll_sys сохраняется).  
 static void cmd_pdds(const char* arg) {  
   if (!strncasecmp(arg, "OFF", 3)) {  
-    vfo_dds_operation_set(false);  
-    vfo_dds_clk_boost_exit();  
-    Serial.println(F("PDDS off: SM off, pll_sys -> номинал"));  
+    vfo_dds_release();                   // gpout off, running=false  
+    Serial.println(F("PDDS off: gpout off (pll_sys 192 MHz сохраняется)"));  
     return;  
   }  
   unsigned long f = 0;  
-  if (sscanf(arg, "%lu", &f) != 1 || f < 1000UL || f > 30000000UL) {  
-    Serial.println(F("Формат: PDDS <freq_hz 1k..30M> | PDDS OFF"));  
+  if (sscanf(arg, "%lu", &f) != 1 || f < 499UL || f > 255000000UL) {  
+    Serial.println(F("Формат: PDDS <freq_hz 500..255000000> | PDDS OFF"));  
+    return;  
+  }  
+  if (!vfo_dds_inited()) {  
+    Serial.println(F("PDDS: сначала DDSINIT — pll_usb занят clk_usb"));  
+    return;  
+  }  
+  DdsPlan p = vfo_dds_find_nearest((uint32_t)f);  
+  if (!p.valid) {  
+    Serial.println(F("PDDS: нет решения"));  
     return;  
   }  
   if (vfo_dds_running()) {  
-    vfo_dds_operation_set(false);  
+    vfo_dds_exit();                      // чистое состояние перед pll_init  
     Serial.println(F("PDDS: предыдущая генерация остановлена"));  
   }  
-  vfo_dds_init((uint32_t)f, 0.0);        // автотюн pll_sys + таблица тонов  
-  if (!vfo_dds_inited()) {  
-    Serial.println(F("PDDS: init failed (PIO занята?)"));  
+  if (!vfo_dds_tune_raw((uint8_t)hw_cfg.pin_freq_out, &p.pll)) {  
+    Serial.println(F("PDDS: tune_raw отклонил раскладку"));  
     return;  
   }  
-  vfo_dds_set_tone_instant(0);  
-  vfo_dds_operation_set(true);           // пин -> output, меандр пошёл  
-  Serial.printf("PDDS on: pin=%d f=%lu Hz clk_sys=%llu Hz (PDDS OFF для остановки)\r\n",  
-                (int)dds_pin_freq_out, f,  
-                (unsigned long long)dds_current_clk_sys_hz);  
+  Serial.printf("PDDS on: pin=%d f_req=%lu f_act=%ld Hz err=%+ld Hz %s (PDDS OFF для остановки)\r\n",  
+                (int)hw_cfg.pin_freq_out, f,  
+                (long)vfo_dds_carrier_hz(),  
+                (long)p.err_hz,  
+                p.clean ? "CLEAN" : "");  
 }  
 
 static void serial_cmd_exec(char* cmd) {        
