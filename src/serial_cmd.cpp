@@ -13,7 +13,6 @@
 #include "storage/flash_store.h"
 #include "storage/config_parser.h"
 #include "storage/log_ring.h"       // log_ring_synth, log_ring_synth_len, log_ring_count    
-#include "storage/report_store.h"   // кольцо отчётов RPT_*    
 #include "modes/mode_iface.h"       // MODE_RTTY/MODE_RSID  
 #include "vfo/vfo.h"  
 #include "vfo/si5351_driver.h"
@@ -63,13 +62,11 @@ static void cmd_help() {
   Serial.println(F("SETTIME YYYY-MM-DD HH:MM:SS DOW — установка RTC (1=Пн..7=Вс)"));  
   Serial.println(F("-- USB-диск / файлы --"));  
   Serial.println(F("FMTEST  — самотест FAT-диска, FMTABLE — размеры файлов"));  
-  Serial.println(F("FMAP    — карта flash: firmware/free/rpt/log/store"));  
+  Serial.println(F("FMAP    — карта flash: firmware/free/log/store"));
   Serial.println(F("REENUM  — пере-энумерация диска (обновить файлы у хоста)"));  
-  Serial.println(F("-- Лог и отчёты --"));  
-  Serial.println(F("SCHED — расписание задач"));
-  Serial.println(F("LOGDUMP — вывод LOG.TXT, LOGTEST [n] [t0_x10] [step_min] — тест-записи"));  
-  Serial.println(F("REPORT [нач кон] [порогx10] [SAVE] — отчёт (ALL=всё, SAVE=в файл)"));  
-  Serial.println(F("RPTLIST — список отчётов, RPTWIPE — стереть область отчётов"));  
+  Serial.println(F("-- Лог --"));    
+  Serial.println(F("SCHED — расписание задач"));  
+  Serial.println(F("LOGDUMP — вывод LOG.TXT, LOGTEST [n] [step_min] — тест-события"));
   Serial.println(F("-- DDS (топология GPOUT: pin 21/23/24/25) --"));  
   Serial.println(F("DDSINIT — вход в TX-режим: pll_sys=192 MHz, pll_usb free"));  
   Serial.println(F("DDSNEAR <freq_hz> — ближайшая частота: расчёт + запуск на pin_freq_out"));  
@@ -116,11 +113,13 @@ Serial.printf("vsel=0x%02lx (~%lu mV)\r\n",
     (unsigned long)vsel,  
     (unsigned long)(550 + 50 * vsel));   // 0x0b->1100, 0x0f->1300  
 
-uint32_t baudr = ssi_hw->baudr & 0xFFu;   // SCKDV — биты [7:0]  
-Serial.printf("clk_flash=%lu Hz (BAUDR=%lu)\r\n",  
-    (unsigned long)(baudr ? clock_get_hz(clk_sys) / baudr : 0),  
-    (unsigned long)baudr);
-}    
+uint32_t baudr = ssi_hw->baudr & 0xFFu;   // SCKDV — биты [7:0]    
+Serial.printf("clk_flash=%lu Hz (BAUDR=%lu)\r\n",    
+    (unsigned long)(baudr ? clock_get_hz(clk_sys) / baudr : 0),    
+    (unsigned long)baudr);  
+Serial.printf("log: count=%lu dropped=%lu\r\n",  
+    (unsigned long)log_ring_count(), (unsigned long)log_ring_dropped());  
+}
   
 static void cmd_fmtable() {  
   static const char* names[FM_COUNT] =  
@@ -505,107 +504,6 @@ static void cmd_cwloop(const char* args) {
 // Диспетчер  
 // ----------------------------------------------------------------------------  
 
-static void emit_ser(const char* s) { Serial.print(s); }      
-      
-// Буфер для материализации отчёта (SAVE): emit пишет и в Serial, и в буфер    
-static char    s_rpt_buf[RPT_TEXT_MAX];    
-static uint32_t s_rpt_len;    
-static void emit_ser_buf(const char* s) {    
-  Serial.print(s);    
-  uint32_t n = strlen(s);    
-  if (s_rpt_len + n < sizeof(s_rpt_buf)) {    
-    memcpy(s_rpt_buf + s_rpt_len, s, n);    
-    s_rpt_len += n;    
-    s_rpt_buf[s_rpt_len] = 0;    
-  }    
-}    
-    
-// Имя отчёта "MM-DD_TT.TXT": TT = "AA" (авто) или "00".."99" (ручной за сутки).    
-// Ручной номер — max(NN среди сегодняшних)+1, чтобы пережить ребут.    
-// name — буфер минимум 13 байт: 12 символов имени + NUL для snprintf.  
-// В report_store уйдут ровно первые 12 байт (без NUL).  
-static void rpt_make_name(char name[13], bool auto_rpt) {      
-  char d[12], t[10];      
-  log_ring_epoch_to_dt(rtc_epoch(), d, t);   // "YYYY-MM-DD", "HH:MM:SS"      
-  if (auto_rpt) {      
-    snprintf(name, 13, "%c%c-%c%c_AA.TXT", d[5], d[6], d[8], d[9]);      
-    return;      
-  }      
-  // ищем max NN среди отчётов этого дня      
-  int max_nn = -1;      
-  char nm[12]; uint32_t ep; const uint8_t* tx; uint32_t ln;      
-  for (uint8_t k = 0; report_store_get(k, nm, &ep, &tx, &ln); k++) {      
-    if (nm[0] == d[5] && nm[1] == d[6] && nm[3] == d[8] && nm[4] == d[9] &&      
-        nm[6] >= '0' && nm[6] <= '9' && nm[7] >= '0' && nm[7] <= '9') {      
-      int nn = (nm[6] - '0') * 10 + (nm[7] - '0');      
-      if (nn > max_nn) max_nn = nn;      
-    }      
-  }      
-  if (max_nn >= 99) { name[0] = 0; return; }   // лимит ручных за сутки      
-  snprintf(name, 13, "%c%c-%c%c_%02d.TXT", d[5], d[6], d[8], d[9], max_nn + 1);      
-}      
-    
-// Общая генерация+сохранение: вызывается из REPORT SAVE и авто-триггера    
-bool report_generate_save(uint32_t t0, uint32_t t1, int16_t thr, bool auto_rpt) {      
-  char name[13];      
-  rpt_make_name(name, auto_rpt);      
-  if (!name[0]) { Serial.println(F("REPORT SAVE: лимит 99 ручных отчётов/сутки")); return false; }      
-  s_rpt_len = 0;      
-  log_ring_report(t0, t1, thr, emit_ser_buf);      
-  if (!report_store_append(name, (const uint8_t*)s_rpt_buf, s_rpt_len)) {      
-    Serial.println(F("REPORT SAVE: ошибка записи во flash"));      
-    return false;      
-  }      
-  Serial.print(F("REPORT SAVE: ")); Serial.write(name, 12);   // имя без NUL    
-  Serial.printf(" (%lu байт)\r\n", (unsigned long)s_rpt_len);      
-  return true;      
-}      
-      
-// REPORT [YYYY-MM-DD HH:MM YYYY-MM-DD HH:MM] [порогx10] [SAVE] | ALL [SAVE]      
-static void cmd_report(const char* arg) {      
-  while (arg && *arg == ' ') arg++;   // срезать пробел после REPORT      
-  bool save = false;    
-  // SAVE — последнее слово (регистр уже верхний)    
-  uint32_t alen = arg ? strlen(arg) : 0;    
-  if (alen >= 4 && strcmp(arg + alen - 4, "SAVE") == 0) {    
-    save = true;    
-    alen -= 4;    
-    while (alen && arg[alen-1] == ' ') alen--;    
-  }    
-  uint32_t t1 = rtc_epoch(), t0 = t1 - 86400;        
-  int16_t thr = 0;        
-  int y,mo,d,h,mi, y2,mo2,d2,h2,mi2;        
-  int thr_x10 = 0;   // порог в десятых °C: 300 = 30.0, -50 = -5.0      
-                    // (%f в sscanf не слинкован на этой коре — только целые)      
-  if (!arg || !*arg || !alen) { /* дефолт 24ч */ }        
-  else if (strncmp(arg, "ALL", 3) == 0) { t0 = 0; t1 = UINT32_MAX; }        
-  else if (sscanf(arg, "%d-%d-%d %d:%d %d-%d-%d %d:%d %d",        
-                  &y,&mo,&d,&h,&mi, &y2,&mo2,&d2,&h2,&mi2, &thr_x10) >= 10) {        
-    t0 = lr_dt_to_epoch_pub(y,mo,d,h,mi,0);        
-    t1 = lr_dt_to_epoch_pub(y2,mo2,d2,h2,mi2,0);        
-    thr = (int16_t)thr_x10;        
-  } else {        
-    Serial.println(F("REPORT [YYYY-MM-DD HH:MM YYYY-MM-DD HH:MM] [порогx10] [SAVE] | ALL"));        
-    return;        
-  }        
-  if (save) report_generate_save(t0, t1, thr, false);    
-  else      log_ring_report(t0, t1, thr, emit_ser);        
-}        
-    
-// RPTLIST — список сохранённых отчётов    
-static void cmd_rptlist() {    
-  uint8_t n = report_store_count();    
-  Serial.printf("--- Отчёты: %u шт ---\r\n", n);    
-  char nm[12]; uint32_t ep; const uint8_t* tx; uint32_t ln;    
-  for (uint8_t k = 0; k < n; k++) {    
-    if (!report_store_get(k, nm, &ep, &tx, &ln)) break;    
-    char d[12], t[10];    
-    log_ring_epoch_to_dt(ep, d, t);    
-    Serial.print("  "); Serial.write(nm, 12);  
-    Serial.printf(" %s %s  %lu байт\r\n", d, t, (unsigned long)ln);      
-  }    
-}    
-
 static void cmd_logtest(const char* arg);   // определена ниже   
   
 
@@ -801,10 +699,6 @@ static void serial_cmd_exec(char* cmd) {
   else if (!strcmp(cmd, "FMAP"))    cmd_fmap();
   else if (!strcmp(cmd, "FMTABLE")) cmd_fmtable();  
   else if (!strcmp(cmd, "LOGDUMP")) cmd_logdump();
-  else if (strncmp(cmd, "REPORT", 6) == 0) cmd_report(cmd + 6);    
-  else if (!strcmp(cmd, "RPTLIST")) cmd_rptlist();    
-  else if (!strcmp(cmd, "RPTWIPE")) { report_store_wipe();    
-                                      Serial.println(F("область отчётов стёрта")); }    
   else if (!strncmp(cmd, "LOGTEST", 7)) {    
             const char* a = cmd + 7;    
             while (*a == ' ') a++;    
@@ -924,29 +818,24 @@ void serial_cmd_poll() {
 // Порт cli_fmap() из af_cli.cpp (RP2040_audio_dsp).    
 // ----------------------------------------------------------------------------    
   
-typedef enum {      
-    FM_FW,          // прошивка      
-    FM_FREE,        // пусто (всё 0xFF)      
-    FM_LOG_EMPTY,   // регион лога, пустой      
-    FM_LOG_DATA,    // регион лога, есть данные      
-    FM_RPT_EMPTY,   // регион отчётов, пустой      
-    FM_RPT_DATA,    // регион отчётов, есть данные      
-    FM_STORE,       // слоты flash_store (SET/TX/DEVICES/PASSPORT/LOG-obj)      
-    FM_DATA,        // данные вне известных регионов      
-} fmap_class_t;      
+typedef enum {        
+    FM_FW,          // прошивка        
+    FM_FREE,        // пусто (всё 0xFF)        
+    FM_LOG_EMPTY,   // регион лога, пустой        
+    FM_LOG_DATA,    // регион лога, есть данные        
+    FM_STORE,       // слоты flash_store (SET/TX/DEVICES/PASSPORT)        
+    FM_DATA,        // данные вне известных регионов        
+} fmap_class_t;
   
-static fmap_class_t fmap_classify(uint32_t off, bool empty) {      
-    const uint32_t store_off = PICO_FLASH_SIZE_BYTES - FS_STORE_BYTES;      
-    if (off >= store_off) return FM_STORE;      
-    if (off >= FS_LOG_FLASH_OFF &&      
-        off <  FS_LOG_FLASH_OFF + FS_LOG_FLASH_LEN)      
-        return empty ? FM_LOG_EMPTY : FM_LOG_DATA;      
-    if (off >= FS_RPT_FLASH_OFF &&      
-        off <  FS_RPT_FLASH_OFF + FS_RPT_FLASH_LEN)      
-        return empty ? FM_RPT_EMPTY : FM_RPT_DATA;      
-    if (empty) return FM_FREE;      
-    return (off < FS_RPT_FLASH_OFF) ? FM_FW : FM_DATA;      
-}      
+static fmap_class_t fmap_classify(uint32_t off, bool empty) {        
+    const uint32_t store_off = PICO_FLASH_SIZE_BYTES - FS_STORE_BYTES;        
+    if (off >= store_off) return FM_STORE;        
+    if (off >= FS_LOG_FLASH_OFF &&        
+        off <  FS_LOG_FLASH_OFF + FS_LOG_FLASH_LEN)        
+        return empty ? FM_LOG_EMPTY : FM_LOG_DATA;        
+    if (empty) return FM_FREE;        
+    return (off < FS_LOG_FLASH_OFF) ? FM_FW : FM_DATA;        
+}        
   
 static const char* fmap_name(fmap_class_t c) {    
     switch (c) {    
@@ -954,48 +843,43 @@ static const char* fmap_name(fmap_class_t c) {
         case FM_FREE:      return "free";    
         case FM_LOG_EMPTY: return "log(empty)";    
         case FM_LOG_DATA:  return "log(DATA)";      
-        case FM_RPT_EMPTY: return "rpt(empty)";      
-        case FM_RPT_DATA:  return "rpt(DATA)";      
         case FM_STORE:     return "flash_store";      
         default:           return "data?";    
     }    
 }    
 
-// LOGTEST [n] [t0_x10] [step_min] — тестовые записи в кольцевой лог.    
-//   LOGTEST 130        — как раньше: t=23.0+i/10, epoch=now (erase-ahead)    
-//   LOGTEST 40 -50 2   — 40 записей: t_clim от -5.0°C, epoch=now+i*2мин    
-//                        → эпизод "заморозков" для проверки REPORT    
-// TXLOOP → LOGTEST 5 → TXSTOP — deferred-очередь во время передачи.    
-static void cmd_logtest(const char* arg) {    
-  int n = 1, t0_x10 = 230, step_min = 0;    
-  if (arg && *arg) sscanf(arg, "%d %d %d", &n, &t0_x10, &step_min);    
-  if (n <= 0) n = 1;    
-  if (n > 200) n = 200;   // защита от случайного "LOGTEST 99999"    
-  if (step_min < 0) step_min = 0;    
-    
-  uint32_t ep0 = rtc_epoch();    
-  uint32_t queued = 0, written = 0, failed = 0;    
-  for (int i = 0; i < n; i++) {    
-    bool ok = log_ring_append_at(    
-      ep0 + (uint32_t)i * (uint32_t)step_min * 60UL,  // 0 → rtc_epoch() внутри    
-      (int16_t)(t0_x10 + 20 + i),    // t_cpu: t0+2.0+i — видно, что тестовые    
-      (int16_t)(t0_x10 + 10 + i),    // t_rtc: t0+1.0+i    
-      (int16_t)(t0_x10 + i),         // t_clim: t0+i — профиль эпизода    
-      (uint16_t)(10000 + i),         // press: 1000.0+i    
-      (uint16_t)(200 + i));          // humid: 20.0+i    
-    if (ok) {    
-      if (rt.is_transmitting) queued++; else written++;    
-    } else failed++;    
-    if ((i & 0x1F) == 0x1F) delay(1);   // не душить loop на больших n    
-  }    
-  Serial.printf("LOGTEST: запрошено=%lu записано=%lu в_очередь=%lu ошибок=%lu\r\n",  
-                (unsigned long)n, (unsigned long)written,  
-                (unsigned long)queued, (unsigned long)failed);  
-  Serial.printf("  кольцо: записей=%lu seq_next=%lu synth=%lu байт\r\n",  
-                (unsigned long)log_ring_count(),  
-                (unsigned long)log_ring_seq_next(),  
-                (unsigned long)log_ring_synth_len());  
-}  
+// LOGTEST [n] [step_min] — тестовые события в кольцевой журнал.      
+//   LOGTEST 10      — 10 событий EV_SELFTEST_OK, epoch=now      
+//   LOGTEST 40 2    — 40 событий, epoch=now+i*2мин (проверка сортировки/скана)      
+// TXLOOP → LOGTEST 5 → TXSTOP — deferred-очередь во время передачи.      
+static void cmd_logtest(const char* arg) {      
+  int n = 1, step_min = 0;      
+  if (arg && *arg) sscanf(arg, "%d %d", &n, &step_min);      
+  if (n <= 0) n = 1;      
+  if (n > 200) n = 200;   // защита от случайного "LOGTEST 99999"      
+  if (step_min < 0) step_min = 0;      
+      
+  uint32_t ep0 = rtc_epoch();      
+  uint32_t queued = 0, written = 0, failed = 0;      
+  for (int i = 0; i < n; i++) {      
+    bool ok = log_ring_append_ev_at(      
+      EV_SELFTEST_OK, (uint8_t)(i & 0xFF),           // event + arg=номер      
+      (uint32_t)i,                                    // aux — порядковый      
+      ep0 + (uint32_t)i * (uint32_t)step_min * 60UL); // 0 → rtc_epoch() внутри      
+    if (ok) {      
+      if (rt.is_transmitting) queued++; else written++;      
+    } else failed++;      
+    if ((i & 0x1F) == 0x1F) delay(1);   // не душить loop на больших n      
+  }      
+  Serial.printf("LOGTEST: запрошено=%lu записано=%lu в_очередь=%lu ошибок=%lu\r\n",    
+                (unsigned long)n, (unsigned long)written,    
+                (unsigned long)queued, (unsigned long)failed);    
+  Serial.printf("  кольцо: записей=%lu seq_next=%lu synth=%lu байт dropped=%lu\r\n",    
+                (unsigned long)log_ring_count(),    
+                (unsigned long)log_ring_seq_next(),    
+                (unsigned long)log_ring_synth_len(),  
+                (unsigned long)log_ring_dropped());    
+}
 
 static void cmd_fmap(void) {    
     const uint32_t FSZ  = PICO_FLASH_SIZE_BYTES;    
@@ -1022,7 +906,7 @@ static void cmd_fmap(void) {
             for (uint32_t i = 0; i < SEC / 4; i++)    
                 if (w[i] != 0xFFFFFFFFu) { empty = false; break; }    
             cls = fmap_classify(off, empty);      
-            if (!empty && off < FS_RPT_FLASH_OFF) fw_end = off + SEC;   // прошивка — только до окна отчётов  
+            if (!empty && off < FS_LOG_FLASH_OFF) fw_end = off + SEC;   // прошивка — только до окна лога
         }    
         if (s == NSEC || cls != run_cls) {    
             if (run_cls != (fmap_class_t)-1)    
@@ -1035,7 +919,7 @@ static void cmd_fmap(void) {
         }    
         if ((s & 0x3F) == 0) Serial.flush();    
     }    
-    Serial.printf("# fmap: firmware end ~0x%06lx, free before rpt ~%lu KB\n",      
-                  (unsigned long)fw_end,      
-                  (unsigned long)((FS_RPT_FLASH_OFF - fw_end) / 1024));      
+    Serial.printf("# fmap: firmware end ~0x%06lx, free before log ~%lu KB\n",        
+                  (unsigned long)fw_end,        
+                  (unsigned long)((FS_LOG_FLASH_OFF - fw_end) / 1024));
 }

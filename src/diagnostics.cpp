@@ -5,7 +5,9 @@
   
 #include "diagnostics.h"  
 #include "hardware/watchdog.h"  
-  
+#include "rtc.h"                    // rtc_epoch — метка времени события    
+#include "storage/log_ring.h"       // log_ring_append_ev — журнал во Flash 
+
 // Внешний флаг отладки из SET.TXT (config.h / config_parser)  
 extern bool debug_flag;  
   
@@ -61,23 +63,28 @@ void diag_init() {
   }  
 }  
   
-void diag_event(uint8_t event, uint8_t arg) {  
-  if (event >= EV_COUNT) return;  
-  
-  DiagRecord* rec = &s_log[s_log_head];  
-  rec->uptime_s = millis() / 1000UL;  
-  rec->event    = event;  
-  rec->arg      = arg;  
-  
-  s_log_head = (s_log_head + 1) % DIAG_LOG_SIZE;  
-  if (s_log_count < DIAG_LOG_SIZE) s_log_count++;  
-  
-  if (debug_flag) {  
-    Serial.printf("[DIAG %8lus] %s arg=%u\n",  
-                  (unsigned long)rec->uptime_s,  
-                  s_event_names[event], (unsigned)arg);  
-  }  
-}  
+void diag_event(uint8_t event, uint8_t arg) {    
+  if (event >= EV_COUNT) return;    
+    
+  DiagRecord* rec = &s_log[s_log_head];    
+  rec->uptime_s = millis() / 1000UL;    
+  rec->event    = event;    
+  rec->arg      = arg;    
+    
+  s_log_head = (s_log_head + 1) % DIAG_LOG_SIZE;    
+  if (s_log_count < DIAG_LOG_SIZE) s_log_count++;    
+    
+  // Журнал во Flash: aux = uptime_s. До log_ring_init() — no-op    
+  // (s_inited=false внутри append_ev). Рекурсия EV_FLASH_ERROR    
+  // разорвана флагом s_lr_busy в log_ring.cpp.    
+  log_ring_append_ev(event, arg, rec->uptime_s);    
+    
+  if (debug_flag) {    
+    Serial.printf("[DIAG %8lus] %s arg=%u\n",    
+                  (unsigned long)rec->uptime_s,    
+                  s_event_names[event], (unsigned)arg);    
+  }    
+}    
   
 // Насыщающийся инкремент — счётчик не переполняется  
 static void sat_inc(uint8_t* c) { if (*c < 0xFF) (*c)++; }  

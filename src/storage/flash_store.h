@@ -96,9 +96,11 @@ void flash_store_update_passport(const HwPassport* p); // ставит FREQ_PASS
 #define FS_SLOTS           8u             // слотов на каждый тип объекта    
 #define FS_STORE_BYTES     (FOBJ_COUNT * FS_SLOTS * FS_SECTOR_SIZE)   // 4×8×4КБ = 128 КБ    
   
-// Окно отчётов: 256 КБ в свободной области после прошивки (лог не трогаем)  
-#define FS_RPT_FLASH_OFF   0x100000u                          // 1 МБ — с запасом под рост firmware  
-#define FS_RPT_FLASH_LEN   (256u * 1024u)                     // 0x100000..0x13FFFF  
+// Свободная область после прошивки: от ~1 МБ до окна лога.    
+// Раньше — окно отчётов RPT_* (удалено). Граница нужна cmd_fmap    
+// для оценки «свободно перед логом»; при росте firmware сдвинуть вверх.    
+#define FS_FREE_FLASH_OFF  0x100000u                          // 1 МБ — с запасом под рост firmware    
+#define FS_FREE_FLASH_LEN  (FS_LOG_FLASH_OFF - FS_FREE_FLASH_OFF) 
   
 // Окно лога: без изменений  
 #define FS_LOG_FLASH_LEN   (512u * 1024u)  
