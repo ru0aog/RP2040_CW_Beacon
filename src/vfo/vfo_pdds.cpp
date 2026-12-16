@@ -662,7 +662,7 @@ static void pdds_rebuild_tone_table(uint64_t base_mhz, uint64_t step_mhz) {
 // ----------------------------------------------------------------------------  
 // Инициализация: автотюн pll_sys + PIO SM на hw_cfg.pin_freq_out + сетка  
 // ----------------------------------------------------------------------------  
-void vfo_pdds_init(unsigned long base_freq_hz, double step_hz) {  
+bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz) {
     pdds_inited = false;  
     bool parked = core_sync_park_core1(0);  
   
@@ -693,18 +693,22 @@ void vfo_pdds_init(unsigned long base_freq_hz, double step_hz) {
   
     pdds_set_clk_sys(target_pll, selected_vsel);  
   
-    if (!pdds_pio_loaded) {  
-        int off = pio_add_program(pdds_pio, &pdds_pio_square_program);  
-        if (off < 0) {  
-            if (parked) core_sync_unpark_core1();  
-            return;  
+    if (!pdds_pio_loaded) {    
+        int off = pio_add_program(pdds_pio, &pdds_pio_square_program);    
+        if (off < 0) {    
+            if (parked) core_sync_unpark_core1();    
+            return false;    
         }  
         pdds_pio_offset = (unsigned int)off;  
         pdds_pio_loaded = true;  
     }  
-    if (pdds_sm < 0) {  
-        pdds_sm = pio_claim_unused_sm(pdds_pio, true);  
-    }  
+    if (pdds_sm < 0) {    
+        pdds_sm = pio_claim_unused_sm(pdds_pio, false);    
+        if (pdds_sm < 0) {    
+            if (parked) core_sync_unpark_core1();    
+            return false;    
+        }    
+    }
     pio_sm_config c = pio_get_default_sm_config();  
     sm_config_set_wrap(&c, pdds_pio_offset + 0, pdds_pio_offset + 1);  
     sm_config_set_set_pins(&c, pin, 1);  
@@ -723,6 +727,7 @@ void vfo_pdds_init(unsigned long base_freq_hz, double step_hz) {
     pdds_tone_changed = true;  
     pdds_inited = true;  
     if (parked) core_sync_unpark_core1();  
+    return true;
 }  
   
 // ----------------------------------------------------------------------------  
@@ -868,25 +873,25 @@ static bool pdds_eng_init(void) {
 static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones) {  
     uint32_t base_hz = (uint32_t)(base_mHz / 1000ULL);  
     double step_hz   = (double)step_mHz / 1000.0;  
-    vfo_pdds_init(base_hz, step_hz);  
+    bool ok = vfo_pdds_init(base_hz, step_hz);  
     Serial.printf("[PDDS] init: base=%lu step=%lu inited=%u clk_sys=%llu\n",  
-                  (unsigned long)base_hz, (unsigned long)step_hz,  
-                  (unsigned)pdds_inited,  
-                  (unsigned long long)pdds_current_clk_sys_hz);  
-    for (uint8_t i = 0; i < ntones && i < PDDS_TONES_COUNT; i++) {  
-        const PddsToneParams& t = pdds_tones[i];  
-        Serial.printf("[PDDS] tone%u: int=%u frac=%u step=%lu swing=%lu Hz/frac\n",  
-                      i, (unsigned)t.pio_int, (unsigned)t.pio_frac,  
-                      (unsigned long)t.dds_step,  
-                      (unsigned long)pdds_dither_swing_hz(i));  
-    }  
-    return pdds_inited;  
+                  (unsigned long)base_hz, (unsigned long)step_hz,    
+                  (unsigned)pdds_inited,    
+                  (unsigned long long)pdds_current_clk_sys_hz);    
+    for (uint8_t i = 0; i < ntones && i < PDDS_TONES_COUNT; i++) {    
+        const PddsToneParams& t = pdds_tones[i];    
+        Serial.printf("[PDDS] tone%u: int=%u frac=%u step=%lu swing=%lu Hz/frac\n",    
+                      i, (unsigned)t.pio_int, (unsigned)t.pio_frac,    
+                      (unsigned long)t.dds_step,    
+                      (unsigned long)pdds_dither_swing_hz(i));    
+    }    
+    return ok && pdds_inited;
 }  
   
-static bool pdds_eng_start(void) {  
-    vfo_pdds_operation_set(true);  
-    return true;  
-}  
+static bool pdds_eng_start(void) {    
+    vfo_pdds_operation_set(true);    
+    return pdds_inited;    
+}
   
 static void pdds_eng_stop(void) {  
     vfo_pdds_operation_set(false);  

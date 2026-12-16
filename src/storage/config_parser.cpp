@@ -2,10 +2,11 @@
 // src/storage/config_parser.cpp — парсеры SET.TXT / TX.TXT, генераторы по умолчанию  
 // ============================================================================  
   
-#include "config_parser.h"  
-#include "../diagnostics.h"  
-#include "../modes/mode_iface.h"   // MODE_JTTY/RTTY/RSID  
-#include "../config.h"
+#include "config_parser.h"    
+#include "../diagnostics.h"    
+#include "../modes/mode_iface.h"   // MODE_JTTY/RTTY/RSID    
+#include "../config.h"  
+#include "../vfo/vfo_dds.h"        // vfo_dds_pin_valid — класс пина PIN_FREQ_OUT
 
 HwConfig hw_cfg;  
 TxConfig tx_cfg;  
@@ -109,14 +110,23 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
 // ----------------------------------------------------------------------------  
 bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {  
   const char* t = (const char*)data;  
-  String s;  
-  
-  if (find_tag(t, len, "PIN_FREQ_OUT", &s)) hw->pin_freq_out = parse_pin(s, hw->pin_freq_out);  
-  if (find_tag(t, len, "PIN_AMP_ACT",  &s)) hw->pin_amp_act  = parse_pin(s, hw->pin_amp_act);  
-  if (find_tag(t, len, "PIN_PWR_SI",   &s)) hw->pin_pwr_si   = parse_pin(s, hw->pin_pwr_si);  
-  if (find_tag(t, len, "PIN_PWR_DS",   &s)) hw->pin_pwr_ds   = parse_pin(s, hw->pin_pwr_ds);  
-  if (find_tag(t, len, "PIN_PWR_BM",   &s)) hw->pin_pwr_bm   = parse_pin(s, hw->pin_pwr_bm);  
-  if (find_tag(t, len, "PIN_LED",      &s)) hw->pin_led      = parse_pin(s, hw->pin_led);  
+  String s;
+
+  if (find_tag(t, len, "PIN_FREQ_OUT", &s)) {
+    int8_t pin = parse_pin(s, hw->pin_freq_out);
+    hw->pin_freq_out = pin;
+    // Класс пина определяет DDS-топологию при загрузке:
+    // GPOUT (21/23/24/25) -> clk_gpout DDS; иной GPIO -> PIO-DDS; -1 -> DDS off.
+    // Смена класса требует ребута — проверяется в st_config_update().
+    if (pin >= 0 && !vfo_dds_pin_valid((uint8_t)pin))
+      Serial.printf("[CFG] PIN_FREQ_OUT=%d — не GPOUT-пин, режим PIO-DDS (pll_sys автотюн)\n",
+                    (int)pin);
+  }
+  if (find_tag(t, len, "PIN_AMP_ACT",  &s)) hw->pin_amp_act  = parse_pin(s, hw->pin_amp_act);
+  if (find_tag(t, len, "PIN_PWR_SI",   &s)) hw->pin_pwr_si   = parse_pin(s, hw->pin_pwr_si);
+  if (find_tag(t, len, "PIN_PWR_DS",   &s)) hw->pin_pwr_ds   = parse_pin(s, hw->pin_pwr_ds);
+  if (find_tag(t, len, "PIN_PWR_BM",   &s)) hw->pin_pwr_bm   = parse_pin(s, hw->pin_pwr_bm);
+  if (find_tag(t, len, "PIN_LED",      &s)) hw->pin_led      = parse_pin(s, hw->pin_led);
   
   for (int i = 0; i < 4; i++) {  
     char tag[20]; snprintf(tag, sizeof(tag), "PIN_SUBBAND_%d", i + 1);  
@@ -207,9 +217,10 @@ static uint32_t put_str(uint8_t* buf, const char* s) {
 }  
   
 void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {  
-  *out_len = put_str(buf,  
-    "; RP2040_Climate_Beacon — железные настройки\r\n"  
-    "[PIN_FREQ_OUT]=3\r\n"  
+  *out_len = put_str(buf,    
+    "; RP2040_CW_Beacon — железные настройки\r\n"    
+    "; PIN_FREQ_OUT: 21/23/24/25 -> clk_gpout DDS; иной GPIO -> PIO-DDS; -1 -> DDS off\r\n"    
+    "[PIN_FREQ_OUT]=21\r\n"
     "[PIN_AMP_ACT]=2\r\n"  
     "[PIN_PWR_SI]=-1\r\n"  
     "[PIN_PWR_DS]=-1\r\n"  
@@ -240,7 +251,7 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
   
 void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {    
   static const char kReadme[] =    
-    "RP2040_Climate_Beacon — метео-маяк JTTY\r\n"    
+    "RP2040_CW_Beacon — мультимодовый маяк CW/JTTY/RTTY/RSID\r\n"
     "=======================================\r\n"    
     "SET.TXT  — железные настройки (пины, VFO, отладка)\r\n"    
     "TX.TXT   — расписание передач и позывной\r\n"    
@@ -260,7 +271,7 @@ void fm_default_devices(uint8_t* buf, uint32_t* out_len) {
 }  
   
 void fm_default_log(uint8_t* buf, uint32_t* out_len) {  
-  *out_len = put_str(buf, "; Climate log RP2040_Climate_Beacon\r\n");  
+  *out_len = put_str(buf, "; Log RP2040_CW_Beacon\r\n");
 }  
 
 // Read-only источник README.TXT для msc_read_cb (file_manager.cpp).  

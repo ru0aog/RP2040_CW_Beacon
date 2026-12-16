@@ -65,7 +65,7 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
                                         unsigned long long max_clk_limit);  
   
 /* Инициализация: автотюн pll_sys + PIO SM на hw_cfg.pin_freq_out + сетка. */  
-void vfo_pdds_init(unsigned long base_freq_hz, double step_hz);  
+bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz);
   
 /* Фазово-непрерывная смена тона (FSK). */  
 void vfo_pdds_set_tone_instant(uint8_t tone_index);  

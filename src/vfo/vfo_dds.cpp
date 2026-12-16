@@ -16,6 +16,8 @@
 #include "vfo_dds.h"  
 #include "../led.h"                  // led_set() — маркеры отладки  
 #include "../trx/core_sync.h"        // core_sync_park_core1/unpark_core1 
+#include "../storage/config_parser.h" // HwConfig, hw_cfg — pin_freq_out
+#include "vfo_iface.h" 
 
 #include "pico/stdlib.h"  
 #include "hardware/clocks.h"  
@@ -533,8 +535,8 @@ void vfo_dds_release(void) {
     dds_running = false;    
 }  
 
-void vfo_dds_init_lite(void) {  
-    dds_inited = true;   // backend доступен; pll_sys остаётся как есть (133 МГц)  
+void vfo_dds_init_lite(void) {    
+    dds_inited = true;   // backend доступен; pll_sys остаётся как есть (192 МГц)    
 }  
 
 double vfo_dds_carrier_hz(void) { return dds_carrier_hz; }    
@@ -544,11 +546,6 @@ bool   vfo_dds_inited(void)     { return dds_inited; }
 // ============================================================================  
 // VfoEngine-обёртка: бэкенд DDS для vfo.cpp (RTTY/CW идут через vfo_tone())  
 // ============================================================================  
-#include "vfo_iface.h"  
-  
-#ifndef DDS_GPOUT_PIN  
-#define DDS_GPOUT_PIN 21        // пин несущей по умолчанию (GP21)  
-#endif  
   
 static bool dds_eng_init(void) {  
     // enter уже выполнен из setup() до TinyUSB; здесь только проверка  
@@ -703,11 +700,12 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
     }  
     dds_ntones = ntones;  
   
-    // Применяем раскладку с параметрами тона 0  
-    DdsPllConfig p0 = plan.pll;  
-    p0.gpout_div_q8 = dds_tone_div_q8[0];  
-    p0.dither_step  = dds_tone_step[0];  
-    return vfo_dds_tune_raw(DDS_GPOUT_PIN, &p0);  
+    // Применяем раскладку с параметрами тона 0 на пин из SET.TXT    
+    // (21/23/24/25 — класс проверен при выборе топологии в setup())    
+    DdsPllConfig p0 = plan.pll;    
+    p0.gpout_div_q8 = dds_tone_div_q8[0];    
+    p0.dither_step  = dds_tone_step[0];    
+    return vfo_dds_tune_raw((uint8_t)hw_cfg.pin_freq_out, &p0); 
 }  
     
 static bool dds_eng_start(void) {    

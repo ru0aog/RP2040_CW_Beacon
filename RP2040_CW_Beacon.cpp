@@ -133,19 +133,38 @@ static void st_log_flush() {
   beacon_set_state(ST_IDLE);    
 }    
   
-static void st_config_update() {  
-  // Применение новой конфигурации: парсинг + коммит Flash  
-  cfg_parse_set(fm_file_data(FM_SET), fm_file_size(FM_SET), &hw_cfg);
-  cfg_parse_tx(fm_file_data(FM_TX),  fm_file_size(FM_TX),  &tx_cfg);
-  memcpy(scheduler_tasks(), tx_cfg.tasks, sizeof(tx_cfg.tasks));
-  debug_flag = hw_cfg.debug_flag;
-  if (!flash_store_commit()) {  
-    diag_event(EV_FLASH_ERROR, 0xFD);   // коммит не удался — запрос остался в очереди  
-  }  
-  rt.config_pending = false;  
-  rt.applied_generation = rt.config_generation;  
-  beacon_set_state(ST_IDLE);  
-}  
+static void st_config_update() {    
+  // Применение новой конфигурации: парсинг + коммит Flash    
+  cfg_parse_set(fm_file_data(FM_SET), fm_file_size(FM_SET), &hw_cfg);  
+  cfg_parse_tx(fm_file_data(FM_TX),  fm_file_size(FM_TX),  &tx_cfg);  
+  memcpy(scheduler_tasks(), tx_cfg.tasks, sizeof(tx_cfg.tasks));  
+  debug_flag = hw_cfg.debug_flag;  
+  if (!flash_store_commit()) {    
+    diag_event(EV_FLASH_ERROR, 0xFD);   // коммит не удался — pending остаётся,    
+    return;                             // повторная попытка на следующем IDLE    
+  }    
+  rt.config_pending = false;    
+  rt.applied_generation = rt.config_generation;    
+  
+  // Смена класса PIN_FREQ_OUT = смена DDS-топологии. Топология фиксируется    
+  // в setup() до старта USB и на лету не перестраивается — только ребут.    
+  // Сравниваем с active_topology, а не со старым hw_cfg: он уже перезаписан    
+  // парсером выше. Ребут только ПОСЛЕ успешного коммита — иначе новый пин    
+  // не переживёт перезагрузку и плата зациклится.    
+  DdsTopology new_topo =    
+      (hw_cfg.pin_freq_out < 0)                              ? DDS_TOPO_NONE :    
+      vfo_dds_pin_valid((uint8_t)hw_cfg.pin_freq_out)        ? DDS_TOPO_GPOUT :    
+                                                               DDS_TOPO_PIO;    
+  if (new_topo != active_topology) {    
+    msg_printf("[CFG] PIN_FREQ_OUT=%d: смена движка DDS, перезагрузка\n",    
+               (int)hw_cfg.pin_freq_out);    
+    Serial.flush();             // дать CDC донести сообщение до хоста    
+    delay(500);                 // и USB-диску завершить ответ хосту    
+    watchdog_reboot(0, 0, 0);   // не возвращается    
+  }    
+  
+  beacon_set_state(ST_IDLE);    
+}    
   
 uint32_t g_tx_freq_override = 0;   // 0 = из задачи; >0 = принудительная частота      
 uint8_t  g_tx_mode_override = 0xFF; // 0xFF = из задачи; иначе ModeId (RTTYTX/RSIDTX)      

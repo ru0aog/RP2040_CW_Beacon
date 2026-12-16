@@ -19,6 +19,7 @@
 #include "vfo/si5351_driver.h"
 #include "scheduler.h"              // TaskItem, scheduler_tasks, MAX_SCHEDULE_TASKS
 #include "vfo/vfo_dds.h"            // DDS-тонгенератор на PLL_USB + CLOCK_GPOUT
+#include "vfo/vfo_pdds.h"           // PIO-DDS: pll_sys автотюн + MASH на sm.clkdiv
 #include <hardware/flash.h>    
 #include <pico/platform.h>          // XIP_BASE   
 #include "tusb.h"                   // tud_cdc_available, tud_cdc_read_char
@@ -61,7 +62,8 @@ static void cmd_help() {
   Serial.println(F("TIME — текущее время RTC"));
   Serial.println(F("CARRIER <clk> <freq_hz> | CARRIER OFF — тестовая несущая"));  
   Serial.println(F("DDSINIT — вход в TX-режим: pll_sys=192 MHz, pll_usb free"));          
-  Serial.println(F("DDSNEAR <freq_hz> — ближайшая частота DDS: расчёт + запуск на GP21"));            
+  Serial.println(F("DDSNEAR <freq_hz> — ближайшая частота DDS: расчёт + запуск на pin_freq_out"));
+  Serial.println(F("PDDS <freq_hz> | PDDS OFF — PIO-DDS тон (топология PIO)"));
   Serial.println(F("DDSRAW <pin> <refdiv> <fbdiv> <p1> <p2> <div_q8> [dstep] — раскладка + запуск"));             
   Serial.println(F("DDSGRID <base_hz> <step_hz> <ntones> — сетка тонов (после DDSRAW)"));
   Serial.println(F("DDSTONE <idx> — переключить тон сетки (после DDSGRID)"));
@@ -548,17 +550,21 @@ static void cmd_logtest(const char* arg);   // определена ниже
 
 // DDSINIT — вход в режим передачи: pll_sys=192 МГц (vsel=1.15 В),    
 // clk_usb=48 МГц от pll_sys, pll_usb свободен под ВЧ-синтез.    
-static void cmd_ddsinit() {  
-  if (vfo_dds_running()) {  
-    Serial.println(F("DDSINIT: DDS уже работает — сначала DDSOFF"));  
-    return;  
-  }  
-  if (!vfo_dds_enter()) {  
-    Serial.println(F("DDSINIT: ошибка пересадки клоков"));  
-    return;  
-  }  
-  Serial.println(F("DDS init: pll_sys=192 MHz, clk_usb/adc/rtc <- pll_sys, pll_usb free"));
-}  
+static void cmd_ddsinit() {    
+  if (active_topology != DDS_TOPO_GPOUT) {    
+    Serial.println(F("DDSINIT: топология не GPOUT (PIN_FREQ_OUT не 21/23/24/25)"));    
+    return;    
+  }    
+  if (vfo_dds_running()) {    
+    Serial.println(F("DDSINIT: DDS уже работает — сначала DDSOFF"));    
+    return;    
+  }    
+  if (!vfo_dds_enter()) {    
+    Serial.println(F("DDSINIT: ошибка пересадки клоков"));    
+    return;    
+  }    
+  Serial.println(F("DDS init: pll_sys=192 MHz, clk_usb/adc/rtc <- pll_sys, pll_usb free"));  
+}    
   
 // DDSNEAR <freq_hz> — поиск ближайшей раскладки + запуск несущей на GP21.  
 // Если генерация активна — сначала гасится (vfo_dds_exit), затем новая раскладка.  
@@ -573,20 +579,24 @@ static void cmd_ddsnear(const char* arg) {
     Serial.println(F("DDSNEAR: нет решения"));    
     return;    
   }    
-  if (!vfo_dds_inited()) {    
-    Serial.println(F("DDSNEAR: сначала DDSINIT — pll_usb занят clk_usb"));    
+  if (active_topology != DDS_TOPO_GPOUT) {    
+    Serial.println(F("DDSNEAR: топология не GPOUT — используй PDDS"));    
     return;    
   }    
-  // Гасим предыдущую генерацию, если была — чистое состояние перед pll_init    
-  if (vfo_dds_running()) {    
-    vfo_dds_exit();    
-    Serial.println(F("DDSNEAR: предыдущая генерация остановлена"));    
-  }    
-  // Применяем найденную раскладку на GP21    
-  if (!vfo_dds_tune_raw(21u, &p.pll)) {    
-    Serial.println(F("DDSNEAR: tune_raw отклонил раскладку"));    
-    return;    
-  }    
+  if (!vfo_dds_inited()) {      
+    Serial.println(F("DDSNEAR: сначала DDSINIT — pll_usb занят clk_usb"));      
+    return;      
+  }      
+  // Гасим предыдущую генерацию, если была — чистое состояние перед pll_init      
+  if (vfo_dds_running()) {      
+    vfo_dds_exit();      
+    Serial.println(F("DDSNEAR: предыдущая генерация остановлена"));      
+  }      
+  // Применяем найденную раскладку на пин из SET.TXT    
+  if (!vfo_dds_tune_raw((uint8_t)hw_cfg.pin_freq_out, &p.pll)) {      
+    Serial.println(F("DDSNEAR: tune_raw отклонил раскладку"));      
+    return;      
+  }
   uint32_t xosc = (uint32_t)calibrated_xosc_hz();   // тот же источник, что в солвере  
   uint32_t vco_hz = (uint32_t)((uint64_t)xosc * p.pll.fbdiv /      
                                (p.pll.refdiv ? p.pll.refdiv : 1));      
@@ -603,8 +613,8 @@ static void cmd_ddsnear(const char* arg) {
                 (unsigned long)p.f_act_hz,    
                 (long)p.err_hz,    
                 p.clean ? "CLEAN" : "");    
-  Serial.printf("DDS on: pin=21 f_act=%ld Hz (DDSOFF для остановки)\r\n",    
-                (long)vfo_dds_carrier_hz());    
+  Serial.printf("DDS on: pin=%d f_act=%ld Hz (DDSOFF для остановки)\r\n",
+                (int)hw_cfg.pin_freq_out, (long)vfo_dds_carrier_hz());
 }    
   
 // DDSRAW <pin> <refdiv> <fbdiv> <p1> <p2> <div_q8> — раскладка + запуск несущей.  
@@ -616,9 +626,17 @@ static void cmd_ddsraw(const char* arg) {
     Serial.println(F("Формат: DDSRAW <pin 21/23/24/25> <refdiv> <fbdiv> <p1> <p2> <div_q8> [dither_step 0..4294967295]"));      
     return;    
   }    
-  if (!vfo_dds_inited()) {    
-    Serial.println(F("DDSRAW: сначала DDSINIT — иначе pll_usb занят clk_usb"));    
+  if (active_topology != DDS_TOPO_GPOUT) {    
+    Serial.println(F("DDSRAW: топология не GPOUT — используй PDDS"));    
     return;    
+  }    
+  if (!vfo_dds_pin_valid((uint8_t)pin)) {    
+    Serial.println(F("DDSRAW: pin не GPOUT — только 21/23/24/25"));    
+    return;    
+  }    
+  if (!vfo_dds_inited()) {      
+    Serial.println(F("DDSRAW: сначала DDSINIT — иначе pll_usb занят clk_usb"));      
+    return;      
   }    
   if (vfo_dds_running()) {      
     vfo_dds_exit();   // гасим предыдущую раскладку, как в DDSNEAR      
@@ -640,43 +658,35 @@ static void cmd_ddsoff() {
   Serial.println(F("DDS off: gpout off, pll_usb -> 48 MHz (pll_sys 192 MHz сохраняется)"));  
 }  
 
-// PDDS <freq_hz> — одиночный тон DDS на pin_freq_out: ближайшая раскладка  
-// pll_usb + clk_gpout (как DDSNEAR, но пин из конфига).  
-// PDDS OFF — стоп (gpout off, разгон pll_sys сохраняется).  
-static void cmd_pdds(const char* arg) {  
-  if (!strncasecmp(arg, "OFF", 3)) {  
-    vfo_dds_release();                   // gpout off, running=false  
-    Serial.println(F("PDDS off: gpout off (pll_sys 192 MHz сохраняется)"));  
-    return;  
-  }  
-  unsigned long f = 0;  
-  if (sscanf(arg, "%lu", &f) != 1 || f < 499UL || f > 255000000UL) {  
-    Serial.println(F("Формат: PDDS <freq_hz 500..255000000> | PDDS OFF"));  
-    return;  
-  }  
-  if (!vfo_dds_inited()) {  
-    Serial.println(F("PDDS: сначала DDSINIT — pll_usb занят clk_usb"));  
-    return;  
-  }  
-  DdsPlan p = vfo_dds_find_nearest((uint32_t)f);  
-  if (!p.valid) {  
-    Serial.println(F("PDDS: нет решения"));  
-    return;  
-  }  
-  if (vfo_dds_running()) {  
-    vfo_dds_exit();                      // чистое состояние перед pll_init  
-    Serial.println(F("PDDS: предыдущая генерация остановлена"));  
-  }  
-  if (!vfo_dds_tune_raw((uint8_t)hw_cfg.pin_freq_out, &p.pll)) {  
-    Serial.println(F("PDDS: tune_raw отклонил раскладку"));  
-    return;  
-  }  
-  Serial.printf("PDDS on: pin=%d f_req=%lu f_act=%ld Hz err=%+ld Hz %s (PDDS OFF для остановки)\r\n",  
-                (int)hw_cfg.pin_freq_out, f,  
-                (long)vfo_dds_carrier_hz(),  
-                (long)p.err_hz,  
-                p.clean ? "CLEAN" : "");  
-}  
+// PDDS <freq_hz> — одиночный тон PIO-DDS на pin_freq_out: автотюн pll_sys    
+// + MASH-дизер sm.clkdiv. Только при топологии DDS_TOPO_PIO.    
+// PDDS OFF — стоп (SM off, pll_sys -> номинал).    
+static void cmd_pdds(const char* arg) {    
+  if (active_topology != DDS_TOPO_PIO) {    
+    Serial.println(F("PDDS: топология не PIO (PIN_FREQ_OUT = GPOUT-пин?)"));    
+    return;    
+  }    
+  if (!strncasecmp(arg, "OFF", 3)) {    
+    vfo_pdds_operation_set(false);    
+    vfo_pdds_clk_boost_exit();    
+    Serial.println(F("PDDS off: SM off, pll_sys -> номинал"));    
+    return;    
+  }    
+  unsigned long f = 0;    
+  if (sscanf(arg, "%lu", &f) != 1 || f < 1000UL || f > 30000000UL) {    
+    Serial.println(F("Формат: PDDS <freq_hz 1k..30M> | PDDS OFF"));    
+    return;    
+  }    
+  if (!vfo_pdds_init((uint32_t)f, 0.0)) {    
+    Serial.println(F("PDDS: init failed (pll_sys автотюн не нашёл раскладку)"));    
+    return;    
+  }    
+  vfo_pdds_set_tone_instant(0);    
+  vfo_pdds_operation_set(true);    
+  Serial.printf("PDDS on: pin=%d f=%lu Hz clk_sys=%llu (PDDS OFF для остановки)\r\n",    
+                (int)hw_cfg.pin_freq_out, f,    
+                (unsigned long long)pdds_current_clk_sys_hz);    
+}
 
 static void serial_cmd_exec(char* cmd) {        
   // обрезка пробелов, верхний регистр  
@@ -783,7 +793,7 @@ static void serial_cmd_exec(char* cmd) {
   
 // ----------------------------------------------------------------------------  
 void serial_cmd_init() {  
-  Serial.printf("\r\nRP2040_Climate_Beacon %s (%s)\r\n", BCN_VER, BCN_DAT);  
+  Serial.printf("\r\n%s %s (%s)\r\n", BCN_NAME, BCN_VER, BCN_DAT);
   Serial.println(F("HELP — список команд"));  
 }  
   
