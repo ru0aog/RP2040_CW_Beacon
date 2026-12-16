@@ -245,8 +245,10 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[SI5351_CLK_OUT]=0\r\n"  
     "[SCAN_EXCLUDE]=\r\n"  
     "[DEBUG]=1\r\n"  
-    "[LED_ENABLE]=1\r\n"  
-    "[XOSC_PPB]=0\r\n"  
+    "[LED_ENABLE]=1\r\n"
+    ";[XOSC_PPB] — коррекция кварца, ppb: +N = кварц быстрее 12 МГц на N ppb\r\n"  
+    ";   (положительное значение понижает выходную частоту)\r\n"
+    "[XOSC_PPB]=28200\r\n"  
     "[LOG_FORMAT]=0\r\n");          // 0=CSV, 1=таблица  
 }  
   
