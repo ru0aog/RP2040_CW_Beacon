@@ -46,11 +46,12 @@ uint8_t disp_cols(void)                   { return s_eng ? s_eng->cols : 0; }
 // ----------------------------------------------------------------------------  
 // Диспетчер сообщений: Serial + дисплей  
 // ----------------------------------------------------------------------------  
+
 void msg_print(const char* s) {  
   Serial.print(s);  
   if (!s_eng) return;  
-  while (*s) s_eng->putc(*s++);  
-  s_eng->putc('\n');                    // каждое сообщение — отдельная строка  
+  for (; *s; s++) if (*s != '\r') s_eng->putc(*s);  
+  s_eng->putc('\n');  
 }  
   
 void msg_printf(const char* fmt, ...) {  
