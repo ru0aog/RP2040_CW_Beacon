@@ -1,13 +1,8 @@
 # AGENTS.MD — указания агентам
 
-Проект: RP2040_Climate_Beacon. Ядро: earlephilhower/arduino-pico.
-Адрес проекта: https://github.com/ru0aog/RP2040_Climate_Beacon
-Стек: Adafruit TinyUSB (CDC `Serial` + MSC `Adafruit_USBD_MSC`).  
-Эталон: RP2040_audio_dsp (`src/af_usb.cpp`, `src/af_fm.cpp`), RP2040_beaconV1. 
-
 # Правила поднятия USB-стека (TinyUSB: CDC + MSC)  
  
-Эти правила выведены из реальных багов (см. BUGS.MD). Нарушение любого  
+Эти правила выведены из реальных багов предыдущих проектов (BUGS.MD). Нарушение любого  
 пункта уже приводило к: отсутствию COM-порта, отсутствию диска,  
 «Неправильный размер элемента» в chkdsk, порче каталога хостом.
 
