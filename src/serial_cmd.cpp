@@ -103,9 +103,9 @@ static void cmd_status() {
       (unsigned long)pp->watchdog_resets,    
       (unsigned long)pp->boot_count);    
   }  
-  Serial.printf("XOSC: corr=%ld ppb (SET.TXT) -> xosc=%.0f Hz\r\n",  
+  Serial.printf("XOSC: corr=%ld ppb (SET.TXT) -> xosc=%lu Hz\r\n",  
       (long)hw_cfg.xosc_corr_ppb,  
-      calibrated_xosc_hz());
+      (unsigned long)(calibrated_xosc_hz() + 0.5));
   Serial.printf("clk_sys=%lu clk_usb=%lu clk_rtc=%lu\r\n",  
       (unsigned long)clock_get_hz(clk_sys),  
       (unsigned long)clock_get_hz(clk_usb),  
@@ -211,8 +211,8 @@ static void sched_days_str(uint8_t mask, char* out, size_t n) {
   if (!mask) { strncpy(out, "ЕЖЕДНЕВНО", n); out[n-1] = 0; return; }    
   out[0] = 0;    
   bool first = true;    
-  for (uint8_t d = 0; d < 7; d++) {    
-    if (mask & (1u << d)) {    
+  for (uint8_t d = 0; d < 7; d++) {      
+    if (mask & (1u << (d + 1))) {
       if (!first) strncat(out, ",", n - strlen(out) - 1);    
       strncat(out, dn[d], n - strlen(out) - 1);    
       first = false;    
