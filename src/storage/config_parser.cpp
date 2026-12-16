@@ -189,15 +189,16 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     }    
     if (nf < 6) continue;    
     
-    TaskItem* it = &tx->tasks[i];    
-    it->active = true;    
-    
-    // Мода по имени; неизвестная — задача пропускается    
-    if      (f[0].equalsIgnoreCase("CW"))   it->mode = MODE_CW; 
-    else if (f[0].equalsIgnoreCase("JTTY")) it->mode = MODE_JTTY;    
-    else if (f[0].equalsIgnoreCase("RTTY")) it->mode = MODE_RTTY;    
-    else if (f[0].equalsIgnoreCase("RSID")) it->mode = MODE_RSID;    
-    else continue;    
+    TaskItem* it = &tx->tasks[i];      
+      
+    // Мода по имени; OFF/неизвестная — задача пропускается (active остаётся 0)      
+    if      (f[0].equalsIgnoreCase("CW"))   it->mode = MODE_CW;   
+    else if (f[0].equalsIgnoreCase("JTTY")) it->mode = MODE_JTTY;      
+    else if (f[0].equalsIgnoreCase("RTTY")) it->mode = MODE_RTTY;      
+    else if (f[0].equalsIgnoreCase("RSID")) it->mode = MODE_RSID;      
+    else continue;      
+      
+    it->active = true;   // только после успешного разбора моды
     
     it->days   = parse_days(f[1]);    
     parse_hm(f[2], &it->start_hour, &it->start_min);    
@@ -210,8 +211,9 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
       it->interval_min = (uint16_t)constrain(f[4].toInt(), 0, 1440);  
       it->interval_sec = 0;  
     }  
-    it->freq_hz      = (uint32_t)f[5].toInt();
-    it->param        = (nf > 6) ? (uint16_t)f[6].toInt() : 0;  // код RSID и пр.    
+    it->freq_hz      = (uint32_t)f[5].toInt();  
+    if (it->freq_hz == 0) { it->active = false; continue; }  // задача без частоты — не активируем  
+    it->param        = (nf > 6) ? (uint16_t)f[6].toInt() : 0;  // код RSID и пр.
   }  
   return true;  
 }  
@@ -243,9 +245,7 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[DEBUG]=1\r\n"  
     "[LED_ENABLE]=1\r\n"  
     "[XOSC_PPB]=0\r\n"  
-    "[CLIM_SAMPLE_MIN]=10\r\n"    
-    "[LOG_FORMAT]=0\r\n"            // 0=CSV, 1=таблица    
-    "[REPORT_THR]=0\r\n");          // порог эпизодов авто-отчёта, x10 °C    
+    "[LOG_FORMAT]=0\r\n");          // 0=CSV, 1=таблица  
 }  
   
 void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {    
@@ -270,7 +270,7 @@ void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {
     "SET.TXT  — железные настройки (пины, VFO, отладка)\r\n"    
     "TX.TXT   — расписание передач и позывной\r\n"    
     "DEVICES.TBL — таблица найденных устройств (не редактировать)\r\n"    
-    "LOG.TXT  — суточный климат-отчёт\r\n"    
+    "LOG.TXT  — журнал событий маяка\r\n" 
     "SHEM.GIF — схема подключения\r\n"    
     "\r\n"    
     "После правки SET.TXT/TX.TXT сохраните файл и дождитесь\r\n"    
