@@ -206,10 +206,12 @@ static void st_tx_prepare() {
     const char* tpl = g_tx_text[0] ? g_tx_text  
                                    : tx_cfg.msg_template.c_str();  
     if (!tpl[0]) tpl = "DE {CALL}/B {LOC}";   // страховка: пустой [MSG]  
-    uint8_t wpm = (t->active && t->param) ? (uint8_t)t->param : g_cw_wpm;  
+    uint8_t wpm = (mode_id == MODE_CW)  
+                  ? ((t->active && t->param) ? (uint8_t)t->param : g_cw_wpm)  
+                  : 0;
     TxTplCtx ctx;  
-    ctx.freq_hz = t->freq_hz;  
-    ctx.mode_id = t->mode;
+    ctx.freq_hz = freq_hz;   // уже вычислен выше: override → задача → 14097000
+    ctx.mode_id = mode_id;   // уже вычислен выше с учётом g_tx_mode_override
     ctx.wpm     = wpm;  
     uint16_t need = tx_tpl_expand(tpl, msg, sizeof(msg), &ctx);
     if (need >= sizeof(msg)) {  
