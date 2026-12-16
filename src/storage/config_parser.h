@@ -43,10 +43,11 @@ struct HwConfig {
 // ----------------------------------------------------------------------------  
 // Расписание (TX.TXT)  
 // ----------------------------------------------------------------------------  
-struct TxConfig {  
-  String   callsign;          // позывной                  [CALL]  
-  String   qth;               // QTH-локатор               [QTH]  
-  TaskItem tasks[MAX_SCHEDULE_TASKS];  
+struct TxConfig {    
+  String   callsign;          // позывной                  [CALL]    
+  String   qth;               // QTH-локатор               [QTH]    
+  String   msg_template;      // шаблон текста передачи    [MSG]    
+  TaskItem tasks[MAX_SCHEDULE_TASKS];    
 };  
   
 // ----------------------------------------------------------------------------  

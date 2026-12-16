@@ -30,7 +30,8 @@
 #include "src/storage/file_manager.h"  
 #include "src/storage/config_parser.h"
 #include "src/storage/log_ring.h"      // кольцевой лог LOG.TXT  
-#include "src/trx/core_sync.h"  
+#include "src/trx/core_sync.h"
+#include "src/trx/template.h"     // tx_tpl_expand — шаблон [MSG]
 #include "src/vfo/vfo_iface.h"    
 #include "src/vfo/vfo.h"
 #include "src/vfo/vfo_dds.h"      // vfo_dds_poll — дизер clk_gpout.div, Core 1
@@ -63,16 +64,6 @@ void tud_mount_cb(void)   { rt.usb_connected = true; }
 void tud_umount_cb(void)  { rt.usb_connected = false; }    
 void tud_suspend_cb(bool) { rt.usb_connected = false; }  // USB suspend = хост спит    
 void tud_resume_cb(void)  { rt.usb_connected = true; }    
-  
-// ============================================================================  
-// Формирование JTTY-отчёта (по образцу RP2040_beacon)  
-// ============================================================================  
-static void build_tx_message(char* buf, uint8_t buf_size) {      
-  // Короткий формат: без climate-блока и OVER — иначе сообщение      
-  // не влезает в JTTY_MAX_FRAMES*5 и jtty_load_message возвращает false      
-  snprintf(buf, buf_size, "DE %s/B %s",        
-           tx_cfg.callsign.c_str(), tx_cfg.qth.c_str());        
-}      
   
 // ============================================================================  
 // Обработчики состояний  
@@ -157,12 +148,13 @@ static void st_config_update() {
   beacon_set_state(ST_IDLE);    
 }    
   
-uint32_t g_tx_freq_override = 0;   // 0 = из задачи; >0 = принудительная частота      
-uint8_t  g_tx_mode_override = 0xFF; // 0xFF = из задачи; иначе ModeId (RTTYTX/RSIDTX)      
-char     g_tx_text[64] = {0};       // текст из RTTYTX <текст>; "" = build_tx_message      
-bool     g_rtty_invert = false;     // RTTYTX INV — инверсия mark/space      
-uint8_t  g_rsid_code = 39;          // код из RSIDTX <код>; 39 = RTTY-45 по умолчанию       
-uint8_t g_cw_wpm = 20;              // скорость CW по умолчанию  
+uint32_t g_tx_freq_override = 0;   // 0 = из задачи; >0 = принудительная частота
+uint8_t  g_tx_mode_override = 0xFF; // 0xFF = из задачи; иначе ModeId (RTTYTX/RSIDTX)
+char     g_tx_text[64] = {0};       // текст из RTTYTX <текст>; "" = build_tx_message
+bool     g_rtty_invert = false;     // RTTYTX INV — инверсия mark/space
+uint8_t  g_rsid_code = 39;          // код из RSIDTX <код>; 39 = RTTY-45 по умолчанию
+uint8_t  g_cw_wpm = 20;             // скорость CW по умолчанию
+uint32_t g_tx_seq = 0;              // счётчик успешных TX — макрос {SEQ}
 
 static void st_tx_prepare() {      
   if (s_tx_task < 0 || s_tx_task >= MAX_SCHEDULE_TASKS) {    
@@ -206,14 +198,29 @@ static void st_tx_prepare() {
     return;  
   }  
   
-  // Сообщение грузим ДО поднятия ВЧ — отказ без эфира    
-  char msg[80];    
-  if (g_tx_text[0]) {    
-    strncpy(msg, g_tx_text, sizeof(msg) - 1);   // текст из RTTYTX    
-    msg[sizeof(msg) - 1] = 0;    
-  } else {    
-    build_tx_message(msg, sizeof(msg));         // телеметрия по умолчанию    
-  }    
+  // Сообщение грузим ДО поднятия ВЧ — отказ без эфира.  
+  // Источник текста: g_tx_text (RTTYTX/CWTX) или шаблон [MSG] из TX.TXT.  
+  // Макросы раскрываются в обоих случаях — единая точка tx_tpl_expand.  
+  char msg[80];  
+  {  
+    const char* tpl = g_tx_text[0] ? g_tx_text  
+                                   : tx_cfg.msg_template.c_str();  
+    if (!tpl[0]) tpl = "DE {CALL}/B {LOC}";   // страховка: пустой [MSG]  
+    uint8_t wpm = (t->active && t->param) ? (uint8_t)t->param : g_cw_wpm;  
+    TxTplCtx ctx;  
+    ctx.freq_hz = t->freq_hz;  
+    ctx.mode_id = t->mode;
+    ctx.wpm     = wpm;  
+    uint16_t need = tx_tpl_expand(tpl, msg, sizeof(msg), &ctx);
+    if (need >= sizeof(msg)) {  
+      msg_printf("[TX] template overflow: need=%u buf=%u tpl='%s'\n",  
+                 (unsigned)need, (unsigned)sizeof(msg), tpl);  
+      diag_event(EV_TX_ABORT, 0xE4);      // шаблон не влез — отказ без эфира  
+      s_tx_task = -1;  
+      beacon_set_state(ST_IDLE);  
+      return;  
+    }  
+  }  
   bool load_ok;    
   switch (mode_id) {
     case MODE_CW:   load_ok = cw_load_message(msg,  
@@ -280,8 +287,9 @@ static void st_tx_stop() {
   log_ring_flush_deferred();   // сбросить очередь TX-событий ДО записи FINISH —  
                              // иначе TX_START уйдёт в кольцо позже TX_FINISH  
     
-  if (rt.last_tx_stop_reason == TX_STOP_OK) {      
+  if (rt.last_tx_stop_reason == TX_STOP_OK) {
     diag_event(EV_TX_FINISH, (uint8_t)s_tx_task);
+    g_tx_seq++;                     // {SEQ} — только успешные передачи
     // Отметка конца TX — точка отсчёта паузы для S-задач (interval_sec).    
     // Только при штатном финишe: после ABORT задача перезапустится    
     // на следующей минуте — повтор после сбоя, а не молчание до паузы.    

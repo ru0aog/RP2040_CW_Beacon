@@ -100,9 +100,10 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->log_format      = 0;          // CSV    
   hw->report_thr_x10  = 0;          // 0.0 °C — порог эпизодов авто-отчёта    
 
-  tx->callsign = "NOCALL";  
-  tx->qth      = "XX00XX";  
-  memset(tx->tasks, 0, sizeof(tx->tasks));  
+  tx->callsign     = "NOCALL";    
+  tx->qth          = "XX00XX";    
+  tx->msg_template = "DE {CALL}/B {LOC}";   // дефолт = старое поведение build_tx_message    
+  memset(tx->tasks, 0, sizeof(tx->tasks));
 }  
   
 // ----------------------------------------------------------------------------  
@@ -172,8 +173,9 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     
   memset(tx->tasks, 0, sizeof(tx->tasks));   // удалённые из файла задачи не должны жить  
     
-  if (find_tag(t, len, "CALL", &s)) tx->callsign = s;    
-  if (find_tag(t, len, "QTH",  &s)) tx->qth      = s;  
+  if (find_tag(t, len, "CALL", &s)) tx->callsign = s;      
+  if (find_tag(t, len, "QTH",  &s)) tx->qth      = s;    
+  if (find_tag(t, len, "MSG",  &s)) tx->msg_template = s;   // шаблон текста TX 
   
   for (int i = 0; i < MAX_SCHEDULE_TASKS; i++) {  
     char tag[16]; snprintf(tag, sizeof(tag), "TASK_%02d", i);  
@@ -257,10 +259,14 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
     ";           Sxx — пауза xx сек от конца предыдущей TX (активный маяк)\r\n"  
     "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"  
     ";          [TASK_01]=JTTY,DAILY,00:00,23:59,S300,3600000\r\n"  
-    "; OFF в поле МОДА — задача выключена (парсер пропускает)\r\n"  
-    "[CALL]=N0CALL\r\n"      
-    "[QTH]=XX00XX\r\n"      
-    "[TASK_00]=OFF,DAILY,00:00,23:59,60,3600000\r\n");  
+    "; OFF в поле МОДА — задача выключена (парсер пропускает)\r\n"    
+    "; [MSG] — шаблон текста передачи, макросы:\r\n"    
+    ";   {CALL} {LOC} {FREQ} {MODE} {WPM} {SEQ} {TIME} {DATE} {UP} {TEMP} {BAT}\r\n"    
+    ";   {{ }} — литералы скобок; неизвестный макрос остаётся как есть\r\n"    
+    "[CALL]=N0CALL\r\n"        
+    "[QTH]=XX00XX\r\n"        
+    "[MSG]=DE {CALL}/B {LOC}\r\n"    
+    "[TASK_00]=OFF,DAILY,00:00,23:59,60,3600000\r\n");
 }
   
 void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {    
