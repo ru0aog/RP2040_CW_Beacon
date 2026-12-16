@@ -12,7 +12,8 @@
 #include "../vfo/vfo_iface.h"  
 #include "../vfo/vfo.h"  
 #include "../diagnostics.h"  
-#include "../beacon_state.h"  
+#include "../beacon_state.h"
+#include "../disp/disp.h"          // disp_putc/disp_text — эхо на дисплей
   
 // ----------------------------------------------------------------------------  
 // Параметры мода  
@@ -52,13 +53,17 @@ static const cw_sym_t* cw_lookup(char c) {
 // ----------------------------------------------------------------------------  
 // Состояние сеанса  
 // ----------------------------------------------------------------------------  
-static uint8_t  s_key[CW_MAX_ELEMS];    // 1 = излучаем, 0 = тишина  
-static uint8_t  s_dur[CW_MAX_ELEMS];    // длительность в точках (1..7)  
-static uint16_t s_total;  
-static uint16_t s_pos;  
-static uint64_t s_t_next;               // время начала текущего элемента  
-static uint32_t s_dot_us;               // длительность точки, мкс  
-static bool     s_finished;  
+static uint8_t  s_key[CW_MAX_ELEMS];    // 1 = излучаем, 0 = тишина    
+static uint8_t  s_dur[CW_MAX_ELEMS];    // длительность в точках (1..7)    
+static uint8_t  s_chr[CW_MAX_ELEMS];    // индекс символа msg (0xFF = служебная пауза)    
+static uint16_t s_total;    
+static uint16_t s_pos;    
+static uint64_t s_t_next;               // время начала текущего элемента    
+static uint32_t s_dot_us;               // длительность точки, мкс    
+static bool     s_finished;    
+static char     s_msg[CW_MAX_MSG + 1];  // копия текста для эхо-вывода
+static uint8_t  s_cur_chr;              // индекс символа, кодируемого сейчас (encode)    
+static int16_t  s_printed_chr;          // последний напечатанный символ (service) 
   
 // ----------------------------------------------------------------------------  
 static const ModeDesc s_desc = {  
@@ -82,21 +87,29 @@ static uint16_t cw_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
     uint16_t n = 0;  
   
     // Слияние с предыдущей паузой (паузы складываются: 1+2=3 межбукв., +4=7 межслов.)  
-    auto push = [&](uint8_t key, uint8_t dur) -> bool {  
-        if (n > 0 && s_key[n-1] == key && key == 0) {  
-            uint16_t d = s_dur[n-1] + dur;  
-            if (d <= 255) { s_dur[n-1] = (uint8_t)d; return true; }  
-        }  
-        if (n >= buf_size) return false;  
-        tones[n] = key; s_key[n] = key; s_dur[n] = dur; n++;  
-        return true;  
-    };  
-  
-    // Стартовая пауза 2 точки — даёт приёмнику захват до первого элемента  
-    push(0, 2);  
-  
-    for (const char* p = msg; *p; p++) {  
-        const cw_sym_t* s = cw_lookup(*p);  
+    auto push = [&](uint8_t key, uint8_t dur) -> bool {    
+        if (n > 0 && s_key[n-1] == key && key == 0) {      
+            uint16_t d = s_dur[n-1] + dur;      
+            if (d <= 255) {   
+                s_dur[n-1] = (uint8_t)d;   
+                s_chr[n-1] = s_cur_chr;   // слитая пауза принадлежит текущему символу  
+                return true;   
+            }      
+        }
+        if (n >= buf_size) return false;    
+        tones[n] = key; s_key[n] = key; s_dur[n] = dur;    
+        s_chr[n] = s_cur_chr;           // привязка элемента к символу    
+        n++;    
+        return true;    
+    };    
+    
+    // Стартовая пауза 2 точки — даёт приёмнику захват до первого элемента    
+    s_cur_chr = 0xFF;    
+    push(0, 2);    
+    
+    for (const char* p = msg; *p; p++) {    
+        s_cur_chr = (uint8_t)(p - msg); // элементы этого символа    
+        const cw_sym_t* s = cw_lookup(*p);
         if (!s) continue;                       // неизвестный символ — пропуск  
         if (s->len == 0) {                      // пробел: добить до межсловной 7  
             if (!push(0, 4)) break;             // (1 межэл. + 2 межбукв. уже есть)  
@@ -109,18 +122,22 @@ static uint16_t cw_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
         }  
         if (!push(0, 2)) break;                 // добивка до межбуквенной 3  
     }  
-done:  
-    // Хвост: тишина 3 точки для чистого завершения  
-    push(0, 3);  
-    return n;  
+done:    
+    // Хвост: тишина 3 точки для чистого завершения    
+    s_cur_chr = 0xFF;    
+    push(0, 3);    
+    return n;
 }  
   
 // ----------------------------------------------------------------------------  
-static void cw_start(uint64_t t0_us) {  
-    s_t_next   = t0_us;  
-    s_pos      = 0;  
-    s_finished = (s_total == 0);  
-}  
+static void cw_start(uint64_t t0_us) {    
+    s_t_next      = t0_us;    
+    s_pos         = 0;    
+    s_finished    = (s_total == 0);    
+    s_printed_chr = -1;    
+    Serial.print(F("[CW] \""));          // эхо-строка, закроется '\n' в service    
+    disp_putc('>');                      // префикс передачи в скролл-буфере
+}
   
 // ----------------------------------------------------------------------------  
 // Сервис: слоты переменной длины (в единицах точки).  
@@ -139,10 +156,22 @@ static bool cw_service(void) {
         s_pos++;  
     }  
   
-    if (s_pos >= s_total) { s_finished = true; return true; }  
-    if (now < s_t_next) return true;  
-  
-    if (!vfo_key(s_key[s_pos])) {  
+    if (s_pos >= s_total) {    
+        s_finished = true;    
+        Serial.println('"');             // закрыть эхо-строку
+        disp_putc('\n');                 // перевод строки скролла
+        return true;    
+    }    
+    if (now < s_t_next) return true;    
+    
+    // Эхо: первый элемент нового символа → печатаем сам символ    
+    if (s_chr[s_pos] != 0xFF && (int16_t)s_chr[s_pos] != s_printed_chr) {    
+        s_printed_chr = (int16_t)s_chr[s_pos];    
+        Serial.write(s_msg[s_chr[s_pos]]);
+        disp_putc(s_msg[s_chr[s_pos]]);  // тот же символ — на дисплей
+    }    
+    
+    if (!vfo_key(s_key[s_pos])) {
         diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);  
         return false;  
     }  
@@ -153,19 +182,23 @@ static bool cw_service(void) {
     return true;  
 }  
   
-static void cw_abort(void) {  
-    s_finished = true;  
-    vfo_key(false);                          // ключ в тишину при аварии  
+static void cw_abort(void) {    
+    s_finished = true;    
+    vfo_key(false);                          // ключ в тишину при аварии    
+    Serial.println(F("\" (abort)"));         // закрыть эхо-строку
+    disp_putc('\n');
 }  
 static bool cw_is_finished(void) { return s_finished; }  
   
 // ----------------------------------------------------------------------------  
-bool cw_load_message(const char* msg, uint8_t wpm) {  
-    if (wpm < 5) wpm = 5;  
-    if (wpm > 40) wpm = 40;  
-    s_dot_us = 1200000UL / wpm;              // точка = 1200/wpm мс  
-    s_total  = cw_encode(msg, s_key, sizeof(s_key));  
-    return s_total > 0;  
+bool cw_load_message(const char* msg, uint8_t wpm) {    
+    if (wpm < 5) wpm = 5;    
+    if (wpm > 40) wpm = 40;    
+    strncpy(s_msg, msg, CW_MAX_MSG);         // для посимвольного эхо    
+    s_msg[CW_MAX_MSG] = 0;    
+    s_dot_us = 1200000UL / wpm;              // точка = 1200/wpm мс    
+    s_total  = cw_encode(msg, s_key, sizeof(s_key));    
+    return s_total > 0;
 }  
   
 // ----------------------------------------------------------------------------  
