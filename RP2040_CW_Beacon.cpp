@@ -259,8 +259,7 @@ static void st_tx_stop() {
   // Физическая последовательность гашения — только здесь  
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
   vfo_key(false);  
-  vfo_1tone_release();          // снять boost, если бэкенд clk_gpout    
-  vfo_dds_clk_boost_exit();     // снять boost, если бэкенд PIO-DDS (pll_sys -> 133 МГц)    
+  vfo_dds_release();          // снять boost, если бэкенд clk_gpout    
   rt.is_transmitting = false;  
   wd_suspend(WD_CH_TX);  
   

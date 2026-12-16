@@ -126,12 +126,8 @@ bool vfo_fallback() {
   
   if (s_eng) s_eng->stop();      
   // Уходим с DDS — снять boost обоих модулей (no-op, если не поднимался):    
-  //   vfo_1tone_release      — gpout off + running=false (clk_gpout-бэкенд)    
-  //   vfo_dds_clk_boost_exit — pll_sys -> номинал 133 МГц (PIO-DDS)    
   if (s_active == VFO_BACKEND_DDS) {      
-    vfo_1tone_release();       // gpout off + running=false  
-    vfo_dds_clk_boost_exit();  // no-op, если PIO-DDS не поднимался — оставить  
-                               // на случай ручного запуска PDDS из консоли  
+    vfo_dds_release();       // gpout off + running=false  
   }      
   s_keyed = false;    
   s_eng = nullptr;    

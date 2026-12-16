@@ -696,7 +696,6 @@ static void serial_cmd_exec(char* cmd) {
             const char* a = cmd + 7;    
             while (*a == ' ') a++;    
             cmd_logtest(a); }    
-  else if (!strcmp(cmd, "CLIMATE")) cmd_climate();      
   else if (!strcmp(cmd, "SCHED"))   cmd_sched();    
   else if (!strcmp(cmd, "CAL"))     board_init(BI_DDS_CAL);  
   else if (!strcmp(cmd, "EXTREME")) board_init(BI_EXTREME);  

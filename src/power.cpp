@@ -33,7 +33,7 @@ void power_init() {
     digitalWrite(hw_cfg.pin_pwr_si, LOW);  
     pinMode(hw_cfg.pin_pwr_si, OUTPUT);  
   }  
-  if (hw_cfg.pin_pwr_bm >= 0 && sensors_power_switchable()) {  
+  if (hw_cfg.pin_pwr_bm >= 0) {  
     digitalWrite(hw_cfg.pin_pwr_bm, LOW);  
     pinMode(hw_cfg.pin_pwr_bm, OUTPUT);  
   }  
@@ -59,7 +59,6 @@ void power_enter_idle() {
   }  
   
   // 3. Датчики — обесточены между замерами (если топология позволяет)  
-  if (sensors_power_switchable()) sensors_power_off();  
 }  
   
 // ----------------------------------------------------------------------------  
