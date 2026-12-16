@@ -14,10 +14,11 @@
  * ============================================================================  
  */  
 #include "vfo_dds.h"  
-#include "../led.h"                  // led_set() — маркеры отладки  
-#include "../trx/core_sync.h"        // core_sync_park_core1/unpark_core1 
+#include "../led.h"                   // led_set() — маркеры отладки  
+#include "../trx/core_sync.h"         // core_sync_park_core1/unpark_core1 
 #include "../storage/config_parser.h" // HwConfig, hw_cfg — pin_freq_out
-#include "vfo_iface.h" 
+#include "../watchdog.h"              // wd_report — солвер дольше 2 с 
+#include "vfo_iface.h"
 
 #include "pico/stdlib.h"  
 #include "hardware/clocks.h"  
@@ -252,6 +253,7 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
   
     // Перебор refdiv -> postdiv -> fbdiv. refdiv>1 даёт мелкий шаг VCO.  
     for (uint32_t refdiv = 1; refdiv <= 63; refdiv++) {  
+        wd_report(WD_CH_MAIN_LOOP);   // перебор до ~2 млн итераций — кормим WD 
         uint64_t ref_hz = xosc / refdiv;  
         if (ref_hz < 1000000u) break;          // вход VCO < 1 МГц — стоп  
         for (uint32_t p1 = 1; p1 <= 7; p1++) {  

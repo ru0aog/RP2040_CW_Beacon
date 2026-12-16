@@ -463,7 +463,7 @@ uint32_t      fm_file_size(FmFileId id) {
     
 // Регистрация MSC в TinyUSB-стеке (вызывать до TinyUSBDevice.begin())    
 void fm_msc_register() {    
-  usb_msc.setID("RP2040", "Climate Disk", "1.1");   // ревизия = кэш-ключ Windows  
+  usb_msc.setID("RP2040", "Beacon Disk", "1.1");   // ревизия = кэш-ключ Windows  
   usb_msc.setCapacity(FM_SECTOR_COUNT, FM_SECTOR_SIZE);    
   usb_msc.setReadWriteCallback(msc_read_cb, msc_write_cb, msc_flush_cb);      
   usb_msc.setUnitReady(true);     // образ уже построен в fm_init() — LUN READY сразу    
