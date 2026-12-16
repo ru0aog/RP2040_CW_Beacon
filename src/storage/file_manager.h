@@ -1,6 +1,6 @@
 #pragma once    
 // ============================================================================    
-// file_manager.h — виртуальный USB-диск FAT16 для RP2040_Climate_Beacon    
+// src/storage/file_manager.h — виртуальный USB-диск FAT16 для RP2040_Climate_Beacon    
 // Спецификация V2.4:    
 //  - диск 10 МБ FAT16 (по образцу af_fm.cpp RP2040_audio_dsp):    
 //    boot/FAT/каталог синтезируются, данные файлов — RAM-буферы и XIP;    

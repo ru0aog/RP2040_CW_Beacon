@@ -1,10 +1,9 @@
 // ============================================================================  
-// vfo.cpp — выбор бэкенда, делегирование вызовов, runtime-откат  
+// src/vfo/vfo.cpp — выбор бэкенда, делегирование вызовов, runtime-откат  
 // ============================================================================  
   
-#include "vfo.h"    
-#include "vfo_1tone.h"   // vfo_1tone_release    
-#include "vfo_dds.h"     // vfo_dds_clk_boost_exit    
+#include "vfo.h"
+#include "vfo_dds.h"
 #include "../beacon_state.h"    
 #include "../diagnostics.h"    
 #include "../storage/config_parser.h"    

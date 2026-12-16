@@ -1,5 +1,5 @@
 // ============================================================================  
-// board_init.cpp — реализация самодиагностики    
+// src/board_init.cpp — реализация самодиагностики    
 // I2C-скан и детект чипов перенесены из scanRP2040Ports()/I2C_Scan_module()    
 // проекта RP2040_beacon. OCTEST отключён: прежняя реализация зависела    
 // от tonegen (перенесён в old/); потолок разгона найден экспериментально    
@@ -12,7 +12,7 @@
 #include "storage/config_parser.h"  
 #include "storage/file_manager.h"  
 #include "storage/flash_store.h"
-#include "vfo/vfo_1tone.h"
+#include "vfo/vfo_dds.h"
 #include "pico/stdlib.h"    
 #include "hardware/i2c.h"    
 #include "hardware/watchdog.h"    

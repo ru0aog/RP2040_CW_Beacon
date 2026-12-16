@@ -13,8 +13,6 @@
 #include "src/diagnostics.h"  
 #include "src/beacon_state.h"  
 #include "src/watchdog.h"  
-#include "src/sensors.h"  
-#include "src/climate.h"  
 #include "src/board_init.h"
 #include "src/led.h"
 #include "src/power.h" 
@@ -35,8 +33,7 @@
 #include "src/trx/core_sync.h"  
 #include "src/vfo/vfo_iface.h"    
 #include "src/vfo/vfo.h"
-#include "src/vfo/vfo_1tone.h"    // vfo_1tone_poll — дизер GPOUT на Core 1
-#include "src/vfo/vfo_dds.h"      // vfo_dds_poll — MASH-1-1 на PIO clkdiv, Core 1
+#include "src/vfo/vfo_dds.h"      // vfo_dds_poll — MASH-1-1 на GPOUT, Core 1
 #include "hardware/watchdog.h"    // watchdog_hw->scratch — маркер OCTEST    
 
 extern bool report_generate_save(uint32_t t0, uint32_t t1, int16_t thr, bool auto_rpt);    
@@ -71,9 +68,6 @@ void tud_resume_cb(void)  { rt.usb_connected = true; }
 // ============================================================================  
 static void build_tx_message(char* buf, uint8_t buf_size) {    
   char tele[48];    
-  SensorData d;    
-  sensors_measure(&d);    
-  sensors_telemetry(&d, tele, sizeof(tele));    
     
   // Короткий формат: без climate-блока и OVER — иначе сообщение    
   // не влезает в JTTY_MAX_FRAMES*5 и jtty_load_message возвращает false    
@@ -97,11 +91,7 @@ static void st_idle() {
   // 2. Отложенные записи лога (накопились во время TX)      
   log_ring_flush_deferred();      
   // 3. Климатический замер    
-  if (climate_sample_due()) {    
-    s_idle_enter_ms = 0;  
-    beacon_set_state(ST_MEASURE);    
-    return;    
-  }    
+
   // 4. Конфигурация с ПК — применить и закоммитить во Flash    
   if (rt.config_pending) {    
     s_idle_enter_ms = 0;    
@@ -134,7 +124,6 @@ static void st_idle() {
 }  
   
 static void st_measure() {  
-  climate_take_sample();  
   beacon_set_state(ST_IDLE);  
 }  
   
@@ -318,8 +307,7 @@ void setup() {
   // ещё не стартовал, USB поднимется сразу на pll_sys и не отвалится никогда.    
   // pll_usb с этого момента свободен для ВЧ-синтеза (DDSRAW).    
 
-  vfo_1tone_enter();
-  // vfo_1tone_init_lite(); 
+  vfo_dds_enter();
   
   flash_store_init();           // ДО fm_init: скан слотов        
   log_ring_init();              // ДО fm_init: скан кольца → synth_len для каталога  
@@ -379,9 +367,6 @@ void setup() {
 
   rtc_dev_init(&Wire);          // после board_init — шина жива  
   led_set(0, 100, 100);
-  sensors_init();  
-  led_set(100, 0, 0);
-  climate_init();
 
   vfo_init();                   // после cfg_parse — hw_cfg.vfo_backend известен  
 
@@ -408,7 +393,6 @@ void loop() {
   rtc_poll();    
   vfo_poll();    
   led_poll();    
-  climate_update();             // подзамеры — без этого st_measure() пуст    
     
   switch (rt.state) {    
     case ST_IDLE:           st_idle();           break;    
@@ -437,8 +421,8 @@ void setup1() {}
 
 void loop1()  {        
   core_sync_core1_poll();   // парковка Flash-операций — первой        
-  vfo_1tone_poll();           // дизер clk_gpout.div (no-op, если !running)    
+  vfo_dds_poll();           // дизер clk_gpout.div (no-op, если !running)    
   // vfo_dds_poll();             // MASH-1-1 на PIO clkdiv (no-op, если !running)    
   // Если ни один дизер не активен — спим здесь один раз вместо двух.      
-  if (!vfo_1tone_running() && !vfo_dds_running()) sleep_ms(1);    
+  if (!vfo_dds_running() && !vfo_dds_running()) sleep_ms(1);    
 }

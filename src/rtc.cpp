@@ -1,5 +1,5 @@
 // ============================================================================  
-// rtc.cpp — DS3231/DS1307/внутренний RTC, безопасный детект  
+// src/rtc.cpp — DS3231/DS1307/внутренний RTC, безопасный детект  
 // ============================================================================  
   
 #include "rtc.h"    
@@ -10,7 +10,7 @@
 #include <hardware/rtc.h>    
 #include <pico/util/datetime.h>    
   
-extern bool debug_flag;   // определён в RP2040_Climate_Beacon.ino    
+extern bool debug_flag;   // определён в RP2040_CW_Beacon.cpp    
 static TwoWire*  s_wire = nullptr;    
 static uint8_t   s_addr = RTC_I2C_ADDRESS;   // адрес из device_DS[4]    
 static RtcStatus s_st   = { RTC_NONE, false, false, false };    

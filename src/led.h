@@ -1,7 +1,6 @@
 #pragma once  
 // ============================================================================  
-// led.h — heartbeat-индикация на WS2812B (GP16, RP2040-Zero)  
-// Порт af_led.cpp из RP2040_audio_dsp (bit-bang по SIO).  
+// src/led.h — heartbeat-индикация на WS2812B (GP16, RP2040-Zero)  
 // Heartbeat (период 1000 мс): набор -> вспышка -> спад -> пауза.  
 //   зелёный  — норма (IDLE/SLEEP)  
 //   красный  — передача (TX_ACTIVE)  

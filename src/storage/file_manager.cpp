@@ -1,5 +1,5 @@
 // ============================================================================  
-// file_manager.cpp — FAT16 виртуальный диск 10 МБ + TinyUSB MSC  
+// src/storage/file_manager.cpp — FAT16 виртуальный диск 10 МБ + TinyUSB MSC  
 // По образцу af_fm.cpp (RP2040_audio_dsp): FAT синтезируется формулой,  
 // в RAM только boot+dir+SET+TX+DEVICES (~19 КБ).  
 //   LBA 0        boot  

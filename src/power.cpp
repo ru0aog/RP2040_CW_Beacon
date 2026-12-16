@@ -1,5 +1,5 @@
 // ============================================================================  
-// power.cpp — реализация энергосбережения  
+// src/power.cpp — реализация энергосбережения  
 // ============================================================================  
   
 #include "power.h"  
@@ -7,8 +7,6 @@
 #include "diagnostics.h"  
 #include "watchdog.h"  
 #include "scheduler.h"  
-#include "climate.h"  
-#include "sensors.h"  
 #include "rtc.h"  
 #include "vfo/vfo.h"  
 #include "vfo/si5351_driver.h"  
