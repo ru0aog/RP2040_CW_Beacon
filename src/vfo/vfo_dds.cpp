@@ -84,16 +84,22 @@ static double   dds_tone_hz[DDS_MAX_TONES];
 // Утилиты  
 // ----------------------------------------------------------------------------  
   
-// clk_gpoutN по номеру пина: GP21->0, GP23->1, GP24->2, GP25->3  
-static bool dds_clk_for_pin(uint8_t pin, clock_handle_t* clk_idx) {  
-    switch (pin) {  
-        case 21: *clk_idx = clk_gpout0; return true;  
-        case 23: *clk_idx = clk_gpout1; return true;  
-        case 24: *clk_idx = clk_gpout2; return true;  
-        case 25: *clk_idx = clk_gpout3; return true;  
-        default: return false;  
-    }  
-}  
+// clk_gpoutN по номеру пина: GP21->0, GP23->1, GP24->2, GP25->3    
+static bool dds_clk_for_pin(uint8_t pin, clock_handle_t* clk_idx) {    
+    switch (pin) {    
+        case 21: *clk_idx = clk_gpout0; return true;    
+        case 23: *clk_idx = clk_gpout1; return true;    
+        case 24: *clk_idx = clk_gpout2; return true;    
+        case 25: *clk_idx = clk_gpout3; return true;    
+        default: return false;    
+    }    
+}    
+  
+// Публичная проверка: пин способен выводить clk_gpout.    
+// Дублирует список dds_clk_for_pin — держать синхронно.    
+bool vfo_dds_pin_valid(uint8_t pin) {    
+    return (pin == 21 || pin == 23 || pin == 24 || pin == 25);    
+}    
   
 // Делитель flash под clk_sys (та же логика, что в vfo_gpout/vfo_vhf)  
 static void __not_in_flash_func(dds_set_flash_div)(uint32_t clk_sys_hz) {  

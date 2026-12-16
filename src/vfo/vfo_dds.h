@@ -3,10 +3,10 @@
  *  src/vfo/vfo_dds.h — DDS-тонгенератор на PLL_USB + CLOCK_GPOUT (1кГц..225 МГц)  
  *  
  *  Архитектура (разгон ядра только на время передачи):  
- *   - vfo_dds_enter(): pll_sys -> 384 МГц (vsel=1.30 В, BAUDR-fix,  
- *     запрет прерываний); clk_usb -> pll_sys/8 = 48 МГц (USB жив);  
- *     clk_adc -> pll_sys/8 = 48 МГц; clk_rtc -> pll_sys/8192 ~ 46.9 кГц;  
- *     clk_peri -> clk_sys; pll_usb полностью свободен для ВЧ-синтеза.  
+ *   - vfo_dds_enter(): pll_sys -> 192 МГц (vsel=1.15 В, BAUDR-fix,    
+ *     запрет прерываний); clk_usb -> pll_sys/4 = 48 МГц (USB жив);    
+ *     clk_adc -> pll_sys/4 = 48 МГц; clk_rtc -> pll_sys/4096 = 46.9 кГц;    
+ *     clk_peri -> XOSC 12 МГц; pll_usb полностью свободен для ВЧ-синтеза.
  *   - ВЧ-тракт: XOSC -> pll_usb (refdiv*fbdiv) -> postdiv (p1*p2) ->  
  *     clk_gpoutN (делитель 24.8) -> GP21/23/24/25.  
  *   - Сетка тонов: f(tone) = base_hz + tone*step_hz; каждый тон — свой  
@@ -104,9 +104,14 @@ void     vfo_dds_poll(void);
 
 void vfo_dds_release(void);   // gpout off + running=false, разгон сохраняется
 
-/* Диагностика */    
-double   vfo_dds_carrier_hz(void);      
-bool     vfo_dds_running(void);    
-bool     vfo_dds_inited(void);  
+/* Диагностика */      
+double   vfo_dds_carrier_hz(void);        
+bool     vfo_dds_running(void);      
+bool     vfo_dds_inited(void);    
+    
+void vfo_dds_init_lite(void);    
   
-void vfo_dds_init_lite(void);  
+/* Пин способен выводить clk_gpout (GP21/23/24/25)?    
+   Используется при выборе DDS-топологии в setup() и валидации    
+   PIN_FREQ_OUT: true -> GPOUT-DDS, false -> PIO-DDS. */    
+bool     vfo_dds_pin_valid(uint8_t pin);

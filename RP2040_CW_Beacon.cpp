@@ -210,34 +210,34 @@ static void st_tx_prepare() {
     // Код RSID: из задачи (t->param) или из RSIDTX <код> (g_rsid_code)
     case MODE_RSID: load_ok = rsid_load_code(t->active ? t->param : g_rsid_code); break;
     default:        load_ok = jtty_load_message(msg); break;
-  }    
-  if (!load_ok) {        
-    msg_printf("[TX] encode FAIL mode=%u len=%u msg='%s'\n",      
-                  (unsigned)mode_id, (unsigned)strlen(msg), msg);      
-    diag_event(EV_TX_ABORT, 0xE1);        // encode fail — битый позывной/сообщение        
-    s_tx_task = -1;        
-    beacon_set_state(ST_IDLE);        
-    return;        
-  }        
-    
-  // Поднимаем тракт: AMP → несущая → старт мода    
-  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);    
-  if (!vfo_key(true)) {    
-    diag_event(EV_TX_ABORT, 0xE2);        // vfo_key/start fail    
-    if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);    
-    s_tx_task = -1;    
-    beacon_set_state(ST_IDLE);    
-    return;    
-  }    
+  }
+  if (!load_ok) {
+    msg_printf("[TX] encode FAIL mode=%u len=%u msg='%s'\n",
+                  (unsigned)mode_id, (unsigned)strlen(msg), msg);
+    diag_event(EV_TX_ABORT, 0xE1);        // encode fail — битый позывной/сообщение
+    s_tx_task = -1;
+    beacon_set_state(ST_IDLE);
+    return;
+  }
+
+  // Поднимаем тракт: AMP → несущая → старт мода
+  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);
+  if (!vfo_key(true)) {
+    diag_event(EV_TX_ABORT, 0xE2);        // vfo_key/start fail
+    if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);
+    s_tx_task = -1;
+    beacon_set_state(ST_IDLE);
+    return;
+  }
   
-  rt.is_transmitting = true;  
-  wd_resume(WD_CH_TX);  
-  diag_event(EV_TX_START, (uint8_t)s_tx_task);  
-  s_mode->start(time_us_64());  
-  beacon_set_state(ST_TX_ACTIVE);  
-}  
-  
-static void st_tx_active() {  
+  rt.is_transmitting = true;
+  wd_resume(WD_CH_TX);
+  diag_event(EV_TX_START, (uint8_t)s_tx_task);
+  s_mode->start(time_us_64());
+  beacon_set_state(ST_TX_ACTIVE);
+}
+
+static void st_tx_active() {
   if (!s_mode->service()) {  
     // service вернул false — ошибка VFO → аварийный стоп  
     beacon_request_tx_stop(TX_STOP_VFO_ERROR);  
@@ -296,23 +296,40 @@ static void st_error_recovery() {
 // Core 0
 // ============================================================================  
 
-void setup() {  
-  core_sync_init();             // ДО flash_store_init/fm_init: append паркует core1        
-  
-  // Разгон pll_sys -> 192 МГц и пересадка clk_usb -> pll_sys/4 = 48 МГц    
-  // ДО Serial.begin()/TinyUSBDevice: переключение clk_usb на лету вешает    
-  // работающий контроллер (проверено — tud_init не поднимает). Здесь стек    
-  // ещё не стартовал, USB поднимется сразу на pll_sys и не отвалится никогда.    
-  // pll_usb с этого момента свободен для ВЧ-синтеза (DDSRAW).    
-
-  if (!vfo_dds_enter()) Serial.println(F("[BOOT] vfo_dds_enter failed"));
-  
-  flash_store_init();           // ДО fm_init: скан слотов        
-  log_ring_init();              // ДО fm_init: скан кольца → synth_len для каталога  
-  report_store_init();          // ДО fm_init: скан кольца отчётов → dir-записи RPT_*  
-  fm_init();                    // восстановление файлов + fm_set_ready()      
-  fm_msc_register();            // MSC-дескрипторы ПЕРВЫМИ — до энумерации    
-  Serial.begin(115200);    
+void setup() {    
+  core_sync_init();             // ДО flash_store_init/fm_init: append паркует core1          
+    
+  flash_store_init();           // ДО fm_init: скан слотов          
+  log_ring_init();              // ДО fm_init: скан кольца → synth_len для каталога    
+  report_store_init();          // ДО fm_init: скан кольца отчётов → dir-записи RPT_*    
+  fm_init();                    // восстановление файлов + fm_set_ready()        
+    
+  // Ранняя конфигурация: PIN_FREQ_OUT определяет клоковую топологию,      
+  // а пересадка clk_usb возможна только ДО старта USB-стека (на лету      
+  // вешает контроллер — проверено, tud_init не поднимает). Warning'и      
+  // парсера здесь уходят в никуда — полный cfg_parse_set повторится      
+  // ниже после Serial.begin и отпечатает их снова.      
+  cfg_defaults(&hw_cfg, &tx_cfg);      
+  cfg_parse_set(fm_file_data(FM_SET), fm_file_size(FM_SET), &hw_cfg);    
+    
+  // Выбор DDS-топологии — один раз за загрузку, далее read-only:      
+  //   GPOUT-пин (21/23/24/25) -> pll_sys=192, pll_usb — RF-синтезатор;      
+  //   иной GPIO               -> PIO-DDS: дефолтные клоки RP2040 это уже      
+  //                              «pll_usb=48 -> периферия», pll_sys      
+  //                              свободен для автотюна (движок — Этап 2);      
+  //   -1                      -> DDS off, только Si5351, клоки дефолтные.    
+  bool dds_enter_ok = true;    
+  if (hw_cfg.pin_freq_out < 0) {    
+    active_topology = DDS_TOPO_NONE;    
+  } else if (vfo_dds_pin_valid((uint8_t)hw_cfg.pin_freq_out)) {    
+    active_topology = DDS_TOPO_GPOUT;    
+    dds_enter_ok = vfo_dds_enter();   // pll_sys->192, clk_usb->pll_sys/4    
+  } else {    
+    active_topology = DDS_TOPO_PIO;   // клоки не трогаем: pll_usb=48 -> периферия    
+  }    
+    
+  fm_msc_register();            // MSC-дескрипторы ПЕРВЫМИ — до энумерации      
+  Serial.begin(115200);
   led_init();  
   led_set(0, 0, 100);  
   
@@ -323,9 +340,16 @@ void setup() {
     Serial.printf("[OCTEST] reboot marker: died at %lu MHz step\n",  
                   (unsigned long)octest_mhz);  
   }  
-  uint32_t t0 = millis();  
-  while (!Serial && (millis() - t0) < 2000) { TinyUSBDevice.task(); }  
-  serial_cmd_init();  
+  uint32_t t0 = millis();    
+  while (!Serial && (millis() - t0) < 2000) { TinyUSBDevice.task(); }    
+  serial_cmd_init();    
+    
+  Serial.printf("[BOOT] DDS topology: %s (PIN_FREQ_OUT=%d)\n",    
+                active_topology == DDS_TOPO_GPOUT ? "GPOUT (pll_sys=192, pll_usb=RF)" :    
+                active_topology == DDS_TOPO_PIO   ? "PIO (pll_usb=48, pll_sys=autotune)" :    
+                                                    "NONE (Si5351 only)",    
+                (int)hw_cfg.pin_freq_out);    
+  if (!dds_enter_ok) Serial.println(F("[BOOT] vfo_dds_enter failed")); 
   
   diag_init();    
   beacon_init();    

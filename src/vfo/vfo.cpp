@@ -16,7 +16,9 @@
 extern uint8_t device_SI[5];  
 // Конфигурация железа (SET.TXT), заполняется config_parser  
 extern HwConfig hw_cfg;  
-  
+
+DdsTopology active_topology = DDS_TOPO_GPOUT;  // фиксируется в setup()
+
 static const VfoEngine* s_eng = nullptr;   // активный бэкенд  
 static uint8_t          s_active = VFO_BACKEND_NONE;  
 static bool             s_keyed  = false;  // излучаем ли сейчас  
