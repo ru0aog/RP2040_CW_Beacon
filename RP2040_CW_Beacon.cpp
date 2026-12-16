@@ -19,6 +19,7 @@
 #include "src/rtc.h"  
 #include "src/scheduler.h"  
 #include "src/serial_cmd.h"
+#include "src/disp/disp.h"      // disp_* менеджер + msg_* диспетчер сообщений  
 #include "src/modes/mode_iface.h"  
 #include "src/modes/cw.h"
 #include "src/modes/jtty_codec.h"
@@ -66,9 +67,12 @@ void tud_resume_cb(void)  { rt.usb_connected = true; }
 // ============================================================================  
 // Формирование JTTY-отчёта (по образцу RP2040_beacon)  
 // ============================================================================  
-static void build_tx_message(char* buf, uint8_t buf_size) {    
-  char tele[48] = {0};
-}    
+static void build_tx_message(char* buf, uint8_t buf_size) {      
+  // Короткий формат: без climate-блока и OVER — иначе сообщение      
+  // не влезает в JTTY_MAX_FRAMES*5 и jtty_load_message возвращает false      
+  snprintf(buf, buf_size, "DE %s/B %s",        
+           tx_cfg.callsign.c_str(), tx_cfg.qth.c_str());        
+}      
   
 // ============================================================================  
 // Обработчики состояний  
@@ -169,7 +173,7 @@ static void st_tx_prepare() {
                   : (t->active ? t->mode : MODE_JTTY);    
   s_mode = mode_by_id(mode_id);    
   if (!s_mode) {    
-    Serial.printf("[TX] FAIL: unknown mode %u\n", (unsigned)mode_id);    
+    msg_printf("[TX] FAIL: unknown mode %u\n", (unsigned)mode_id);    
     diag_event(EV_TX_ABORT, 0xE3);    
     s_tx_task = -1;    
     beacon_set_state(ST_IDLE);    
@@ -180,7 +184,7 @@ static void st_tx_prepare() {
   const ModeDesc* md = s_mode->desc();        
   uint64_t base_mHz = (uint64_t)freq_hz * 1000ULL + md->base_offset_mHz;      
     
-  Serial.printf("[TX] grid: freq=%lu Hz base=%llu mHz step=%llu mHz tones=%u\n",  
+  msg_printf("[TX] grid: freq=%lu Hz base=%llu mHz step=%llu mHz tones=%u\n",  
                 (unsigned long)freq_hz, (unsigned long long)base_mHz,  
                 (unsigned long long)md->step_mHz, (unsigned)md->ntones);  
     
@@ -208,7 +212,7 @@ static void st_tx_prepare() {
     default:        load_ok = jtty_load_message(msg); break;
   }    
   if (!load_ok) {        
-    Serial.printf("[TX] encode FAIL mode=%u len=%u msg='%s'\n",      
+    msg_printf("[TX] encode FAIL mode=%u len=%u msg='%s'\n",      
                   (unsigned)mode_id, (unsigned)strlen(msg), msg);      
     diag_event(EV_TX_ABORT, 0xE1);        // encode fail — битый позывной/сообщение        
     s_tx_task = -1;        
@@ -301,7 +305,7 @@ void setup() {
   // ещё не стартовал, USB поднимется сразу на pll_sys и не отвалится никогда.    
   // pll_usb с этого момента свободен для ВЧ-синтеза (DDSRAW).    
 
-  vfo_dds_enter();
+  if (!vfo_dds_enter()) Serial.println(F("[BOOT] vfo_dds_enter failed"));
   
   flash_store_init();           // ДО fm_init: скан слотов        
   log_ring_init();              // ДО fm_init: скан кольца → synth_len для каталога  
@@ -357,7 +361,7 @@ void setup() {
     }    
   }    
 
-  //board_init(BI_BASIC);
+  disp_init();                  // после board_init — device_DL заполнен  
 
   rtc_dev_init(&Wire);          // после board_init — шина жива  
   led_set(0, 100, 100);
@@ -387,7 +391,8 @@ void loop() {
   rtc_poll();    
   vfo_poll();    
   led_poll();    
-    
+  disp_poll();                  // статус-строка + перерисовка по dirty
+
   switch (rt.state) {    
     case ST_IDLE:           st_idle();           break;    
     case ST_MEASURE:        st_measure();        break;    
