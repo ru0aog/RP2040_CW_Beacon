@@ -3,7 +3,7 @@
 // Спецификация V2.3. GPLv3.
 //  
 // Автономный мультимодовый КВ/УКВ-маяк: Передачи по расписанию,
-// ВЧ-генератор PIO-DDS или Si5351,
+// ВЧ-генератор DDS (pll_usb + clk_gpout) или Si5351
 // конфигурация через виртуальный USB-диск FAT16.
 // ============================================================================  
   
@@ -33,7 +33,7 @@
 #include "src/trx/core_sync.h"  
 #include "src/vfo/vfo_iface.h"    
 #include "src/vfo/vfo.h"
-#include "src/vfo/vfo_dds.h"      // vfo_dds_poll — MASH-1-1 на GPOUT, Core 1
+#include "src/vfo/vfo_dds.h"      // vfo_dds_poll — дизер clk_gpout.div, Core 1  
 #include "hardware/watchdog.h"    // watchdog_hw->scratch — маркер OCTEST    
 
 extern bool report_generate_save(uint32_t t0, uint32_t t1, int16_t thr, bool auto_rpt);    
@@ -67,12 +67,7 @@ void tud_resume_cb(void)  { rt.usb_connected = true; }
 // Формирование JTTY-отчёта (по образцу RP2040_beacon)  
 // ============================================================================  
 static void build_tx_message(char* buf, uint8_t buf_size) {    
-  char tele[48];    
-    
-  // Короткий формат: без climate-блока и OVER — иначе сообщение    
-  // не влезает в JTTY_MAX_FRAMES*5 и jtty_load_message возвращает false    
-  snprintf(buf, buf_size, "DE %s/B %s %s",      
-           tx_cfg.callsign.c_str(), tx_cfg.qth.c_str(), tele);      
+  char tele[48] = {0};
 }    
   
 // ============================================================================  
@@ -259,7 +254,7 @@ static void st_tx_stop() {
   // Физическая последовательность гашения — только здесь  
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
   vfo_key(false);  
-  vfo_dds_release();          // снять boost, если бэкенд clk_gpout    
+  vfo_dds_release();          // gpout off + running=false (no-op, если DDS не бежал)
   rt.is_transmitting = false;  
   wd_suspend(WD_CH_TX);  
   
@@ -421,7 +416,5 @@ void setup1() {}
 void loop1()  {        
   core_sync_core1_poll();   // парковка Flash-операций — первой        
   vfo_dds_poll();           // дизер clk_gpout.div (no-op, если !running)    
-  // vfo_dds_poll();             // MASH-1-1 на PIO clkdiv (no-op, если !running)    
-  // Если ни один дизер не активен — спим здесь один раз вместо двух.      
-  if (!vfo_dds_running() && !vfo_dds_running()) sleep_ms(1);    
+  if (!vfo_dds_running()) sleep_ms(1);  
 }
