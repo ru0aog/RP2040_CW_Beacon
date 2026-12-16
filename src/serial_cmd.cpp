@@ -95,14 +95,17 @@ static void cmd_status() {
   
   // Аппаратный паспорт: результаты OCTEST (потолок разгона)  
   const HwPassport* pp = flash_store_passport();  
-  if (pp) {  
-    Serial.printf("Passport: clk_sys_max=%lu Hz pll_vco_max=%lu Hz xosc_corr=%ld ppb wd_resets=%lu boots=%lu\r\n",  
-      (unsigned long)pp->clk_sys_max_hz,  
-      (unsigned long)pp->pll_vco_max_hz,  
-      (long)pp->xosc_corr_ppb,  
-      (unsigned long)pp->watchdog_resets,  
-      (unsigned long)pp->boot_count);  
-  }
+  if (pp) {    
+    Serial.printf("Passport: clk_sys_max=%lu Hz pll_vco_max=%lu Hz xosc_corr=%ld ppb wd_resets=%lu boots=%lu\r\n",    
+      (unsigned long)pp->clk_sys_max_hz,    
+      (unsigned long)pp->pll_vco_max_hz,    
+      (long)pp->xosc_corr_ppb,    
+      (unsigned long)pp->watchdog_resets,    
+      (unsigned long)pp->boot_count);    
+  }  
+  Serial.printf("XOSC: corr=%ld ppb (SET.TXT) -> xosc=%.0f Hz\r\n",  
+      (long)hw_cfg.xosc_corr_ppb,  
+      calibrated_xosc_hz());
   Serial.printf("clk_sys=%lu clk_usb=%lu clk_rtc=%lu\r\n",  
       (unsigned long)clock_get_hz(clk_sys),  
       (unsigned long)clock_get_hz(clk_usb),  
