@@ -51,7 +51,7 @@ int8_t scheduler_check();
 int32_t scheduler_next_start_minute();    
   
 // Отметка конца передачи — вызывается из st_tx_stop() при TX_FINISH.    
-// now_min — минуты суток (как в scheduler_check). Нужен для режима    
+// now_sec — секунды суток (0..86399). Нужен для режима    
 // «пауза от конца TX» (interval_sec > 0).    
 void scheduler_note_tx_end(uint32_t now_sec);   // секунды суток (0..86399)
   

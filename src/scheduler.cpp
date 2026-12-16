@@ -118,9 +118,12 @@ int32_t scheduler_next_start_minute() {
     // TX ещё не было → старт сразу при входе в окно → ближайший = сейчас.    
     if (t->interval_sec > 0) {    
       int32_t cand;    
-      if (s_last_tx_end_s < 0) {    
-        cand = (int32_t)now_min;                       // «уже пора»    
-      } else {      
+      if (s_last_tx_end_s < 0) {        
+        // TX ещё не было → старт при входе в окно: сейчас, если в окне,        
+        // иначе — ближайшее открытие окна (сегодня или завтра)        
+        cand = in_window(t, now_min) ? (int32_t)now_min        
+             : (s > now_min) ? (int32_t)s : (int32_t)s + 1440;        
+      } else {
         uint32_t nxt = (uint32_t)s_last_tx_end_s + t->interval_sec;      
         cand = (int32_t)(nxt / 60UL);                  // минуты суток (+сутки)      
         // Если пауза истекает вне окна — реальный старт не раньше    
