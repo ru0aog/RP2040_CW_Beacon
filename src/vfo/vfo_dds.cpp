@@ -606,8 +606,8 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
             // Snap кандидата — по его собственному c_out (Δstep зависит от pll_out)  
             uint32_t c_snap = (1u << 26);  
             if (ntones > 1 && step_mHz > 0) {  
-                double ds = 256.0 * (double)c_out * ((double)step_mHz / 1000.0) /  
-                            (f_i * f_i);  
+            double ds = 256.0 * (double)c_out * ((double)step_mHz / 1000.0) /
+                        (f_i * f_i) * 4294967296.0;   // Q8 -> единицы step (2^32)
                 uint32_t lm = (uint32_t)(ds / 4.0);  
                 if (lm < c_snap) c_snap = lm;  
                 if (c_snap < (1u << 20)) c_snap = (1u << 20);  
@@ -647,8 +647,8 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
     double f_base_d  = (double)base_hz;  
     uint32_t snap_lim = (1u << 26);  
     if (ntones > 1 && step_hz_d > 0.0) {  
-        double dstep = 256.0 * (double)pll_out * step_hz_d /  
-                       (f_base_d * f_base_d);  
+        double dstep = 256.0 * (double)pll_out * step_hz_d /
+                       (f_base_d * f_base_d) * 4294967296.0;
         uint32_t lim = (uint32_t)(dstep / 4.0);  
         if (lim < snap_lim) snap_lim = lim;  
         if (snap_lim < (1u << 20)) snap_lim = (1u << 20);  // не уже ~0.000024  
@@ -693,10 +693,10 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
         // Размах дизера: сдвиг мгновенной частоты на 1 LSB frac делителя.  
         // swing ~ f/(256*D); MASH даёт коррекцию -1..+2 -> полка ~±2*swing.  
         double D = (double)dq8 / 256.0 + (double)st / (256.0 * 4294967296.0);  
-        double swing = (D > 0.0)  
-            ? (double)pll_out / (2.0 * D) -  
-              (double)pll_out / (2.0 * (D + 1.0 / 256.0))  
-            : 0.0;  
+        double swing = (D > 0.0)
+            ? (double)pll_out / D -
+              (double)pll_out / (D + 1.0 / 256.0)
+            : 0.0;
   
         Serial.printf("[1T] tone%u: f=%lu div_q8=%lu step=%lu f_act=%lu swing=%lu Hz/frac\n",  
                       (unsigned)i,  
