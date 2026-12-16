@@ -57,7 +57,11 @@ void scheduler_note_tx_end(uint32_t now_sec);   // секунды суток (0.
   
 // Конец последней TX — секунды суток (0..86399), -1 если TX ещё не было.  
 // Для cmd_sched: точный расчёт «след. старт через» у S-задач.  
-int32_t scheduler_last_tx_end_sec();
+int32_t scheduler_last_tx_end_sec();  
+  
+// Секунды до ближайшего срабатывания любой активной задачи.  
+// 0 = слот активен сейчас; -1 = нет задач / RTC невалиден.  
+int32_t scheduler_next_due_sec();
 
 // Отладочная печать расписания.  
 void scheduler_print();  

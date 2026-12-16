@@ -241,7 +241,7 @@ static void cmd_sched() {
       (unsigned)t[i].param);      
   }      
   Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));
-  int32_t delta_s = scheduler_last_tx_end_sec();    
+  int32_t delta_s = scheduler_next_due_sec();
   if (delta_s < 0) {    
     Serial.println(F("след. старт: нет активных задач"));    
     return;    
