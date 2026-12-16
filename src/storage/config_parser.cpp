@@ -268,7 +268,7 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
     "[CALL]=N0CALL\r\n"        
     "[QTH]=XX00XX\r\n"        
     "[MSG]=DE {CALL}/B {LOC}\r\n"    
-    "[TASK_00]=OFF,DAILY,00:00,23:59,60,3600000\r\n");
+    "[TASK_00]=CW,DAILY,00:00,23:59,S30,144150000\r\n");
 }
   
 void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {    
