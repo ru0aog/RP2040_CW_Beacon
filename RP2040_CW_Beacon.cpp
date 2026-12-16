@@ -272,11 +272,13 @@ static void st_tx_stop() {
   vfo_dds_release();          // gpout off + running=false (no-op, если DDS не бежал)
   vfo_pdds_release();         // SM off + running=false (no-op, если PIO-DDS не бежал)
   vfo_pdds_clk_boost_exit();  // pll_sys -> 133 МГц, vsel -> default 
-  rt.is_transmitting = false;  
-  wd_suspend(WD_CH_TX);  
-  
-  if (rt.last_tx_stop_reason == TX_STOP_OK) {    
-    diag_event(EV_TX_FINISH, (uint8_t)s_tx_task);    
+  rt.is_transmitting = false;    
+  wd_suspend(WD_CH_TX);    
+  log_ring_flush_deferred();   // сбросить очередь TX-событий ДО записи FINISH —  
+                             // иначе TX_START уйдёт в кольцо позже TX_FINISH  
+    
+  if (rt.last_tx_stop_reason == TX_STOP_OK) {      
+    diag_event(EV_TX_FINISH, (uint8_t)s_tx_task);
     // Отметка конца TX — точка отсчёта паузы для S-задач (interval_sec).    
     // Только при штатном финишe: после ABORT задача перезапустится    
     // на следующей минуте — повтор после сбоя, а не молчание до паузы.    
