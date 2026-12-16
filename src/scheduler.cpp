@@ -95,7 +95,9 @@ int8_t scheduler_check() {
 
 void scheduler_note_tx_end(uint32_t now_sec) {    
   s_last_tx_end_s = (int32_t)(now_sec % 86400UL);    
-}    
+}
+
+int32_t scheduler_last_tx_end_sec() { return s_last_tx_end_s; }  
 
 // ----------------------------------------------------------------------------  
 int32_t scheduler_next_start_minute() {  
@@ -168,7 +170,83 @@ int32_t scheduler_next_start_minute() {
   }  
   return best;   // минуты от полуночи сегодня; >1440 = завтра  
 }  
+
+// ----------------------------------------------------------------------------    
+// Секунды до ближайшего срабатывания — для cmd_sched (точный обратный отсчёт).    
+// ----------------------------------------------------------------------------    
+int32_t scheduler_next_due_sec() {    
+  if (!rt.rtc_time_valid) return -1;    
+  uint16_t y; uint8_t mo, d, h, mi, sec, wd;    
+  if (!rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) return -1;    
+  uint16_t now_min   = (uint16_t)h * 60 + mi;    
+  uint32_t now_sec_d = (uint32_t)h * 3600UL + (uint32_t)mi * 60UL + sec;    
   
+  int32_t best = -1;    
+  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {    
+    TaskItem* t = &s_tasks[i];    
+    if (!t->active) continue;    
+    if (t->days && !(t->days & (1u << (wd - 1)))) continue;    
+  
+    uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;    
+    uint16_t e = (uint16_t)t->end_hour   * 60 + t->end_min;    
+    int32_t cand = -1;    
+  
+    if (t->interval_sec) {    
+      // ---- S-режим: пауза от конца предыдущей TX ----    
+      if (s_last_tx_end_s < 0) {    
+        // TX ещё не было → старт при входе в окно    
+        if (in_window(t, now_min)) {    
+          cand = 0;                                   // уже пора    
+        } else {    
+          uint32_t open_s = (uint32_t)s * 60UL;       // открытие окна, сек суток    
+          cand = (open_s > now_sec_d) ? (int32_t)(open_s - now_sec_d)    
+                                      : (int32_t)(open_s + 86400UL - now_sec_d);    
+        }    
+      } else {    
+        uint32_t due = (uint32_t)s_last_tx_end_s + t->interval_sec;    
+        if (due <= now_sec_d) {    
+          cand = in_window(t, now_min) ? 0    
+                 : (int32_t)(((s * 60UL) > now_sec_d)    
+                             ? (s * 60UL - now_sec_d)    
+                             : (s * 60UL + 86400UL - now_sec_d));    
+        } else {    
+          uint32_t delta = due - now_sec_d;    
+          // истечение паузы должно попасть в окно — иначе ждём открытия    
+          uint16_t due_min = (uint16_t)((due / 60UL) % 1440UL);    
+          cand = in_window(t, due_min) ? (int32_t)delta    
+                 : (int32_t)(((s * 60UL) > now_sec_d)    
+                             ? (s * 60UL - now_sec_d)    
+                             : (s * 60UL + 86400UL - now_sec_d));    
+        }    
+      }    
+    } else {    
+      // ---- Сетка: ближайший слот start + k*interval ----    
+      if (in_window(t, now_min)) {    
+        uint16_t off = (now_min >= s) ? (uint16_t)(now_min - s)    
+                                    : (uint16_t)(now_min + 1440 - s);    
+        if (t->interval_min == 0) {    
+          cand = (off == 0) ? 0 : -1;                 // разовая — только в start    
+        } else {    
+          uint32_t next = (uint32_t)s + (uint32_t)(off / t->interval_min + 1)    
+                                        * t->interval_min;    
+          uint16_t e2 = (e > s) ? e : (uint16_t)(e + 1440);    
+          uint16_t s2 = s;    
+          if (next - s2 <= (uint32_t)(e2 - s2))    
+            cand = (int32_t)(next * 60UL - now_sec_d);    
+        }    
+      }    
+      if (cand < 0) {    
+        // вне окна / окно исчерпано → ближайшее открытие    
+        uint32_t open_s = (uint32_t)s * 60UL;    
+        cand = (open_s > now_sec_d) ? (int32_t)(open_s - now_sec_d)    
+                                    : (int32_t)(open_s + 86400UL - now_sec_d);    
+      }    
+    }    
+    if (best < 0 || cand < best) best = cand;    
+  }    
+  return best;    
+}    
+
 // ----------------------------------------------------------------------------  
 void scheduler_print() {  
   Serial.println(F("=== Расписание передач ==="));  

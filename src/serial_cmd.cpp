@@ -241,24 +241,19 @@ static void cmd_sched() {
       (unsigned)t[i].param);      
   }      
   Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));
-  int32_t next = scheduler_next_start_minute();  
-  if (next < 0) {  
-    Serial.println(F("след. старт: нет активных задач"));  
-    return;  
-  }  
-  // next — минута суток (>=1440 = завтра); считаем дельту от текущего времени  
-  uint16_t y; uint8_t mo, d, h, mi, sec, wd;  
-  if (!rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {  
-    Serial.printf("след. старт, мин суток: %ld\r\n", (long)next);  
-    return;  
-  }  
-  int32_t now_min = (int32_t)h * 60 + mi;  
-  int32_t delta_s = (next - now_min) * 60 - sec;  
-  if (delta_s < 0) delta_s += 1440 * 60;          // страховка от гонки на границе минуты  
-  Serial.printf("след. старт через %02ld:%02ld:%02ld\r\n",  
-                (long)(delta_s / 3600), (long)((delta_s / 60) % 60),  
-                (long)(delta_s % 60));  
-}  
+  int32_t delta_s = scheduler_last_tx_end_sec();    
+  if (delta_s < 0) {    
+    Serial.println(F("след. старт: нет активных задач"));    
+    return;    
+  }    
+  if (delta_s == 0) {    
+    Serial.println(F("след. старт: сейчас (слот активен)"));    
+    return;    
+  }    
+  Serial.printf("след. старт через %02ld:%02ld:%02ld\r\n",    
+                (long)(delta_s / 3600), (long)((delta_s / 60) % 60),    
+                (long)(delta_s % 60));    
+}    
 
 // SETTIME YYYY-MM-DD HH:MM:SS DOW — установка времени RTC  
 // DOW: 1=Пн ... 7=Вс. Пример: SETTIME 2026-12-06 12:00:00 7  

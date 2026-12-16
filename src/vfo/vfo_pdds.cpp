@@ -826,8 +826,8 @@ void vfo_pdds_clk_boost_enter(unsigned int target_freq_hz) {
 }  
   
 void vfo_pdds_clk_boost_exit(void) {    
-    if (!pdds_clk_boosted &&    
-        pdds_current_clk_sys_hz == pdds_pll_nominal.clk_sys_hz) return; 
+    if (!pdds_clk_boosted) return;   // boost поднимал только PDDS-init —    
+                                     // чужой pll_sys (GPOUT 192 МГц) не трогаем 
   
     bool parked = core_sync_park_core1(0);  
     pdds_set_clk_sys(pdds_pll_nominal, VREG_VOLTAGE_DEFAULT);  
