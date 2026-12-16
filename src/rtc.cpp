@@ -373,15 +373,27 @@ void rtc_poll() {
     return;  
   }  
   
-  if (!s_st.responding) {  
-    // RTC вернулся — повторный детект и статус  
-    s_st.responding = true;  
-    rt.rtc_responding = true;  
-    rtc_check_status();  
-    rt.rtc_oscillator_status_ok = s_st.oscillator_status_ok;  
-    diag_event(EV_RECOVERY_OK, 0);  
-  }  
-}  
+  if (!s_st.responding) {    
+    // RTC вернулся — повторный детект и статус    
+    s_st.responding = true;    
+    rt.rtc_responding = true;    
+    rtc_check_status();    
+    rt.rtc_oscillator_status_ok = s_st.oscillator_status_ok;    
+    diag_event(EV_RECOVERY_OK, 0);    
+  }    
+  
+  // Ревалидация времени: восстановление time_valid после потери связи    
+  // или после снятия OSF (SET TIME / rtc_clear_osf).    
+  if (!s_st.time_valid) {    
+    uint16_t y; uint8_t mo, d, h, mi, se, wd;    
+    if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd) &&    
+        rtc_plausible(y, mo, d) && s_st.oscillator_status_ok) {    
+      s_st.time_valid = true;    
+      rt.rtc_time_valid = true;    
+      diag_event(EV_RECOVERY_OK, 1);   // доверие к часам восстановлено    
+    }    
+  }    
+}    
 
 // ----------------------------------------------------------------------------    
 // Unix time — для LogRec.epoch кольцевого лога    
