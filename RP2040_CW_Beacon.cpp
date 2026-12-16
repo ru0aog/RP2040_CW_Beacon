@@ -91,12 +91,15 @@ static void st_idle() {
   log_ring_flush_deferred();      
   // 3. Климатический замер    
 
-  // 4. Конфигурация с ПК — применить и закоммитить во Flash    
-  if (rt.config_pending || flash_store_pending()) {      
-    s_idle_enter_ms = 0;      
-    beacon_set_state(ST_CONFIG_UPDATE);      
-    return;      
-  }
+  // 4. Конфигурация с ПК — применить и закоммитить во Flash.  
+  //    flash_store_write отклоняет записи в первые 5 с после boot  
+  //    (EV_FLASH_ERROR 0xFF) — не входим в CONFIG_UPDATE раньше  
+  //    разрешённого окна: pending сохранится и применится позже.  
+  if ((rt.config_pending || flash_store_pending()) && millis() >= 5000) {        
+    s_idle_enter_ms = 0;        
+    beacon_set_state(ST_CONFIG_UPDATE);        
+    return;        
+  }  
   /*
   // 5. Сон — если разрешён, USB отключён и есть бюджет        
   if (!rt.usb_connected && power_sleep_allowed() &&        
