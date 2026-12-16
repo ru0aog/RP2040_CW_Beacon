@@ -135,7 +135,6 @@ static void cw_start(uint64_t t0_us) {
     s_pos         = 0;    
     s_finished    = (s_total == 0);    
     s_printed_chr = -1;    
-    Serial.print(F("[CW] \""));          // эхо-строка, закроется '\n' в service    
     disp_putc('>');                      // префикс передачи в скролл-буфере
 }
   
@@ -158,7 +157,7 @@ static bool cw_service(void) {
   
     if (s_pos >= s_total) {    
         s_finished = true;    
-        Serial.println('"');             // закрыть эхо-строку
+        if (Serial) Serial.println('"'); // закрыть эхо-строку
         disp_putc('\n');                 // перевод строки скролла
         return true;    
     }    
@@ -166,8 +165,9 @@ static bool cw_service(void) {
     
     // Эхо: первый элемент нового символа → печатаем сам символ    
     if (s_chr[s_pos] != 0xFF && (int16_t)s_chr[s_pos] != s_printed_chr) {    
-        s_printed_chr = (int16_t)s_chr[s_pos];    
-        Serial.write(s_msg[s_chr[s_pos]]);
+        if (s_printed_chr < 0 && Serial) Serial.print(F("[CW] \""));  // открыть при 1-м символе  
+        s_printed_chr = (int16_t)s_chr[s_pos];      
+        if (Serial) Serial.write(s_msg[s_chr[s_pos]]);
         disp_putc(s_msg[s_chr[s_pos]]);  // тот же символ — на дисплей
     }    
     
@@ -175,17 +175,21 @@ static bool cw_service(void) {
         diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);  
         return false;  
     }  
-    s_t_next += (uint64_t)s_dur[s_pos] * s_dot_us;  
-    s_pos++;  
-  
-    if (s_pos >= s_total) s_finished = true;  
-    return true;  
+    s_t_next += (uint64_t)s_dur[s_pos] * s_dot_us;    
+    s_pos++;    
+    
+    if (s_pos >= s_total) {    
+        s_finished = true;    
+        if (Serial) Serial.println('"');   // закрыть эхо-строку    
+        disp_putc('\n');    
+    }    
+    return true;
 }  
   
 static void cw_abort(void) {    
     s_finished = true;    
     vfo_key(false);                          // ключ в тишину при аварии    
-    Serial.println(F("\" (abort)"));         // закрыть эхо-строку
+    if (Serial) Serial.println(F("\" (abort)"));  // закрыть эхо-строку
     disp_putc('\n');
 }  
 static bool cw_is_finished(void) { return s_finished; }  
