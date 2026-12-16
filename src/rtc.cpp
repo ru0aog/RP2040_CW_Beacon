@@ -30,8 +30,6 @@ static uint32_t  s_last_poll_ms = 0;
 #define RTC_DEF_SEC    0    
 #define RTC_DEF_WDAY   4     // 01.01.2026 — четверг (1=Пн..7=Вс)   
 
-static uint32_t  s_last_save_ms = 0;    
-#define RTC_SAVE_INTERVAL_MS  (10UL * 60UL * 1000UL)  // epoch -> паспорт раз в 10 мин    
 #define RTC_DEFAULT_EPOCH     1767225600UL            // 2026-01-01 00:00:00 UTC 
 
 // ----------------------------------------------------------------------------  
@@ -360,18 +358,7 @@ void rtc_poll() {
   if ((uint32_t)(now - s_last_poll_ms) < RTC_POLL_INTERVAL_MS) return;      
   s_last_poll_ms = now;      
       
-  if (s_st.type == RTC_INTERNAL) {      
-    // Внутренний RTC: раз в 10 мин пишем epoch в паспорт —      
-    // после ребута часы продолжатся с точки последнего сейва.      
-    if (s_st.time_valid &&      
-        (uint32_t)(now - s_last_save_ms) >= RTC_SAVE_INTERVAL_MS) {      
-      s_last_save_ms = now;      
-      HwPassport p = *flash_store_passport();      
-      p.rtc_epoch_saved = rtc_epoch();      
-      flash_store_update_passport(&p);   // коммит — через flash_store_pending()      
-    }      
-    return;   // внутренний не опрашиваем      
-  }
+  if (s_st.type == RTC_INTERNAL) return;   // внутренний не опрашиваем  
   if (beacon_i2c_busy()) return;           // шина у Si5351 — пинг после TX    
   
   if (!rtc_ping()) {  
@@ -416,7 +403,20 @@ uint32_t rtc_epoch() {
   days += d - 1;    
   return days * 86400UL + (uint32_t)h * 3600 + (uint32_t)mi * 60 + se;    
 }    
-    
+
+// ----------------------------------------------------------------------------    
+// Сохранение epoch внутреннего RTC в паспорт — вызывать ТОЛЬКО перед    
+// штатным ребутом (watchdog_reboot). Внутренний RTC переживает watchdog-    
+// сброс, но не переживает снятие питания — периодический сейв бессмысленен.    
+// После вызова нужен flash_store_commit() ДО ребута.    
+// ----------------------------------------------------------------------------    
+void rtc_save_epoch() {    
+  if (s_st.type != RTC_INTERNAL || !s_st.time_valid) return;    
+  HwPassport p = *flash_store_passport();    
+  p.rtc_epoch_saved = rtc_epoch();    
+  flash_store_update_passport(&p);    
+}    
+
 // ----------------------------------------------------------------------------    
 // Температура DS3231: 0x11 = целая часть (signed), 0x12 старшие 2 бита =    
 // дробная (0.25°C шаг). Возврат °C×10; INT16_MIN при недоступности.    

@@ -80,3 +80,6 @@ RtcType rtc_type();
 
 void rtc_dev_init(TwoWire* pWire);       // детект DS3231/DS1307 + fallback  
 
+// добавить рядом с rtc_epoch():  
+uint32_t rtc_epoch();  
+void     rtc_save_epoch();   // epoch -> паспорт, вызов перед штатным ребутом

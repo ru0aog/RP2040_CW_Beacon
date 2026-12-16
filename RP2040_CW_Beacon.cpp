@@ -159,6 +159,8 @@ static void st_config_update() {
   if (new_topo != active_topology) {    
     msg_printf("[CFG] PIN_FREQ_OUT=%d: смена движка DDS, перезагрузка\n",    
                (int)hw_cfg.pin_freq_out);    
+    rtc_save_epoch();           // epoch внутреннего RTC -> паспорт (запрос)  
+    flash_store_commit();       // дожать запись ДО ребута — иначе epoch потеряется
     Serial.flush();             // дать CDC донести сообщение до хоста
     tud_disconnect();   // штатный detach — хост сразу видит отвал
     delay(500);                 // и USB-диску завершить ответ хосту
@@ -227,10 +229,13 @@ static void st_tx_prepare() {
   }    
   bool load_ok;    
   switch (mode_id) {
-    case MODE_CW:   load_ok = cw_load_message(msg, g_cw_wpm); break;
+    case MODE_CW:   load_ok = cw_load_message(msg,  
+                        (t->active && t->param) ? (uint8_t)t->param : g_cw_wpm);  
+                    break;
     case MODE_RTTY: load_ok = rtty_load_message(msg, g_rtty_invert); break;
     // Код RSID: из задачи (t->param) или из RSIDTX <код> (g_rsid_code)
     case MODE_RSID: load_ok = rsid_load_code(t->active ? t->param : g_rsid_code); break;
+    case MODE_JTTY:  
     default:        load_ok = jtty_load_message(msg); break;
   }
   if (!load_ok) {

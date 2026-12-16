@@ -50,29 +50,42 @@ static uint8_t s_len = 0;
 // ----------------------------------------------------------------------------  
 // Команды   (регистр не важен, Enter = '\n' или '\r')
 // ----------------------------------------------------------------------------  
-static void cmd_help() {
-  Serial.println(F("--- Команды ---"));
-  Serial.println(F("HELP STATS SCAN DEVICES DEVTABLE FMTEST FMAP FMTABLE LOGDUMP"));  
-  Serial.println(F("LOGTEST [n] [t0_x10] [step_min] — тест-записи (40 -50 2 = мороз)"));
-  Serial.println(F("REENUM      — пере-энумерация USB-диска (обновить LOG.TXT у хоста)"));
-  Serial.println(F("REPORT [нач кон] [порогx10] [SAVE] — отчёт (ALL=всё, SAVE=в файл)"));    
-  Serial.println(F("RPTLIST — список отчётов, RPTWIPE — стереть область отчётов"));    
-  Serial.println(F("CLIMATE SCHED CAL EXTREME TXTEST REBOOT WIPEDEV"));
-  Serial.println(F("SETTIME YYYY-MM-DD HH:MM:SS DOW — установка RTC (1=Пн..7=Вс)"));
-  Serial.println(F("TIME — текущее время RTC"));
-  Serial.println(F("CARRIER <clk> <freq_hz> | CARRIER OFF — тестовая несущая"));  
-  Serial.println(F("DDSINIT — вход в TX-режим: pll_sys=192 MHz, pll_usb free"));          
-  Serial.println(F("DDSNEAR <freq_hz> — ближайшая частота DDS: расчёт + запуск на pin_freq_out"));
-  Serial.println(F("PDDS <freq_hz> | PDDS OFF — PIO-DDS тон (топология PIO)"));
-  Serial.println(F("DDSRAW <pin> <refdiv> <fbdiv> <p1> <p2> <div_q8> [dstep] — раскладка + запуск"));             
-  Serial.println(F("DDSOFF — стоп: gpout off, pll_usb -> 48 MHz"));
-  Serial.println(F("TXLOOP [freq_hz] — непрерывная JTTY-посылка, TXSTOP — стоп"));    
-  Serial.println(F("RTTYTX <freq_hz> [INV] <текст> — RTTY-45 посылка"));    
-  Serial.println(F("RTTYLOOP <freq_hz> [INV] <текст> — RTTY-45 по кольцу до TXSTOP"));
-  Serial.println(F("RSIDTX <freq_hz> <код> — RSID-маркер (RTTY-45 = 39)"));
-  Serial.println(F("CWTX <freq_hz> [WPM] <текст> — CW-посылка (A1A)"));    
-  Serial.println(F("CWLOOP <freq_hz> [WPM] <текст> — CW по кольцу до TXSTOP"));
+static void cmd_help() {  
+  Serial.println(F("--- Команды (? = HELP) ---"));  
+  Serial.println(F("-- Система --"));  
+  Serial.println(F("STATS   — состояние: state/usb/rtc/vfo/tx, clk_sys, vsel, паспорт"));  
+  Serial.println(F("SCAN    — полный рескан I2C + пересборка DEVICES.TBL"));  
+  Serial.println(F("DEVICES — дамп DEVICES.TBL, DEVTABLE — таблица устройств"));  
+  Serial.println(F("REBOOT  — перезагрузка, WIPEDEV — стереть DEVICES.TBL"));  
+  Serial.println(F("CAL     — калибровка XOSC, EXTREME — автодетект потолка разгона"));  
+  Serial.println(F("-- RTC --"));  
+  Serial.println(F("TIME    — текущее время RTC"));  
+  Serial.println(F("SETTIME YYYY-MM-DD HH:MM:SS DOW — установка RTC (1=Пн..7=Вс)"));  
+  Serial.println(F("-- USB-диск / файлы --"));  
+  Serial.println(F("FMTEST  — самотест FAT-диска, FMTABLE — размеры файлов"));  
+  Serial.println(F("FMAP    — карта flash: firmware/free/rpt/log/store"));  
+  Serial.println(F("REENUM  — пере-энумерация диска (обновить файлы у хоста)"));  
+  Serial.println(F("-- Лог и отчёты --"));  
+  Serial.println(F("SCHED — расписание задач"));
+  Serial.println(F("LOGDUMP — вывод LOG.TXT, LOGTEST [n] [t0_x10] [step_min] — тест-записи"));  
+  Serial.println(F("REPORT [нач кон] [порогx10] [SAVE] — отчёт (ALL=всё, SAVE=в файл)"));  
+  Serial.println(F("RPTLIST — список отчётов, RPTWIPE — стереть область отчётов"));  
+  Serial.println(F("-- DDS (топология GPOUT: pin 21/23/24/25) --"));  
+  Serial.println(F("DDSINIT — вход в TX-режим: pll_sys=192 MHz, pll_usb free"));  
+  Serial.println(F("DDSNEAR <freq_hz> — ближайшая частота: расчёт + запуск на pin_freq_out"));  
+  Serial.println(F("DDSRAW <pin> <refdiv> <fbdiv> <p1> <p2> <div_q8> [dstep] — раскладка + запуск"));  
+  Serial.println(F("DDSOFF  — стоп: gpout off, pll_usb -> 48 MHz"));  
+  Serial.println(F("-- PIO-DDS (топология PIO: любой не-GPOUT пин) --"));  
+  Serial.println(F("PDDS <freq_hz> | PDDS OFF — PIO-DDS тон, автотюн pll_sys"));  
+  Serial.println(F("-- Передача (все DDS-команды блокируются при TX) --"));  
   Serial.println(F("TXTEST [freq_hz] — одна посылка (по умолч. 14.097 МГц)"));  
+  Serial.println(F("TXLOOP [freq_hz] — непрерывная JTTY-посылка, TXSTOP — стоп"));  
+  Serial.println(F("RTTYTX <freq_hz> [INV] <текст> — RTTY-45 посылка"));  
+  Serial.println(F("RTTYLOOP <freq_hz> [INV] <текст> — RTTY-45 по кольцу до TXSTOP"));  
+  Serial.println(F("RSIDTX <freq_hz> <код> — RSID-маркер (RTTY-45 = 39)"));  
+  Serial.println(F("CWTX <freq_hz> [WPM] <текст> — CW-посылка (A1A)"));  
+  Serial.println(F("CWLOOP <freq_hz> [WPM] <текст> — CW по кольцу до TXSTOP"));  
+  Serial.println(F("CARRIER <clk> <freq_hz> | CARRIER OFF — тестовая несущая (Si5351)"));  
 }  
   
 static void cmd_status() {      
@@ -181,15 +194,65 @@ static void cmd_devtable() {
   Serial.println(F("=========================================================================="));  
 }  
 
-static void cmd_sched() {  
-  const TaskItem* t = scheduler_tasks();  
-  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {  
-    if (!t[i].active) continue;  
-    Serial.printf("[%u] %02u:%02u freq=%lu mode=%u\r\n", i,  
-      t[i].start_hour, t[i].start_min,  
-      (unsigned long)t[i].freq_hz, (int)t[i].mode);  
+static const char* sched_mode_name(uint8_t m) {    
+  switch (m) {    
+    case MODE_JTTY: return "JTTY";    
+    case MODE_RTTY: return "RTTY";    
+    case MODE_RSID: return "RSID";    
+    case MODE_CW:   return "CW";    
+    default:        return "?";    
+  }    
+}    
+  
+static void sched_days_str(uint8_t mask, char* out, size_t n) {    
+  static const char* dn[7] = { "ПН","ВТ","СР","ЧТ","ПТ","СБ","ВС" };    
+  if (!mask) { strncpy(out, "ЕЖЕДНЕВНО", n); out[n-1] = 0; return; }    
+  out[0] = 0;    
+  bool first = true;    
+  for (uint8_t d = 0; d < 7; d++) {    
+    if (mask & (1u << d)) {    
+      if (!first) strncat(out, ",", n - strlen(out) - 1);    
+      strncat(out, dn[d], n - strlen(out) - 1);    
+      first = false;    
+    }    
+  }    
+}    
+  
+static void cmd_sched() {    
+  const TaskItem* t = scheduler_tasks();    
+  Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));    
+  Serial.println(F("| N   | мода | дни       |   окно      | мин | частота   | парам |"));    
+  Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));    
+  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {    
+    if (!t[i].active) continue;    
+    char days[24];    
+    sched_days_str(t[i].days, days, sizeof(days));    
+    Serial.printf("| %3u | %-4s | %-9s | %02u:%02u-%02u:%02u | %3u | %9lu | %5u |\r\n",    
+      i, sched_mode_name(t[i].mode), days,    
+      t[i].start_hour, t[i].start_min,    
+      t[i].end_hour,   t[i].end_min,    
+      (unsigned)t[i].interval_min,    
+      (unsigned long)t[i].freq_hz,    
+      (unsigned)t[i].param);    
+  }    
+  Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));    
+  int32_t next = scheduler_next_start_minute();  
+  if (next < 0) {  
+    Serial.println(F("след. старт: нет активных задач"));  
+    return;  
   }  
-  Serial.printf("next_start_min=%ld\r\n", (long)scheduler_next_start_minute());  
+  // next — минута суток (>=1440 = завтра); считаем дельту от текущего времени  
+  uint16_t y; uint8_t mo, d, h, mi, sec, wd;  
+  if (!rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {  
+    Serial.printf("след. старт, мин суток: %ld\r\n", (long)next);  
+    return;  
+  }  
+  int32_t now_min = (int32_t)h * 60 + mi;  
+  int32_t delta_s = (next - now_min) * 60 - sec;  
+  if (delta_s < 0) delta_s += 1440 * 60;          // страховка от гонки на границе минуты  
+  Serial.printf("след. старт через %02ld:%02ld:%02ld\r\n",  
+                (long)(delta_s / 3600), (long)((delta_s / 60) % 60),  
+                (long)(delta_s % 60));  
 }  
 
 // SETTIME YYYY-MM-DD HH:MM:SS DOW — установка времени RTC  
@@ -712,7 +775,7 @@ static void serial_cmd_exec(char* cmd) {
   for (char* p = cmd; *p; p++) *p = toupper(*p);  
   if (!*cmd) return;  
   
-  if      (!strcmp(cmd, "HELP"))    cmd_help();  
+  if      (!strcmp(cmd, "HELP") || !strcmp(cmd, "?"))  cmd_help();
   else if (!strcmp(cmd, "STATS"))  cmd_status();  
   else if (!strcmp(cmd, "SCAN"))    { board_init(BI_FULL_SCAN); cmd_devtable(); }    
   else if (!strcmp(cmd, "DEVTABLE")) cmd_devtable();    
@@ -801,8 +864,13 @@ static void serial_cmd_exec(char* cmd) {
             const char* a = cmd + 4;    
             while (*a == ' ') a++;    
             cmd_pdds(a); }  
-  else if (!strcmp(cmd, "REBOOT"))  { Serial.println("reboot..."); delay(100);  
-                                      rp2040.reboot(); }  
+  else if (!strcmp(cmd, "REBOOT"))  { Serial.println("reboot...");  
+                                      rtc_save_epoch();        // epoch -> паспорт  
+                                      flash_store_commit();    // дожать запись ДО ребута  
+                                      Serial.flush();  
+                                      tud_disconnect();        // штатный detach  
+                                      delay(200);  
+                                      rp2040.reboot(); }
   else if (!strcmp(cmd, "WIPEDEV")) { static const uint8_t z = 0;  
                                       fm_file_write(FM_DEVICES, &z, 0);    
                                       Serial.println("DEVICES.TBL cleared"); }      

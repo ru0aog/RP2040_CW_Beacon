@@ -93,9 +93,28 @@ int32_t scheduler_next_start_minute() {
     if (!t->active) continue;  
     if (t->days != 0 && !(t->days & (1 << wd))) continue;  
   
-    uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;  
-    // Ближайший старт сегодня (если ещё впереди) или завтра  
-    int32_t cand = (s > now_min) ? (int32_t)s : (int32_t)s + 1440;  
+    uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;    
+    uint16_t e = (uint16_t)t->end_hour   * 60 + t->end_min;    
+  
+    // Смещение now внутри окна (как в due_now, с учётом полночи)    
+    uint16_t off = (now_min >= s) ? (now_min - s) : (now_min + 1440 - s);    
+  
+    int32_t cand;    
+    if (t->interval_min == 0) {    
+      // Разовая — ровно в start: сегодня если впереди, иначе завтра    
+      cand = (s > now_min) ? (int32_t)s : (int32_t)s + 1440;    
+    } else {    
+      // Ближайшая граница интервала: start + k*interval    
+      uint16_t k = off / t->interval_min;    
+      uint32_t next = (uint32_t)s + (uint32_t)(k + 1) * t->interval_min;    
+      // Если следующая граница ещё внутри окна — она и есть срабатывание    
+      uint16_t win_len = (e >= s) ? (uint16_t)(e - s) : (uint16_t)(1440 - s + e);    
+      if (next - s <= win_len && next < 1440) {    
+        cand = (int32_t)next;    
+      } else {    
+        cand = (int32_t)s + 1440;   // окно исчерпано — следующий старт завтра    
+      }    
+    }    
     if (best < 0 || cand < best) best = cand;  
   }  
   return best;   // минуты от полуночи сегодня; >1440 = завтра  

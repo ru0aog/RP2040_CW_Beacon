@@ -693,7 +693,8 @@ bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz) {
                         : (uint32_t)VREG_VOLTAGE_DEFAULT;  
     }  
   
-    pdds_set_clk_sys(target_pll, selected_vsel);  
+    pdds_set_clk_sys(target_pll, selected_vsel);
+    pdds_clk_boosted = (target_pll.clk_sys_hz != pdds_pll_nominal.clk_sys_hz);
   
     if (!pdds_pio_loaded) {    
         int off = pio_add_program(pdds_pio, &pdds_pio_square_program);    
@@ -824,8 +825,9 @@ void vfo_pdds_clk_boost_enter(unsigned int target_freq_hz) {
     pdds_clk_boosted = true;  
 }  
   
-void vfo_pdds_clk_boost_exit(void) {  
-    if (!pdds_clk_boosted) return;  
+void vfo_pdds_clk_boost_exit(void) {    
+    if (!pdds_clk_boosted &&    
+        pdds_current_clk_sys_hz == pdds_pll_nominal.clk_sys_hz) return; 
   
     bool parked = core_sync_park_core1(0);  
     pdds_set_clk_sys(pdds_pll_nominal, VREG_VOLTAGE_DEFAULT);  

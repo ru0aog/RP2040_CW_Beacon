@@ -192,7 +192,8 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     it->active = true;    
     
     // Мода по имени; неизвестная — задача пропускается    
-    if      (f[0].equalsIgnoreCase("JTTY")) it->mode = MODE_JTTY;    
+    if      (f[0].equalsIgnoreCase("CW"))   it->mode = MODE_CW; 
+    else if (f[0].equalsIgnoreCase("JTTY")) it->mode = MODE_JTTY;    
     else if (f[0].equalsIgnoreCase("RTTY")) it->mode = MODE_RTTY;    
     else if (f[0].equalsIgnoreCase("RSID")) it->mode = MODE_RSID;    
     else continue;    
@@ -239,15 +240,17 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[REPORT_THR]=0\r\n");          // порог эпизодов авто-отчёта, x10 °C    
 }  
   
-void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {  
-  *out_len = put_str(buf,  
-    "; Расписание передач\r\n"  
-    "; [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ_МИН,ЧАСТОТА_ГЦ[,ПАРАМ]\r\n"    
-    "; МОДА: JTTY | RTTY | RSID(код в ПАРАМ, напр. 39=RTTY-45)\r\n"    
-    "[CALL]=N0CALL\r\n"    
-    "[QTH]=XX00XX\r\n"    
-    "[TASK_00]=JTTY,DAILY,00:00,23:59,60,3600000\r\n");
-}  
+void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {    
+  *out_len = put_str(buf,    
+    "; Расписание передач\r\n"    
+    "; [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ_МИН,ЧАСТОТА_ГЦ[,ПАРАМ]\r\n"      
+    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | RSID(код в ПАРАМ, напр. 39=RTTY-45) | OFF\r\n"
+    "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"
+    "; OFF в поле МОДА — задача выключена (парсер пропускает)\r\n"  
+    "[CALL]=N0CALL\r\n"      
+    "[QTH]=XX00XX\r\n"      
+    "[TASK_00]=OFF,DAILY,00:00,23:59,60,3600000\r\n");  
+}   
   
 void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {    
   static const char kReadme[] =    
