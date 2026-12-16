@@ -65,8 +65,6 @@ static void cmd_help() {
   Serial.println(F("DDSNEAR <freq_hz> — ближайшая частота DDS: расчёт + запуск на pin_freq_out"));
   Serial.println(F("PDDS <freq_hz> | PDDS OFF — PIO-DDS тон (топология PIO)"));
   Serial.println(F("DDSRAW <pin> <refdiv> <fbdiv> <p1> <p2> <div_q8> [dstep] — раскладка + запуск"));             
-  Serial.println(F("DDSGRID <base_hz> <step_hz> <ntones> — сетка тонов (после DDSRAW)"));
-  Serial.println(F("DDSTONE <idx> — переключить тон сетки (после DDSGRID)"));
   Serial.println(F("DDSOFF — стоп: gpout off, pll_usb -> 48 MHz"));
   Serial.println(F("TXLOOP [freq_hz] — непрерывная JTTY-посылка, TXSTOP — стоп"));    
   Serial.println(F("RTTYTX <freq_hz> [INV] <текст> — RTTY-45 посылка"));    
@@ -550,10 +548,14 @@ static void cmd_logtest(const char* arg);   // определена ниже
 
 // DDSINIT — вход в режим передачи: pll_sys=192 МГц (vsel=1.15 В),    
 // clk_usb=48 МГц от pll_sys, pll_usb свободен под ВЧ-синтез.    
-static void cmd_ddsinit() {    
-  if (active_topology != DDS_TOPO_GPOUT) {    
-    Serial.println(F("DDSINIT: топология не GPOUT (PIN_FREQ_OUT не 21/23/24/25)"));    
-    return;    
+static void cmd_ddsinit() {      
+  if (active_topology != DDS_TOPO_GPOUT) {      
+    Serial.println(F("DDSINIT: топология не GPOUT (PIN_FREQ_OUT не 21/23/24/25)"));      
+    return;      
+  }      
+  if (rt.is_transmitting) {      
+    Serial.println(F("DDSINIT: TX активен — сначала TXSTOP"));      
+    return;      
   }    
   if (vfo_dds_running()) {    
     Serial.println(F("DDSINIT: DDS уже работает — сначала DDSOFF"));    
@@ -574,15 +576,19 @@ static void cmd_ddsnear(const char* arg) {
     Serial.println(F("Формат: DDSNEAR <freq_hz 500..255000000>"));    
     return;    
   }    
-  DdsPlan p = vfo_dds_find_nearest((uint32_t)f);    
-  if (!p.valid) {    
-    Serial.println(F("DDSNEAR: нет решения"));    
-    return;    
-  }    
-  if (active_topology != DDS_TOPO_GPOUT) {    
-    Serial.println(F("DDSNEAR: топология не GPOUT — используй PDDS"));    
-    return;    
-  }    
+  if (active_topology != DDS_TOPO_GPOUT) {        
+    Serial.println(F("DDSNEAR: топология не GPOUT — используй PDDS"));        
+    return;        
+  }        
+  if (rt.is_transmitting) {        
+    Serial.println(F("DDSNEAR: TX активен — сначала TXSTOP"));        
+    return;        
+  }        
+  DdsPlan p = vfo_dds_find_nearest((uint32_t)f);      
+  if (!p.valid) {      
+    Serial.println(F("DDSNEAR: нет решения"));      
+    return;      
+  }      
   if (!vfo_dds_inited()) {      
     Serial.println(F("DDSNEAR: сначала DDSINIT — pll_usb занят clk_usb"));      
     return;      
@@ -626,10 +632,14 @@ static void cmd_ddsraw(const char* arg) {
     Serial.println(F("Формат: DDSRAW <pin 21/23/24/25> <refdiv> <fbdiv> <p1> <p2> <div_q8> [dither_step 0..4294967295]"));      
     return;    
   }    
-  if (active_topology != DDS_TOPO_GPOUT) {    
-    Serial.println(F("DDSRAW: топология не GPOUT — используй PDDS"));    
-    return;    
-  }    
+  if (active_topology != DDS_TOPO_GPOUT) {      
+    Serial.println(F("DDSRAW: топология не GPOUT — используй PDDS"));      
+    return;      
+  }      
+  if (rt.is_transmitting) {      
+    Serial.println(F("DDSRAW: TX активен — сначала TXSTOP"));      
+    return;      
+  }      
   if (!vfo_dds_pin_valid((uint8_t)pin)) {    
     Serial.println(F("DDSRAW: pin не GPOUT — только 21/23/24/25"));    
     return;    
@@ -653,18 +663,26 @@ static void cmd_ddsraw(const char* arg) {
                 pin, (long)vfo_dds_carrier_hz());  
 }  
 
-static void cmd_ddsoff() {    
-  vfo_dds_exit();  
-  Serial.println(F("DDS off: gpout off, pll_usb -> 48 MHz (pll_sys 192 MHz сохраняется)"));  
+static void cmd_ddsoff() {      
+  if (rt.is_transmitting) {      
+    Serial.println(F("DDSOFF: TX активен — сначала TXSTOP"));      
+    return;      
+  }      
+  vfo_dds_exit();    
+  Serial.println(F("DDS off: gpout off, pll_usb -> 48 MHz (pll_sys 192 MHz сохраняется)"));    
 }  
 
 // PDDS <freq_hz> — одиночный тон PIO-DDS на pin_freq_out: автотюн pll_sys    
 // + MASH-дизер sm.clkdiv. Только при топологии DDS_TOPO_PIO.    
 // PDDS OFF — стоп (SM off, pll_sys -> номинал).    
-static void cmd_pdds(const char* arg) {    
-  if (active_topology != DDS_TOPO_PIO) {    
-    Serial.println(F("PDDS: топология не PIO (PIN_FREQ_OUT = GPOUT-пин?)"));    
-    return;    
+static void cmd_pdds(const char* arg) {      
+  if (active_topology != DDS_TOPO_PIO) {      
+    Serial.println(F("PDDS: топология не PIO (PIN_FREQ_OUT = GPOUT-пин?)"));      
+    return;      
+  }      
+  if (rt.is_transmitting) {      
+    Serial.println(F("PDDS: TX активен — сначала TXSTOP"));      
+    return;      
   }    
   if (!strncasecmp(arg, "OFF", 3)) {    
     vfo_pdds_operation_set(false);    
@@ -678,7 +696,7 @@ static void cmd_pdds(const char* arg) {
     return;    
   }    
   if (!vfo_pdds_init((uint32_t)f, 0.0)) {    
-    Serial.println(F("PDDS: init failed (pll_sys автотюн не нашёл раскладку)"));    
+    Serial.println(F("PDDS: init failed (pll_sys автотюн не нашёл раскладку)"));
     return;    
   }    
   vfo_pdds_set_tone_instant(0);    

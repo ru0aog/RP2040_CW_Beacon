@@ -9,7 +9,8 @@
 #include "vfo_dds.h"              // calibrated_xosc_hz()  
 #include "../trx/core_sync.h"     // core_sync_park_core1/unpark_core1  
 #include "../storage/config_parser.h"  // HwConfig, hw_cfg  
-  
+#include "../watchdog.h"
+
 #include "pico/stdlib.h"  
 #include "hardware/pio.h"  
 #include "hardware/clocks.h"  
@@ -535,7 +536,8 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
     uint64_t min_dds_metric = UINT64_MAX;  
     uint32_t n_arbit = 0;  
   
-    for (uint32_t refdiv = 1; refdiv <= 3; refdiv++) {  
+    for (uint32_t refdiv = 1; refdiv <= 3; refdiv++) {
+        wd_report(WD_CH_MAIN_LOOP);
         uint64_t ref_hz = crystal_hz / refdiv;  
         for (uint32_t p1 = 2; p1 <= 7; p1++) {  
             for (uint32_t p2 = 1; p2 <= 7; p2++) {  
