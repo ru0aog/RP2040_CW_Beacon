@@ -34,7 +34,8 @@
 #include "src/trx/core_sync.h"  
 #include "src/vfo/vfo_iface.h"    
 #include "src/vfo/vfo.h"
-#include "src/vfo/vfo_dds.h"      // vfo_dds_poll — дизер clk_gpout.div, Core 1  
+#include "src/vfo/vfo_dds.h"      // vfo_dds_poll — дизер clk_gpout.div, Core 1
+#include "src/vfo/vfo_pdds.h"     // vfo_pdds_poll — MASH-дизер sm.clkdiv, Core 1
 #include "hardware/watchdog.h"    // watchdog_hw->scratch — маркер OCTEST    
 
 extern bool report_generate_save(uint32_t t0, uint32_t t1, int16_t thr, bool auto_rpt);    
@@ -259,6 +260,7 @@ static void st_tx_stop() {
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
   vfo_key(false);  
   vfo_dds_release();          // gpout off + running=false (no-op, если DDS не бежал)
+  vfo_pdds_release();         // SM off + running=false (no-op, если PIO-DDS не бежал)
   rt.is_transmitting = false;  
   wd_suspend(WD_CH_TX);  
   
@@ -318,15 +320,16 @@ void setup() {
   //                              «pll_usb=48 -> периферия», pll_sys      
   //                              свободен для автотюна (движок — Этап 2);      
   //   -1                      -> DDS off, только Si5351, клоки дефолтные.    
-  bool dds_enter_ok = true;    
-  if (hw_cfg.pin_freq_out < 0) {    
-    active_topology = DDS_TOPO_NONE;    
-  } else if (vfo_dds_pin_valid((uint8_t)hw_cfg.pin_freq_out)) {    
-    active_topology = DDS_TOPO_GPOUT;    
-    dds_enter_ok = vfo_dds_enter();   // pll_sys->192, clk_usb->pll_sys/4    
-  } else {    
-    active_topology = DDS_TOPO_PIO;   // клоки не трогаем: pll_usb=48 -> периферия    
-  }    
+  bool dds_enter_ok = true;
+  if (hw_cfg.pin_freq_out < 0) {
+    active_topology = DDS_TOPO_NONE;
+  } else if (vfo_dds_pin_valid((uint8_t)hw_cfg.pin_freq_out)) {
+    active_topology = DDS_TOPO_GPOUT;
+    dds_enter_ok = vfo_dds_enter();   // pll_sys->192, clk_usb->pll_sys/4
+  } else {
+    active_topology = DDS_TOPO_PIO;   // pll_usb=48 -> периферия, pll_sys — автотюн
+    dds_enter_ok = vfo_pdds_enter();  // clk_peri -> pll_usb (до TinyUSB!)
+  }
     
   fm_msc_register();            // MSC-дескрипторы ПЕРВЫМИ — до энумерации      
   Serial.begin(115200);
@@ -442,8 +445,9 @@ void loop() {
 // ============================================================================    
 void setup1() {}
 
-void loop1()  {        
-  core_sync_core1_poll();   // парковка Flash-операций — первой        
-  vfo_dds_poll();           // дизер clk_gpout.div (no-op, если !running)    
-  if (!vfo_dds_running()) sleep_ms(1);  
+void loop1()  {
+  core_sync_core1_poll();   // парковка Flash-операций — первой
+  vfo_dds_poll();           // дизер clk_gpout.div (no-op, если !running)
+  vfo_pdds_poll();          // MASH-дизер sm.clkdiv (no-op, если !running)
+  if (!vfo_dds_running() && !vfo_pdds_running()) sleep_ms(1);
 }

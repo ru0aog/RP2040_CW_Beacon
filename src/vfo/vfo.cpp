@@ -2,15 +2,17 @@
 // src/vfo/vfo.cpp — выбор бэкенда, делегирование вызовов, runtime-откат  
 // ============================================================================  
   
-#include "vfo.h"
-#include "vfo_dds.h"
-#include "../beacon_state.h"    
-#include "../diagnostics.h"    
-#include "../storage/config_parser.h"    
-  
-// PIO-DDS (vfo_dds) отключён: единственный DDS-движок — vfo_1tone (clk_gpout,  
-// GP21) на весь диапазон, включая FSK. Модуль vfo_dds остаётся в дереве,  
-// но в маршрутизации не участвует.  
+#include "vfo.h"  
+#include "vfo_dds.h"  
+#include "vfo_pdds.h"           // PIO-DDS движок (не-GPOUT пины)  
+#include "../beacon_state.h"      
+#include "../diagnostics.h"      
+#include "../storage/config_parser.h"      
+    
+// Два DDS-движка, выбор по топологии (фиксируется в setup() по PIN_FREQ_OUT):
+//   DDS_TOPO_GPOUT -> vfo_dds  (pll_usb + clk_gpout, GP21/23/24/25)
+//   DDS_TOPO_PIO   -> vfo_pdds (pll_sys автотюн + PIO SM, любой GPIO)
+//   DDS_TOPO_NONE  -> DDS недоступен, только Si5351
   
 // Таблица устройств из board_init (DEVICES.TBL): device_SI[0]==1 — Si5351 найден  
 extern uint8_t device_SI[5];  
@@ -26,10 +28,16 @@ static bool             s_keyed  = false;  // излучаем ли сейчас
 // ----------------------------------------------------------------------------  
 // Попытка поднять конкретный бэкенд  
 // ----------------------------------------------------------------------------  
-static bool try_backend(uint8_t id) {  
-  const VfoEngine* e = nullptr;  
-  if (id == VFO_BACKEND_DDS)        e = vfo_engine_dds();  
-  else if (id == VFO_BACKEND_SI5351) e = vfo_engine_si5351();  
+static bool try_backend(uint8_t id) {    
+  const VfoEngine* e = nullptr;    
+  if (id == VFO_BACKEND_DDS) {    
+    // Движок определяется топологией, а не пином на лету —    
+    // клоковый профиль уже выбран в setup() и несовместим на ходу.    
+    if (active_topology == DDS_TOPO_GPOUT)   e = vfo_engine_dds();    
+    else if (active_topology == DDS_TOPO_PIO) e = vfo_engine_pdds();    
+    // DDS_TOPO_NONE -> e = nullptr -> DDS-бэкенд недоступен    
+  }    
+  else if (id == VFO_BACKEND_SI5351) e = vfo_engine_si5351();    
   if (!e) return false;  
   
   if (!e->init()) {  
@@ -75,9 +83,8 @@ uint8_t vfo_init() {
 bool vfo_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones) {        
   if (!s_eng) { Serial.println(F("[VFO] grid: no engine")); return false; }        
     
-  // DDS-бэкенд один — vfo_1tone (clk_gpout) на весь диапазон, включая FSK.  
-  // Мультитон (ntones>1) должен поддерживаться в dds_eng_prepare_grid —  
-  // см. доработку vfo_1tone.cpp (таблица тонов + солвер сетки).  
+  // Мультитон (ntones>1) поддерживается обоими DDS-движками:    
+  // dds_eng_prepare_grid (clk_gpout) и pdds_eng_prepare_grid (PIO).
   bool ok = s_eng->prepare_grid(base_mHz, step_mHz, ntones);      
   Serial.printf("[VFO] grid: backend=%u ok=%u\n", s_active, (unsigned)ok);      
   return ok;      
@@ -120,17 +127,18 @@ bool vfo_is_ready() {
 // Кадр не продолжается — вызывающий уже сделал TX_ABORT + AMP OFF.  
 // ----------------------------------------------------------------------------  
 bool vfo_fallback() {  
-  uint8_t alt = (s_active == VFO_BACKEND_SI5351) ? VFO_BACKEND_DDS  
-                                               : VFO_BACKEND_SI5351;  
-  // Не прыгаем на Si5351, которого нет в таблице устройств  
-  if (alt == VFO_BACKEND_SI5351 && device_SI[0] != 1) alt = VFO_BACKEND_DDS;  
-  if (alt == s_active) return false;  
+  uint8_t alt = (s_active == VFO_BACKEND_SI5351) ? VFO_BACKEND_DDS
+                                               : VFO_BACKEND_SI5351;
+  // Не прыгаем на Si5351, которого нет в таблице устройств
+  if (alt == VFO_BACKEND_SI5351 && device_SI[0] != 1) alt = VFO_BACKEND_DDS;
+  if (alt == s_active) return false;
   
-  if (s_eng) s_eng->stop();      
-  // Уходим с DDS — снять boost обоих модулей (no-op, если не поднимался):    
-  if (s_active == VFO_BACKEND_DDS) {      
-    vfo_dds_release();       // gpout off + running=false  
-  }      
+  if (s_eng) s_eng->stop();
+  // Уходим с DDS — отпустить оба движка (no-op, если не поднимался):
+  if (s_active == VFO_BACKEND_DDS) {
+    vfo_dds_release();       // gpout off + running=false
+    vfo_pdds_release();      // SM off + running=false
+  }
   s_keyed = false;    
   s_eng = nullptr;    
   s_active = VFO_BACKEND_NONE;    
