@@ -282,6 +282,7 @@ static void st_tx_stop() {
   vfo_key(false);  
   vfo_dds_release();          // gpout off + running=false (no-op, если DDS не бежал)
   vfo_pdds_release();         // SM off + running=false (no-op, если PIO-DDS не бежал)
+  vfo_pdds_clk_boost_exit();  // pll_sys -> 133 МГц, vsel -> default 
   rt.is_transmitting = false;  
   wd_suspend(WD_CH_TX);  
   

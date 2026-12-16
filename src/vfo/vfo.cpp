@@ -138,6 +138,7 @@ bool vfo_fallback() {
   if (s_active == VFO_BACKEND_DDS) {
     vfo_dds_release();       // gpout off + running=false
     vfo_pdds_release();      // SM off + running=false
+    vfo_pdds_clk_boost_exit(); // pll_sys -> 133 МГц, vsel -> default 
   }
   s_keyed = false;    
   s_eng = nullptr;    
