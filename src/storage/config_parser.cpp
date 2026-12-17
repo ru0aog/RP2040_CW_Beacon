@@ -123,9 +123,14 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
     // Класс пина определяет DDS-топологию при загрузке:
     // GPOUT (21/23/24/25) -> clk_gpout DDS; иной GPIO -> PIO-DDS; -1 -> DDS off.
     // Смена класса требует ребута — проверяется в st_config_update().
-    if (pin >= 0 && !vfo_dds_pin_valid((uint8_t)pin))
-      Serial.printf("[CFG] PIN_FREQ_OUT=%d — не GPOUT-пин, режим PIO-DDS (pll_sys автотюн)\n",
-                    (int)pin);
+    if (pin >= 0 && !vfo_dds_pin_valid((uint8_t)pin)) {  
+      static int s_last_pin = -2;   // -2: первый парсинг всегда печатает  
+      if (pin != s_last_pin) {  
+        s_last_pin = pin;  
+        Serial.printf("[CFG] PIN_FREQ_OUT=%d — не GPOUT-пин, режим PIO-DDS (pll_sys автотюн)\n",  
+                      (int)pin);  
+      }  
+    }
   }
   if (find_tag(t, len, "PIN_AMP_ACT",  &s)) hw->pin_amp_act  = parse_pin(s, hw->pin_amp_act);
   if (find_tag(t, len, "PIN_PWR_SI",   &s)) hw->pin_pwr_si   = parse_pin(s, hw->pin_pwr_si);
