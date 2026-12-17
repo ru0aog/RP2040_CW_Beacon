@@ -1,0 +1,337 @@
+// ============================================================================  
+// src/trx/tx_seq.cpp — секвенсор сегментов TX (этап 2 шаблонизатора)  
+// См. tx_seq.h — синтаксис макросов и ограничения.  
+// ============================================================================  
+  
+#include "tx_seq.h"  
+#include "../config.h"  
+#include "../diagnostics.h"  
+#include "../beacon_state.h"  
+#include "../vfo/vfo.h"  
+#include "../modes/cw.h"  
+#include "../modes/rtty.h"  
+#include "../modes/jtty.h"  
+#include "../modes/rsid.h"  
+  
+// ----------------------------------------------------------------------------  
+// Типы сегментов  
+// ----------------------------------------------------------------------------  
+enum SegType : uint8_t { SEG_TEXT = 0, SEG_RSID, SEG_CAR, SEG_PAUSE };  
+  
+struct Seg {  
+  SegType  type;  
+  uint8_t  arg;        // RSID: код; CAR/PAUSE: секунды (<=255 после клампа)  
+  uint16_t text_off;   // SEG_TEXT: смещение в s_text  
+  uint16_t text_len;   // SEG_TEXT: длина  
+};  
+  
+// ----------------------------------------------------------------------------  
+// Лимиты  
+// ----------------------------------------------------------------------------  
+#define SEQ_MAX_SEG   8  
+#define SEQ_MAX_TEXT  192  
+#define SEQ_CAR_MIN   1  
+#define SEQ_CAR_MAX   60  
+#define SEQ_PAUSE_MIN 1  
+#define SEQ_PAUSE_MAX 600  
+#define SEQ_REP_MIN   1  
+#define SEQ_REP_MAX   10  
+  
+// ----------------------------------------------------------------------------  
+// Состояние  
+// ----------------------------------------------------------------------------  
+static Seg      s_seg[SEQ_MAX_SEG];  
+static uint8_t  s_nseg      = 0;  
+static int8_t   s_cur       = -1;      // -1 = не стартовали  
+static uint8_t  s_rep_left  = 1;       // сколько прогонов осталось (включая текущий)  
+static int64_t  s_seg_end_us = 0;      // дедлайн CAR/PAUSE  
+static const Mode* s_sub    = nullptr; // активная под-мода (TEXT/RSID)  
+  
+static char     s_text[SEQ_MAX_TEXT];  // копия шаблона (encode кладёт сюда)  
+static uint32_t s_freq_hz   = 0;  
+static uint8_t  s_wpm       = 20;  
+static uint8_t  s_param     = 0;       // fallback кода RSID (param задачи)  
+static uint8_t  s_text_mode = MODE_CW; // мода текстовых сегментов = мода задачи  
+  
+void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_id) {  
+  s_freq_hz   = freq_hz;  
+  s_wpm       = wpm;  
+  s_param     = param;  
+  s_text_mode = mode_id;  
+}  
+  
+// ----------------------------------------------------------------------------  
+// Код RSID по умолчанию для моды задачи.  
+// Таблица fldigi: RTTY45=39, RTTY50=37. CW/JTTY — сверить с референсом,  
+// пока 0 = «нет кода» → ошибка парсинга для {RSID} без номера.  
+// ----------------------------------------------------------------------------  
+static uint8_t rsid_code_for_mode(uint8_t mode_id) {  
+  switch (mode_id) {  
+    case MODE_RTTY: return RSID_RTTY_45;   // 39  
+    // case MODE_CW:   return <код CW>;    // добавить после сверки с fldigi  
+    // case MODE_JTTY:  return <код JTTY>;  
+    default:        return 0;  
+  }  
+}  
+  
+// ----------------------------------------------------------------------------  
+// Парсер  
+// ----------------------------------------------------------------------------  
+  
+// Регистронезависимое сравнение начала макроса: p="{RSID", name="RSID"  
+// Возвращает длину имени при совпадении, 0 иначе.  
+static uint8_t mac_name(const char* p, const char* name) {  
+  uint8_t i = 0;  
+  while (name[i]) {  
+    char a = p[i], b = name[i];  
+    if (a >= 'a' && a <= 'z') a -= 32;  
+    if (a != b) return 0;  
+    i++;  
+  }  
+  return i;  
+}  
+  
+// Разбор "=N}" после имени макроса. *val — результат, *end — за '}'.  
+// has_arg: требовать '=' (CAR/PAUSE/REP) или допускать '}' сразу (RSID).  
+static bool mac_arg(const char* p, bool need_arg, long* val, const char** end) {  
+  if (*p == '}') {  
+    if (need_arg) return false;  
+    *val = -1; *end = p + 1; return true;      // {RSID} без номера  
+  }  
+  if (*p != '=') return false;  
+  p++;  
+  long v = 0; bool neg = false; uint8_t digs = 0;  
+  if (*p == '-') { neg = true; p++; }  
+  while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; digs++; }  
+  if (digs == 0 || *p != '}') return false;  
+  *val = neg ? -v : v; *end = p + 1; return true;  
+}  
+  
+// encode(): msg — раскрытый tpl_expand текст с макросами этапа 2.  
+// Возвращает число сегментов (не символов — SEQ-мода внутренняя).  
+static uint16_t seq_encode(const char* msg, uint8_t* /*tones*/, uint16_t /*cap*/) {  
+  s_nseg = 0; s_cur = -1; s_rep_left = 1; s_sub = nullptr;  
+  
+  size_t tl = strlen(msg);  
+  if (tl >= SEQ_MAX_TEXT) tl = SEQ_MAX_TEXT - 1;  
+  memcpy(s_text, msg, tl); s_text[tl] = 0;  
+  
+  const char* p = s_text;  
+  uint16_t seg_start = 0;  
+  bool have_text = false;  
+  
+  while (*p) {  
+    if (*p == '{') {  
+      uint8_t nl; long val; const char* end;  
+  
+      if ((nl = mac_name(p + 1, "RSID")) &&  
+          mac_arg(p + 1 + nl, false, &val, &end)) {  
+        // {RSID} → код по моде задачи; {RSID=N} → явный; fallback — param задачи  
+        long code = (val >= 0) ? val : rsid_code_for_mode(s_text_mode);  
+        if (code <= 0) code = s_param;   // param — последний fallback
+        if (code <= 0 || code > 255) {  
+          Serial.printf("[SEQ] {RSID}: нет кода для моды %u\n", s_text_mode);  
+          return 0;  
+        }  
+        if (s_nseg >= SEQ_MAX_SEG) return 0;  
+        Seg* s = &s_seg[s_nseg++];  
+        s->type = SEG_RSID; s->arg = (uint8_t)code;  
+        s->text_off = 0; s->text_len = 0;  
+        p = end; seg_start = (uint16_t)(p - s_text);  
+        continue;  
+      }  
+      if ((nl = mac_name(p + 1, "CAR")) &&  
+          mac_arg(p + 1 + nl, true, &val, &end)) {  
+        if (val < SEQ_CAR_MIN) val = SEQ_CAR_MIN;  
+        if (val > SEQ_CAR_MAX) val = SEQ_CAR_MAX;  
+        if (s_nseg >= SEQ_MAX_SEG) return 0;  
+        Seg* s = &s_seg[s_nseg++];  
+        s->type = SEG_CAR; s->arg = (uint8_t)val;  
+        s->text_off = 0; s->text_len = 0;  
+        p = end; seg_start = (uint16_t)(p - s_text);  
+        continue;  
+      }  
+      if ((nl = mac_name(p + 1, "PAUSE")) &&  
+          mac_arg(p + 1 + nl, true, &val, &end)) {  
+        if (val < SEQ_PAUSE_MIN) val = SEQ_PAUSE_MIN;  
+        if (val > SEQ_PAUSE_MAX) val = SEQ_PAUSE_MAX;  
+        if (s_nseg >= SEQ_MAX_SEG) return 0;  
+        Seg* s = &s_seg[s_nseg++];  
+        s->type = SEG_PAUSE; s->arg = (uint8_t)val;  
+        s->text_off = 0; s->text_len = 0;  
+        p = end; seg_start = (uint16_t)(p - s_text);  
+        continue;  
+      }  
+      if ((nl = mac_name(p + 1, "REP")) &&  
+          mac_arg(p + 1 + nl, true, &val, &end)) {  
+        if (val < SEQ_REP_MIN) val = SEQ_REP_MIN;  
+        if (val > SEQ_REP_MAX) val = SEQ_REP_MAX;  
+        s_rep_left = (uint8_t)val;  
+        p = end; seg_start = (uint16_t)(p - s_text);  
+        continue;  
+      }  
+      // Неизвестный '{' — литерал, идёт в текстовый сегмент  
+    }  
+    // Накопление текстового сегмента  
+    if (!have_text || s_nseg == 0 || s_seg[s_nseg - 1].type != SEG_TEXT) {  
+      if (s_nseg >= SEQ_MAX_SEG) return 0;  
+      Seg* s = &s_seg[s_nseg++];  
+      s->type = SEG_TEXT;  
+      s->arg = 0;  
+      s->text_off = seg_start;  
+      s->text_len = 0;  
+      have_text = true;  
+    }  
+    s_seg[s_nseg - 1].text_len++;  
+    p++;  
+    seg_start = (uint16_t)(p - s_text);  
+  }  
+  
+  if (s_nseg == 0) {  
+    Serial.println("[SEQ] пустая последовательность");  
+    return 0;  
+  }  
+  return s_nseg;  
+}  
+  
+// ----------------------------------------------------------------------------  
+// Запуск сегмента: загрузка под-моды + пересборка grid под её ModeDesc.  
+// Вызывается при поднятом ключе — vfo_key не трогаем (кроме PAUSE).  
+// ----------------------------------------------------------------------------  
+static bool seg_begin(uint8_t i) {  
+  const Seg* sg = &s_seg[i];  
+  s_sub = nullptr;  
+  
+  switch (sg->type) {  
+    case SEG_TEXT: {  
+      char buf[SEQ_MAX_TEXT];  
+      uint16_t n = sg->text_len;  
+      if (n >= sizeof(buf)) n = sizeof(buf) - 1;  
+      memcpy(buf, s_text + sg->text_off, n); buf[n] = 0;  
+  
+      bool ok = false;  
+      switch (s_text_mode) {  
+        case MODE_CW:   ok = cw_load_message(buf, s_wpm);   break;  
+        case MODE_RTTY: ok = rtty_load_message(buf, false); break;  
+        case MODE_JTTY: ok = jtty_load_message(buf);        break;  
+        default: break;  
+      }  
+      if (!ok) {  
+        Serial.printf("[SEQ] загрузка текста (мода %u) не удалась\n", s_text_mode);  
+        return false;  
+      }  
+      s_sub = mode_by_id(s_text_mode);  
+      break;  
+    }  
+  
+    case SEG_RSID:  
+      // Заглушка: сюда не попадаем — seg_advance пропускает SEG_RSID,  
+      // пока в rsid.cpp не заполнена таблица генератора g[].  
+      // После заполнения g[] убрать skip в seg_advance и раскомментировать:  
+      //   if (!rsid_load_code(sg->arg)) return false;  
+      //   s_sub = mode_rsid();  
+      //   break;  
+      return false;  
+  
+    case SEG_CAR:  
+      // Несущая: grid на 1 тон, ключ уже поднят — просто ждём.  
+      if (!vfo_prepare_grid((uint32_t)s_freq_hz * 1000u, 0, 1)) return false;  
+      s_seg_end_us = (int64_t)time_us_64() + (int64_t)sg->arg * 1000000LL;  
+      return true;  
+  
+    case SEG_PAUSE:  
+      // Тишина: гасим ключ на время паузы, AMP остаётся HIGH.  
+      vfo_key(false);  
+      s_seg_end_us = (int64_t)time_us_64() + (int64_t)sg->arg * 1000000LL;  
+      return true;  
+  }  
+  
+  if (!s_sub) return false;  
+  
+  // Пересборка grid под дескриптор под-моды  
+  const ModeDesc* d = s_sub->desc();  
+  if (!vfo_prepare_grid((uint32_t)s_freq_hz * 1000u + d->base_offset_mHz,  
+                        d->step_mHz, d->ntones)) { 
+    Serial.println("[SEQ] vfo_prepare_grid failed");  
+    return false;  
+  }  
+  s_sub->start(time_us_64());  
+  return true;  
+}  
+  
+// Переход к следующему сегменту / следующему прогону REP.  
+static bool seg_advance(void) {  
+  for (;;) {  
+    s_cur++;  
+    if (s_cur >= s_nseg) {  
+      if (--s_rep_left == 0) return false;   // все прогоны отработаны  
+      s_cur = 0;  
+    }  
+    const Seg* sg = &s_seg[s_cur];  
+  
+    // Заглушка RSID: сегмент пропускается, код уже разрешён в парсере.  
+    if (sg->type == SEG_RSID) {  
+      Serial.printf("[SEQ] RSID stub: code=%u skipped\n", sg->arg);  
+      continue;  
+    }  
+  
+    // Выход из PAUSE — возвращаем несущую перед следующим сегментом.  
+    if (sg->type != SEG_PAUSE) vfo_key(true);  
+  
+    if (!seg_begin((uint8_t)s_cur)) {  
+      diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);  
+      return false;  
+    }  
+    return true;  
+  }  
+}  
+  
+// ----------------------------------------------------------------------------  
+// Mode-интерфейс  
+// ----------------------------------------------------------------------------  
+static void seq_start(uint64_t /*t0_us*/) {  
+  s_cur = -1;  
+  s_sub = nullptr;  
+  seg_advance();   // запуск первого сегмента  
+}  
+  
+static bool seq_service(void) {  
+  if (s_cur < 0 || s_rep_left == 0) return true;  
+  const Seg* sg = &s_seg[s_cur];  
+  
+  if (sg->type == SEG_TEXT) {  
+    if (!s_sub) return false;  
+    if (!s_sub->service()) return false;          // ошибка VFO → TX_ABORT снаружи  
+    if (s_sub->is_finished()) {  
+      if (!seg_advance()) { /* финиш — is_finished() отрапортует */ }  
+    }  
+    return true;  
+  }  
+  // CAR/PAUSE — ждём конца интервала  
+  if ((int64_t)(time_us_64() - s_seg_end_us) >= 0) seg_advance();  
+  return true;  
+}  
+  
+static bool seq_finished(void) {  
+  return s_rep_left == 0;  
+}  
+  
+static void seq_abort(void) {  
+  s_rep_left = 0;  
+  s_cur = -1;  
+  s_sub = nullptr;  
+}  
+  
+// Grid SEQ-задачи пересчитывается per-сегмент в seg_begin();  
+// поля desc — заглушка для штатного vfo_prepare_grid в st_tx_prepare.  
+// Порядок полей ModeDesc: {id, ntones, step_mHz, offset_mHz, invert, max_syms, flags}  
+static const ModeDesc s_seq_desc = {  
+  MODE_SEQ, 1, 0, 0, false, 63, 0
+};  
+  
+static const Mode s_seq_mode = {  
+  []() -> const ModeDesc* { return &s_seq_desc; },  
+  seq_encode, seq_start, seq_service, seq_abort, seq_finished  
+};  
+  
+const Mode* mode_seq(void) { return &s_seq_mode; }

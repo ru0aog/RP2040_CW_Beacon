@@ -5,27 +5,10 @@ git reset --hard HEAD
 git clean -fd
 git pull origin main
 
-Пересборка exe
-.\build_exe.bat
-.\tools\gen_jtty_12K_wav_ru.bat
 
-pyinstaller --onefile --noconsole --name JTTY_receiver JTTY_receiver.py --clean --noconfirm  
-
-python JTTY_receiver.py --wav tools/mix2.wav 
-
-python JTTY_receiver.py
-
-Принудительно залить
-git push --force origin main  
 
 Залить локальные изменения на GitHub
 git add .
 git commit -m "Update"
 git push origin main
 
-
-
-
-RTTYTX 145990000 VVV TEST RU0AOG TEST RU0AOG TEST RU0AOG TEST RU0AOG
-CWTX 144050000 15 VVV TEST RU0AOG TEST RU0AOG TEST RU0AOG TEST RU0AOG
-DDSNEAR 144050000

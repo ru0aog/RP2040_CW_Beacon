@@ -15,7 +15,8 @@ enum ModeId : uint8_t {
   MODE_JTTY = 0,  
   MODE_RTTY,  
   MODE_RSID,  
-  MODE_CW,          // CW: 1 тон, on-off keying через vfo_key()  
+  MODE_CW,          // CW: 1 тон, on-off keying через vfo_key()
+  MODE_SEQ,         // секвенсор сегментов {RSID}{CAR}{PAUSE}{REP}
   MODE_COUNT  
 };   
   
@@ -63,6 +64,7 @@ const Mode* mode_jtty(void);
 const Mode* mode_rtty(void);    
 const Mode* mode_rsid(void);
 const Mode* mode_cw(void);
+const Mode* mode_seq(void);      // секвенсор сегментов (trx/tx_seq.cpp)
   
 // Доступ к мода по id (для scheduler: task->mode)  
 const Mode* mode_by_id(uint8_t id);  

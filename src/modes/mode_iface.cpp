@@ -3,13 +3,15 @@
 // ============================================================================  
   
 #include "mode_iface.h"  
-  
+#include "../trx/tx_seq.h"       // mode_seq — секвенсор сегментов
+
 const Mode* mode_by_id(uint8_t id) {    
   switch (id) {
     case MODE_CW:   return mode_cw();
     case MODE_JTTY: return mode_jtty();
     case MODE_RTTY: return mode_rtty();
     case MODE_RSID: return mode_rsid();
+    case MODE_SEQ:  return mode_seq();
     default:        return nullptr;
   }    
 }    

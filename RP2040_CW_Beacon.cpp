@@ -32,6 +32,7 @@
 #include "src/storage/log_ring.h"      // кольцевой лог LOG.TXT  
 #include "src/trx/core_sync.h"
 #include "src/trx/template.h"     // tx_tpl_expand — шаблон [MSG]
+#include "src/trx/tx_seq.h"       // mode_seq + tx_seq_set_ctx — секвенсор этапа 2
 #include "src/vfo/vfo_iface.h"    
 #include "src/vfo/vfo.h"
 #include "src/vfo/vfo_dds.h"      // vfo_dds_poll — дизер clk_gpout.div, Core 1
@@ -171,7 +172,7 @@ static void st_tx_prepare() {
   } else {      
     freq_hz = 14097000;                // тестовая частота без задачи      
   }      
-  // Мода: override из CLI (RTTYTX/RSIDTX) > задача расписания > JTTY    
+  // Мода: override из CLI (RTTYTX/RSIDTX) > задача расписания > JTTY
   uint8_t mode_id = (g_tx_mode_override != 0xFF) ? g_tx_mode_override    
                   : (t->active ? t->mode : MODE_JTTY);    
   s_mode = mode_by_id(mode_id);    
@@ -231,6 +232,16 @@ static void st_tx_prepare() {
     case MODE_RTTY: load_ok = rtty_load_message(msg, g_rtty_invert); break;
     // Код RSID: из задачи (t->param) или из RSIDTX <код> (g_rsid_code)
     case MODE_RSID: load_ok = rsid_load_code(t->active ? t->param : g_rsid_code); break;
+    case MODE_SEQ:  
+      // Секвенсор: контекст ДО encode — freq/wpm/param нужны парсеру сегментов.  
+      // param задачи = мода текстовых сегментов (0=JTTY,1=RTTY,3=CW);  
+      // encode() парсит {RSID}{CAR=s}текст{PAUSE=s}{REP=n} → число сегментов.  
+      tx_seq_set_ctx(freq_hz,  
+               g_cw_wpm,                                   // wpm  
+               g_rsid_code,                                // RSID по умолчанию — из конфига  
+               t->active ? (uint8_t)t->param : MODE_CW);   // param = мода текста
+      load_ok = s_mode->encode(msg, nullptr, 0) > 0;  
+      break;
     case MODE_JTTY:  
     default:        load_ok = jtty_load_message(msg); break;
   }
