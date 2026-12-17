@@ -16,7 +16,7 @@ extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);
 // ----------------------------------------------------------------------------  
 // Состояние сеанса  
 // ----------------------------------------------------------------------------  
-static uint8_t  s_tones[JTTY_NSYMS * JTTY_MAX_FRAMES];  // до 16×59 = 944 байта    
+static uint8_t  s_tones[JTTY_NSYMS * JTTY_MAX_FRAMES];  // до 160×59 = 9440 байт
 static uint16_t s_total;                  // всего символов  
 static uint16_t s_pos;                    // текущий символ  
 static uint64_t s_t0;                     // время старта, мкс  
@@ -45,7 +45,7 @@ static uint16_t jtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   uint16_t total = (uint16_t)fl.nframes * JTTY_NSYMS;  
   if (total > buf_size) return 0;  
   
-  for (uint8_t f = 0; f < fl.nframes; f++) {  
+  for (int f = 0; f < fl.nframes; f++) {
     jtty_payload_to_tones(fl.frames[f], &tones[f * JTTY_NSYMS]);
   }  
   return total;  

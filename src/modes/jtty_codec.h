@@ -13,8 +13,9 @@
 #define JTTY_NSYNC        13        // sync-тонов  
 #define JTTY_INFO_BITS    46        // payload + CRC  
 #define JTTY_PAYLOAD_BITS 34  
-#define JTTY_MAX_MSG      80        // макс. длина сообщения  
-#define JTTY_MAX_FRAMES   16        // макс. кадров на сообщение (80 символов)
+#define JTTY_MAX_MSG      1024      // макс. длина сообщения, байт UTF-8  
+                                    // (500 кириллицы = 1000 байт) 
+#define JTTY_MAX_FRAMES   160       // макс. кадров на сообщение, RU-атом = 4 символа: 500/4 = 125 + запас
   
 // Виды атомов сообщения  
 enum JttyAtomKind : uint8_t {  
@@ -52,4 +53,5 @@ uint16_t jtty_crc12(const uint8_t* info);
 void jtty_payload_to_tones(uint64_t payload34, uint8_t* itone);  
   
 // Сообщение → плоский массив тонов всех кадров; возвращает число тонов  
-int jtty_encode_message(const char* msg, uint8_t* tones);  
+int jtty_encode_message(const char* msg, uint8_t* tones);
+

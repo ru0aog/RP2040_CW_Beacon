@@ -106,17 +106,17 @@ bool jtty_pack_atom(const JttyAtom* atom, bool eom, uint64_t* payload34)
 bool jtty_pack_atoms(const JttyAtom* atoms, int natoms,    
                      uint64_t* frames, int* nframes, int is_final)    
 {    
-    bool final_ok = (is_final < 0) || (is_final != 0);    
-    *nframes = 0;    
-    if (natoms < 1 || natoms > JTTY_MAX_FRAMES) return false;    
-    for (int i = 0; i < natoms; i++) {    
-        bool eom = (i == natoms - 1) && final_ok;    
-        if (!jtty_pack_atom(&atoms[i], eom, &frames[i])) return false;    
-    }    
-    *nframes = natoms;    
-    return true;    
-}    
-  
+    bool final_ok = (is_final < 0) || (is_final != 0);
+    *nframes = 0;
+    if (natoms < 1 || natoms > JTTY_MAX_FRAMES) return false;
+    for (int i = 0; i < natoms; i++) {
+        bool eom = (i == natoms - 1) && final_ok;
+        if (!jtty_pack_atom(&atoms[i], eom, &frames[i])) return false;
+    }
+    *nframes = natoms;
+    return true;
+}
+
 /* ============================================================================    
  * 3. Пакер сообщения — только свободный текст    
  *    Нормализация (uppercase, '~'->' ', мусор->'#', схлопывание пробелов),    
@@ -157,8 +157,8 @@ bool jtty_pack_message(const char* umsg_in, JttyFrameList* fl,
                        int exchange_profile, int is_final)    
 {    
     (void)exchange_profile;    
-    char msg[81];    
-    strncpy(msg, umsg_in, 80); msg[80] = 0;    
+    char msg[JTTY_MAX_MSG + 1];
+    strncpy(msg, umsg_in, JTTY_MAX_MSG); msg[JTTY_MAX_MSG] = 0;
     normalize_jtty(msg);    
     if (!msg[0]) return false;    
   
@@ -180,7 +180,7 @@ bool jtty_pack_message(const char* umsg_in, JttyFrameList* fl,
         bool is_ru = (utf8_next(msg + pos, &adv) , adv == 2) &&      
                      ru_translit(utf8_next(msg + pos, &adv)) != 0;      
         /* собрать сегмент */      
-        char seg[81]; int sl = 0;      
+        char seg[JTTY_MAX_MSG + 1]; int sl = 0;      
         if (pending_space) { seg[sl++] = ' '; pending_space = false; }      
         while (pos < len) {      
             uint16_t cp = utf8_next(msg + pos, &adv);      

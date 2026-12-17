@@ -106,7 +106,7 @@ static uint16_t rtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
     tones[n] = RTTY_MARK; s_dur[n] = 3; n++;               // stop 1.5  
   }  
   
-  for (const char* p = msg; *p && n + 8 < buf_size; p++) {    
+  for (const char* p = msg; *p && n + 15 < buf_size; p++) {
     uint8_t c = (uint8_t)*p;    
     uint8_t code; uint8_t need_reg = 0;   // 0=LTRS, 1=FIGS, 2=RUS    
     
@@ -120,7 +120,7 @@ static uint16_t rtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
       // р..я (D1 80..8F) -> Р..Я (D0 A0..AF); Ё/ё -> Е    
       if (c == 0xD0 && c2 >= 0xB0 && c2 <= 0xBF) u = ((uint16_t)(c2 - 0x20) << 8) | 0xD0;    
       else if (c == 0xD1 && c2 >= 0x80 && c2 <= 0x8F) u = ((uint16_t)(c2 + 0x20) << 8) | 0xD0;    
-      if (u == 0x81D0 || u == 0x91D0) u = 0x95D0;   // Ё/ё -> Е    
+      if (u == 0x81D0 || u == 0x91D1) u = 0x95D0;   // Ё/ё -> Е
       code = 0xFF;    
       for (uint8_t k = 0; k < 32; k++)    
         if (mtk2_rus[k] == u) { code = k; need_reg = 2; break; }    

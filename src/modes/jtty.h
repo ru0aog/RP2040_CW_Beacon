@@ -10,4 +10,4 @@ const Mode* mode_jtty(void);
   
 // Загрузка текста отчёта и кодирование в тоны (до start()).  
 // Возвращает false, если сообщение не влезло/не закодировалось.  
-bool jtty_load_message(const char* msg);  
+bool jtty_load_message(const char* msg);

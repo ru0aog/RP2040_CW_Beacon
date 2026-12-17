@@ -313,7 +313,8 @@ static bool seq_service(void) {
   if (s_cur < 0 || s_rep_left == 0) return true;  
   const Seg* sg = &s_seg[s_cur];  
   
-  if (sg->type == SEG_TEXT) {  
+  if (sg->type == SEG_TEXT || sg->type == SEG_RSID) {  
+    // Под-мода (текст или RSID-маркер): крутим service() до is_finished()  
     if (!s_sub) return false;  
     if (!s_sub->service()) return false;          // ошибка VFO → TX_ABORT снаружи  
     if (s_sub->is_finished()) seg_advance();  

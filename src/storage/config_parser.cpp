@@ -36,13 +36,17 @@ static bool find_tag(const char* text, uint32_t len, const char* tag,
     // Обрезка хвостовых пробелов  
     while (e > v && (text[e-1] == ' ' || text[e-1] == '\t')) e--;  
   
-    char tmp[64];  
     uint32_t n = e - v;  
-    if (n >= sizeof(tmp)) n = sizeof(tmp) - 1;  
+    if (n > 1100) {                          // лимит [MSG] ~1024 + запас  
+      Serial.printf("[CFG] значение [%s] обрезано: %lu > 1100\n",  
+                    tag, (unsigned long)n);  
+      n = 1100;  
+    }  
+    char tmp[1101];                          // стек ~1.1 КБ — допустимо  
     memcpy(tmp, text + v, n);  
     tmp[n] = 0;  
     *out = String(tmp);  
-    return true;    
+    return true;
   }  
   return false;  
 }  
