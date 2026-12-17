@@ -34,7 +34,7 @@ extern void txloop_set(bool en);   // флаг непрерывной посыл
 extern uint32_t g_tx_freq_override; // 0 = частота задачи/дефолт (главный файл)      
 extern uint8_t  g_tx_mode_override; // 0xFF = мода задачи/дефолт (главный файл)      
 extern bool     g_rtty_invert;      // инверсия mark/space для RTTY (главный файл)  
-extern char     g_tx_text[64];      // текст посылки для RTTY (главный файл)  
+extern char     g_tx_text[1024];    // текст посылки (главный файл, = CW_MAX_MSG)
 extern uint8_t  g_rsid_code;        // код RSID для RSIDTX (главный файл)    
 extern uint8_t  g_cw_wpm;           // скорость CW, WPM (главный файл)
 
@@ -43,41 +43,41 @@ static void cmd_fmap(void);         // определение в конце фа
 // ----------------------------------------------------------------------------    
 // Приём строки    
 // ----------------------------------------------------------------------------    
-static char    s_line[1100];  
-static uint8_t s_len = 0;  
+static char    s_line[1100];
+static uint16_t s_len = 0;   // буфер >255 — uint8_t переполнялся
   
 // ----------------------------------------------------------------------------  
 // Команды   (регистр не важен, Enter = '\n' или '\r')
 // ----------------------------------------------------------------------------  
-static void cmd_help() {  
-  Serial.println(F("--- Команды (? = HELP) ---"));  
-  Serial.println(F("-- Система --"));  
-  Serial.println(F("STATS   — состояние: state/usb/rtc/vfo/tx, clk_sys, vsel, паспорт"));  
-  Serial.println(F("SCAN    — полный рескан I2C + пересборка DEVICES.TBL"));  
-  Serial.println(F("DEVICES — дамп DEVICES.TBL, DEVTABLE — таблица устройств"));  
-  Serial.println(F("REBOOT  — перезагрузка, WIPEDEV — стереть DEVICES.TBL"));  
-  Serial.println(F("CAL     — калибровка XOSC, EXTREME — автодетект потолка разгона"));  
-  Serial.println(F("-- RTC --"));  
-  Serial.println(F("TIME    — текущее время RTC"));  
-  Serial.println(F("SETTIME YYYY-MM-DD HH:MM:SS DOW — установка RTC (1=Пн..7=Вс)"));  
-  Serial.println(F("-- USB-диск / файлы --"));  
-  Serial.println(F("FMTEST  — самотест FAT-диска, FMTABLE — размеры файлов"));  
+static void cmd_help() {
+  Serial.println(F("--- Команды (? = HELP) ---"));
+  Serial.println(F("-- Система --"));
+  Serial.println(F("STATS   — состояние: state/usb/rtc/vfo/tx, clk_sys, vsel, паспорт"));
+  Serial.println(F("SCAN    — полный рескан I2C + пересборка DEVICES.TBL"));
+  Serial.println(F("DEVICES — дамп DEVICES.TBL, DEVTABLE — таблица устройств"));
+  Serial.println(F("REBOOT  — перезагрузка, WIPEDEV — стереть DEVICES.TBL"));
+  Serial.println(F("CAL     — калибровка XOSC, EXTREME — автодетект потолка разгона"));
+  Serial.println(F("-- RTC --"));
+  Serial.println(F("TIME    — текущее время RTC"));
+  Serial.println(F("SETTIME YYYY-MM-DD HH:MM:SS DOW — установка RTC (1=Пн..7=Вс)"));
+  Serial.println(F("-- USB-диск / файлы --"));
+  Serial.println(F("FMTEST  — самотест FAT-диска, FMTABLE — размеры файлов"));
   Serial.println(F("FMAP    — карта flash: firmware/free/log/store"));
-  Serial.println(F("REENUM  — пере-энумерация диска (обновить файлы у хоста)"));  
-  Serial.println(F("-- Лог --"));    
-  Serial.println(F("SCHED — расписание задач"));  
+  Serial.println(F("REENUM  — пере-энумерация диска (обновить файлы у хоста)"));
+  Serial.println(F("-- Лог --"));
+  Serial.println(F("SCHED — расписание задач"));
   Serial.println(F("LOGDUMP — вывод LOG.TXT, LOGTEST [n] [step_min] — тест-события"));
-  Serial.println(F("-- DDS (топология GPOUT: pin 21/23/24/25) --"));  
-  Serial.println(F("DDSINIT — вход в TX-режим: pll_sys=192 MHz, pll_usb free"));  
-  Serial.println(F("DDSNEAR <freq_hz> — ближайшая частота: расчёт + запуск на pin_freq_out"));  
-  Serial.println(F("DDSRAW <pin> <refdiv> <fbdiv> <p1> <p2> <div_q8> [dstep] — раскладка + запуск"));  
-  Serial.println(F("DDSOFF  — стоп: gpout off, pll_usb -> 48 MHz"));  
-  Serial.println(F("-- PIO-DDS (топология PIO: любой не-GPOUT пин) --"));  
-  Serial.println(F("PDDS <freq_hz> | PDDS OFF — PIO-DDS тон, автотюн pll_sys"));  
-  Serial.println(F("-- Передача (все DDS-команды блокируются при TX) --"));  
-  Serial.println(F("TXTEST [freq_hz] — одна посылка (по умолч. 14.097 МГц)"));  
-  Serial.println(F("TXLOOP [freq_hz] — непрерывная JTTY-посылка, TXSTOP — стоп"));  
-  Serial.println(F("RTTYTX <freq_hz> [INV] <текст> — RTTY-45 посылка"));  
+  Serial.println(F("-- DDS (топология GPOUT: pin 21/23/24/25) --"));
+  Serial.println(F("DDSINIT — вход в TX-режим: pll_sys=192 MHz, pll_usb free"));
+  Serial.println(F("DDSNEAR <freq_hz> — ближайшая частота: расчёт + запуск на pin_freq_out"));
+  Serial.println(F("DDSRAW <pin> <refdiv> <fbdiv> <p1> <p2> <div_q8> [dstep] — раскладка + запуск"));
+  Serial.println(F("DDSOFF  — стоп: gpout off, pll_usb -> 48 MHz"));
+  Serial.println(F("-- PIO-DDS (топология PIO: любой не-GPOUT пин) --"));
+  Serial.println(F("PDDS <freq_hz> | PDDS OFF — PIO-DDS тон, автотюн pll_sys"));
+  Serial.println(F("-- Передача (все DDS-команды блокируются при TX) --"));
+  Serial.println(F("TXTEST [freq_hz] — одна посылка (по умолч. 14.097 МГц)"));
+  Serial.println(F("TXLOOP [freq_hz] — непрерывная JTTY-посылка, TXSTOP — стоп"));
+  Serial.println(F("RTTYTX <freq_hz> [INV] <текст> — RTTY-45 посылка"));
   Serial.println(F("RTTYLOOP <freq_hz> [INV] <текст> — RTTY-45 по кольцу до TXSTOP"));  
   Serial.println(F("RSIDTX <freq_hz> <код> — RSID-маркер (RTTY-45 = 39)"));  
   Serial.println(F("CWTX <freq_hz> [WPM] <текст> — CW-посылка (A1A)"));  
@@ -419,22 +419,22 @@ static void cmd_rsidtx(const char* args) {
     Serial.println(F("RSIDTX: автомат занят"));  
     return;  
   }  
-  unsigned long f = 0; unsigned code = 0;  
-  if (sscanf(args, "%lu %u", &f, &code) != 2 ||  
-      f < 8000UL || f > 256000000UL || code > 511) {  
-    Serial.println(F("Формат: RSIDTX <freq_hz> <код 0..511>"));  
-    return;  
-  }  
-  g_rsid_code = (uint8_t)code;  
-  g_tx_freq_override = (uint32_t)f;  
-  g_tx_mode_override = MODE_RSID;  
-  Serial.printf("TX: RSID -> ST_TX_PREPARE f=%lu Hz code=%u\n", f, code);  
-  beacon_set_state(ST_TX_PREPARE);  
+  unsigned long f = 0; unsigned code = 0;
+  if (sscanf(args, "%lu %u", &f, &code) != 2 ||
+      f < 8000UL || f > 256000000UL || code > 255) {
+    Serial.println(F("Формат: RSIDTX <freq_hz> <код 0..255>"));
+    return;
+  }
+  g_rsid_code = (uint8_t)code;
+  g_tx_freq_override = (uint32_t)f;
+  g_tx_mode_override = MODE_RSID;
+  Serial.printf("TX: RSID -> ST_TX_PREPARE f=%lu Hz code=%u\n", f, code);
+  beacon_set_state(ST_TX_PREPARE);
 }
 
-// CWTX <freq_hz> [WPM] <текст> — одна CW-посылка (A1A, on-off keying)    
-// WPM — скорость 5..40 (по умолчанию g_cw_wpm=20).    
-// Пример: CWTX 14097000 20 TEST RU0AOG    
+// CWTX <freq_hz> [WPM] <текст> — одна CW-посылка (A1A, on-off keying)
+// WPM — скорость 5..40 (по умолчанию g_cw_wpm=20)
+// Пример: CWTX 14097000 20 TEST RU0AOG
 static void cmd_cwtx(const char* args) {    
   if (rt.state != ST_IDLE) {    
     Serial.println(F("CWTX: автомат занят"));    

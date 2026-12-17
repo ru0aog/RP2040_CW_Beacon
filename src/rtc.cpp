@@ -211,29 +211,33 @@ void rtc_dev_init(TwoWire* pWire) {
       rtc_set_datetime(y, mo, (uint8_t)(days + 1),      
                        (uint8_t)(rem / 3600), (uint8_t)((rem % 3600) / 60),      
                        (uint8_t)(rem % 60), wd);      
-      if (debug_flag)      
-        Serial.printf("[RTC] внутренний RTC: восстановлен epoch %lu\n",      
-                      (unsigned long)e);      
-    } else {      
-      rtc_set_datetime(RTC_DEF_YEAR, RTC_DEF_MON, RTC_DEF_DAY,      
-                       RTC_DEF_HOUR, RTC_DEF_MIN, RTC_DEF_SEC, RTC_DEF_WDAY);      
-    }      
-    diag_event(EV_RTC_ERROR, 2);      
-    rt.rtc_responding = true;    
-    rt.rtc_oscillator_status_ok = true;    
-    rt.rtc_time_valid = s_st.time_valid;   // true, если SDK принял дату    
-    if (debug_flag)    
-      Serial.println(F("[RTC] внешний не найден — внутренний RTC, дефолтная дата"));    
-    return;    
-  }    
-  
-  s_st.responding = true;  
-  s_st.type = rtc_detect();  
-  if (s_st.type == RTC_NONE) s_st.type = RTC_DS3231;  // отвечает, но детект неясен  
-  
-  rtc_check_status();  
-  
-  // Достоверность времени  
+      if (debug_flag)        
+        Serial.printf("[RTC] внутренний RTC: восстановлен epoch %lu\n",        
+                      (unsigned long)e);        
+    } else {        
+      rtc_set_datetime(RTC_DEF_YEAR, RTC_DEF_MON, RTC_DEF_DAY,        
+                       RTC_DEF_HOUR, RTC_DEF_MIN, RTC_DEF_SEC, RTC_DEF_WDAY);        
+    }
+    diag_event(EV_RTC_ERROR, 2);
+    rt.rtc_responding = true;
+    rt.rtc_oscillator_status_ok = true;
+    rt.rtc_time_valid = s_st.time_valid;   // true, если SDK принял дату
+    if (debug_flag) {
+      if (pp && pp->rtc_epoch_saved >= RTC_DEFAULT_EPOCH)
+        Serial.println(F("[RTC] внешний не найден — внутренний RTC, время из паспорта"));
+      else
+        Serial.println(F("[RTC] внешний не найден — внутренний RTC, дефолтная дата"));
+    }
+    return;
+  }
+
+  s_st.responding = true;
+  s_st.type = rtc_detect();
+  if (s_st.type == RTC_NONE) s_st.type = RTC_DS3231;  // отвечает, но детект неясен
+
+  rtc_check_status();
+
+  // Достоверность времени
   uint16_t y; uint8_t mo, d, h, mi, se, wd;  
   if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd)) {  
     s_st.time_valid = rtc_plausible(y, mo, d) && s_st.oscillator_status_ok;  
@@ -337,7 +341,9 @@ bool rtc_clear_osf(void) {
   if (s_st.type != RTC_DS3231 || !s_wire) return false;    
   if (beacon_i2c_busy()) return false;  
   rtc_bus_restart();    
-  return rtc_write_reg(0x0F, 0x00);  
+  uint8_t st = 0;  
+  if (!rtc_read_reg(0x0F, &st)) return false;  
+  return rtc_write_reg(0x0F, st & 0x7F);   // сбросить OSF, сохранить EN32kHz/флаги
 }  
   
 // ----------------------------------------------------------------------------  

@@ -80,16 +80,19 @@ static uint8_t rsid_code_for_mode(uint8_t mode_id) {
   
 // Регистронезависимое сравнение начала макроса: p="{RSID", name="RSID"  
 // Возвращает длину имени при совпадении, 0 иначе.  
-static uint8_t mac_name(const char* p, const char* name) {  
-  uint8_t i = 0;  
-  while (name[i]) {  
-    char a = p[i], b = name[i];  
-    if (a >= 'a' && a <= 'z') a -= 32;  
-    if (a != b) return 0;  
-    i++;  
-  }  
-  return i;  
-}  
+static uint8_t mac_name(const char* p, const char* name) {    
+  uint8_t i = 0;    
+  while (name[i]) {    
+    char a = p[i], b = name[i];    
+    if (a >= 'a' && a <= 'z') a -= 32;    
+    if (a != b) return 0;    
+    i++;    
+  }    
+  // После имени обязан идти '=' или '}' — иначе это не макрос,    
+  // а слово в тексте ({CAREFUL} ≠ {CAR}).    
+  if (p[i] != '=' && p[i] != '}') return 0;    
+  return i;    
+}    
   
 // Разбор "=N}" после имени макроса. *val — результат, *end — за '}'.  
 // has_arg: требовать '=' (CAR/PAUSE/REP) или допускать '}' сразу (RSID).  
