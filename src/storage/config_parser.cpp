@@ -265,35 +265,52 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
   *out_len = put_str(buf,    
     "; Расписание передач\r\n"    
     "; [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ,ЧАСТОТА_ГЦ[,ПАРАМ]\r\n"        
-    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | RSID(код в ПАРАМ, напр. 39=RTTY-45) | OFF\r\n"  
+    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | OFF\r\n"  
     "; ИНТЕРВАЛ: минуты — сетка от СТАРТ (ленивый маяк);\r\n"  
     ";           Sxx — пауза xx сек от конца предыдущей TX (активный маяк)\r\n"  
     "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"  
     ";          [TASK_01]=JTTY,DAILY,00:00,23:59,S300,3600000\r\n"  
     "; OFF в поле МОДА — задача выключена (парсер пропускает)\r\n"    
-    "; [MSG] — шаблон текста передачи, макросы:\r\n"    
-    ";   {CALL} {LOC} {FREQ} {MODE} {WPM} {SEQ} {TIME} {DATE} {UP} {TEMP} {BAT}\r\n"    
-    ";   {{ }} — литералы скобок; неизвестный макрос остаётся как есть\r\n"    
+    "; [MSG] — шаблон текста передачи, макросы:\r\n"      
+    ";   {CALL} {LOC} {FREQ} {MODE} {WPM} {SEQ} {TIME} {DATE} {UP} {TEMP}\r\n"      
+    ";   секвенсор: {CAR=сек} {PAUSE=сек} {REP=N} {RSID}\r\n"  
+    ";   {{ }} — литералы скобок; неизвестный макрос остаётся как есть\r\n"
     "[CALL]=N0CALL\r\n"        
     "[QTH]=XX00XX\r\n"        
     "[MSG]=DE {CALL}/B {LOC}\r\n"    
     "[TASK_00]=CW,DAILY,00:00,23:59,S30,144150000\r\n");
 }
   
-void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {    
-  static const char kReadme[] =    
-    "RP2040_CW_Beacon — мультимодовый маяк CW/JTTY/RTTY/RSID\r\n"
-    "=======================================\r\n"    
-    "SET.TXT  — железные настройки (пины, VFO, отладка)\r\n"    
-    "TX.TXT   — расписание передач и позывной\r\n"    
-    "DEVICES.TBL — таблица найденных устройств (не редактировать)\r\n"    
-    "LOG.TXT  — журнал событий маяка\r\n" 
-    "SHEM.GIF — схема подключения\r\n"    
-    "\r\n"    
-    "После правки SET.TXT/TX.TXT сохраните файл и дождитесь\r\n"    
-    "применения конфигурации (~1 с). Передача прерывается.\r\n";    
-  *out_len = sizeof(kReadme) - 1;    
-  if (buf) memcpy(buf, kReadme, *out_len);   // NULL → только длина    
+void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {      
+  static const char kReadme[] =        
+    "=========== Мультимодовый маяк CW/RTTY/JTTY ================\r\n"
+    "Автономный КВ/УКВ-маяк: ВЧ-сигнал генерируется прямо\r\n"  
+    "на выводе RP2040, без внешнего синтезатора.\r\n"  
+    "\r\n"  
+    "Файлы на диске:\r\n"  
+    "SET.TXT  — железные настройки (пины, VFO, отладка)\r\n"      
+    "TX.TXT   — расписание передач, позывной и текст [MSG]\r\n"      
+    "DEVICES.TBL — таблица найденных устройств (не редактировать)\r\n"      
+    "LOG.TXT  — журнал событий маяка\r\n"   
+    "SHEM.GIF — схема подключения\r\n"      
+    "\r\n"      
+    "Моды: CW (5-40 WPM), RTTY 45.45 бод/170 Гц, JTTY.\r\n"  
+    "Кириллица UTF-8 поддерживается во всех модах.\r\n"  
+    "Макросы [MSG]: {CALL} {LOC} {FREQ} {MODE} {WPM} {SEQ}\r\n"  
+    "{TIME} {DATE} {UP} {TEMP}; секвенсор: {CAR=с}\r\n"  
+    "{PAUSE=с} {REP=N}; {RSID} — experimental.\r\n"  
+    "\r\n"  
+    "После правки SET.TXT/TX.TXT сохраните файл и дождитесь\r\n"      
+    "применения конфигурации (~1 с). Передача прерывается.\r\n";
+  // Первая строка — версия прошивки из config.h (BCN_NAME/BCN_VER/BCN_DAT)  
+  char hdr[64];  
+  int hn = snprintf(hdr, sizeof(hdr), "%s %s (%s)\r\n",  
+                    BCN_NAME, BCN_VER, BCN_DAT);  
+  *out_len = (uint32_t)hn + sizeof(kReadme) - 1;  
+  if (buf) {  
+    memcpy(buf, hdr, hn);  
+    memcpy(buf + hn, kReadme, sizeof(kReadme) - 1);  
+  }  
 }  
   
 void fm_default_devices(uint8_t* buf, uint32_t* out_len) {  
