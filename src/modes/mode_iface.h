@@ -29,7 +29,7 @@ struct ModeDesc {
   uint64_t step_mHz;          // шаг сетки (JTTY = 31.25 Гц = 31250 мГц)  
   uint32_t symbol_us;         // длительность символа (JTTY = 32000)  
   bool     narrowband;        // требовать узкополосный режим DDS  
-  uint8_t  max_msg_len;       // макс. длина сообщения  
+  uint16_t max_msg_len;       // макс. длина сообщения до 1024 — длинные UTF-8 сообщения 
   int64_t  base_offset_mHz;   // смещение тона 0 от freq_hz задачи  
 };  
   

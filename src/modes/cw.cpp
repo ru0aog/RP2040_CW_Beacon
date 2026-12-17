@@ -19,7 +19,7 @@
 // Параметры мода  
 // ----------------------------------------------------------------------------  
 #define CW_NTONES     1  
-#define CW_MAX_MSG    80  
+#define CW_MAX_MSG    1024  
 #define CW_MAX_ELEMS  (CW_MAX_MSG * 10)   // ~5 элементов + паузы на символ  
 #define CW_DEF_WPM    20  
   

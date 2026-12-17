@@ -22,7 +22,7 @@ extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);
 #define RTTY_SHIFT_MHZ   170000ULL   // 170 Гц  
 #define RTTY_HALF_US     11000UL     // полубит = 11 мс (бит 22 мс ≈ 45.45 бод)  
 #define RTTY_SYMBOL_US   (2 * RTTY_HALF_US)   // номинал символа для ModeDesc  
-#define RTTY_MAX_MSG     80  
+#define RTTY_MAX_MSG     1024  
 #define RTTY_MAX_SYMS    (RTTY_MAX_MSG * 9)   // ~7.5 бита на символ + запас  
   
 // Тоны: 0 = space, 1 = mark (до инверсии)  

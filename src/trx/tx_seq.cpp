@@ -28,15 +28,15 @@ struct Seg {
 // ----------------------------------------------------------------------------  
 // Лимиты  
 // ----------------------------------------------------------------------------  
-#define SEQ_MAX_SEG   8  
-#define SEQ_MAX_TEXT  192  
-#define SEQ_CAR_MIN   1  
-#define SEQ_CAR_MAX   60  
-#define SEQ_PAUSE_MIN 1  
-#define SEQ_PAUSE_MAX 600  
-#define SEQ_REP_MIN   1  
-#define SEQ_REP_MAX   10  
-  
+#define SEQ_MAX_SEG   16
+#define SEQ_MAX_TEXT  1024
+#define SEQ_CAR_MIN   1
+#define SEQ_CAR_MAX   60
+#define SEQ_PAUSE_MIN 1
+#define SEQ_PAUSE_MAX 600
+#define SEQ_REP_MIN   1
+#define SEQ_REP_MAX   10
+
 // ----------------------------------------------------------------------------  
 // Состояние  
 // ----------------------------------------------------------------------------  
@@ -68,7 +68,7 @@ void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_i
 static uint8_t rsid_code_for_mode(uint8_t mode_id) {  
   switch (mode_id) {  
     case MODE_RTTY: return RSID_RTTY_45;   // 39  
-    // case MODE_CW:   return <код CW>;    // добавить после сверки с fldigi  
+    case MODE_CW:   return RSID_CW;        // 26  
     // case MODE_JTTY:  return <код JTTY>;  
     default:        return 0;  
   }  
@@ -128,11 +128,14 @@ static uint16_t seq_encode(const char* msg, uint8_t* /*tones*/, uint16_t /*cap*/
           mac_arg(p + 1 + nl, false, &val, &end)) {  
         // {RSID} → код по моде задачи; {RSID=N} → явный; fallback — param задачи  
         long code = (val >= 0) ? val : rsid_code_for_mode(s_text_mode);  
-        // s_param НЕ используем: у CW-задач param = WPM, уйдёт как код RSID 
-        if (code <= 0 || code > 255) {  
-          Serial.printf("[SEQ] {RSID}: нет кода для моды %u\n", s_text_mode);  
-          return 0;  
-        }  
+        // s_param НЕ используем: у CW-задач param = WPM, уйдёт как код RSID   
+        if (code <= 0 || code > 255) {    
+          if (Serial)  
+            Serial.printf("[SEQ] {RSID}: нет кода для моды %u — пропущен\n",  
+                          s_text_mode);    
+          p = end; seg_start = (uint16_t)(p - s_text);   // макрос съеден, сегмента нет  
+          continue;    
+        }
         if (s_nseg >= SEQ_MAX_SEG) return 0;  
         Seg* s = &s_seg[s_nseg++];  
         s->type = SEG_RSID; s->arg = (uint8_t)code;  
@@ -169,7 +172,20 @@ static uint16_t seq_encode(const char* msg, uint8_t* /*tones*/, uint16_t /*cap*/
         s_rep_left = (uint8_t)val;  
         p = end; seg_start = (uint16_t)(p - s_text);  
         continue;  
-      }  
+      }
+      // Имя макроса совпало, но аргумент битый ({CAR=x}, {PAUSE=}, {REP=abc}):  
+      // пропускаем макрос целиком — в эфир литералом не уходит.  
+      const char* e2 = strchr(p + 1, '}');  
+      if (e2 &&  
+          (mac_name(p + 1, "RSID") || mac_name(p + 1, "CAR") ||  
+           mac_name(p + 1, "PAUSE") || mac_name(p + 1, "REP"))) {  
+        if (Serial)  
+          Serial.printf("[SEQ] битый макрос пропущен: %.*s\n",  
+                        (int)(e2 - p + 1), p);  
+        p = e2 + 1;  
+        seg_start = (uint16_t)(p - s_text);  
+        continue;  
+      }
       // Неизвестный '{' — литерал, идёт в текстовый сегмент  
     }  
     // Накопление текстового сегмента  
@@ -217,7 +233,8 @@ static bool seg_begin(uint8_t i) {
         default: break;  
       }  
       if (!ok) {  
-        Serial.printf("[SEQ] загрузка текста (мода %u) не удалась\n", s_text_mode);  
+        if (Serial)  
+          Serial.printf("[SEQ] загрузка текста (мода %u) не удалась\n", s_text_mode);
         return false;  
       }  
       s_sub = mode_by_id(s_text_mode);  
@@ -226,7 +243,7 @@ static bool seg_begin(uint8_t i) {
   
     case SEG_RSID: {  
       const Mode* m = mode_rsid();  
-      if (!rsid_load_code((uint8_t)s_seg[s_cur].arg)) return false;  
+      if (!rsid_load_code(sg->arg)) return false;
       const ModeDesc* d = m->desc();  
       if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + d->base_offset_mHz,  
                             d->step_mHz, d->ntones)) return false;  

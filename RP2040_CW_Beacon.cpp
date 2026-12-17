@@ -149,9 +149,9 @@ static void st_config_update() {
   beacon_set_state(ST_IDLE);    
 }    
   
-uint32_t g_tx_freq_override = 0;   // 0 = из задачи; >0 = принудительная частота
+uint32_t g_tx_freq_override = 0;    // 0 = из задачи; >0 = принудительная частота
 uint8_t  g_tx_mode_override = 0xFF; // 0xFF = из задачи; иначе ModeId (RTTYTX/RSIDTX)
-char     g_tx_text[64] = {0};       // текст из RTTYTX <текст>; "" = build_tx_message
+char     g_tx_text[1024] = {0};     // текст из RTTYTX <текст>; "" = build_tx_message
 bool     g_rtty_invert = false;     // RTTYTX INV — инверсия mark/space
 uint8_t  g_rsid_code = 39;          // код из RSIDTX <код>; 39 = RTTY-45 по умолчанию
 uint8_t  g_cw_wpm = 20;             // скорость CW по умолчанию
@@ -202,7 +202,7 @@ static void st_tx_prepare() {
   // Сообщение грузим ДО поднятия ВЧ — отказ без эфира.  
   // Источник текста: g_tx_text (RTTYTX/CWTX) или шаблон [MSG] из TX.TXT.  
   // Макросы раскрываются в обоих случаях — единая точка tx_tpl_expand.  
-  char msg[80];  
+  char msg[1024];  
   {  
     const char* tpl = g_tx_text[0] ? g_tx_text  
                                    : tx_cfg.msg_template.c_str();  
