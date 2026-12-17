@@ -242,8 +242,8 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
   *out_len = put_str(buf,    
     "; RP2040_CW_Beacon — железные настройки\r\n"    
     "; PIN_FREQ_OUT: 21/23/24/25 -> clk_gpout DDS; иной GPIO -> PIO-DDS; -1 -> DDS off\r\n"    
-    "[PIN_FREQ_OUT]=21\r\n"
-    "[PIN_AMP_ACT]=2\r\n"  
+    "[PIN_FREQ_OUT]=2\r\n"
+    "[PIN_AMP_ACT]=3\r\n"  
     "[PIN_PWR_SI]=-1\r\n"  
     "[PIN_PWR_DS]=-1\r\n"  
     "[PIN_PWR_BM]=-1\r\n"  
@@ -277,8 +277,8 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
     ";   {{ }} — литералы скобок; неизвестный макрос остаётся как есть\r\n"
     "[CALL]=N0CALL\r\n"        
     "[QTH]=XX00XX\r\n"        
-    "[MSG]=DE {CALL}/B {LOC}\r\n"    
-    "[TASK_00]=CW,DAILY,00:00,23:59,S30,144150000\r\n");
+    "[MSG]=VVV VVV DE {CALL}/B DE {CALL}/B {LOC} TESTING BEACON K\r\n"    
+    "[TASK_00]=CW,DAILY,00:00,23:59,S30,14065000\r\n");
 }
   
 void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {      
