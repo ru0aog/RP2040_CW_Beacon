@@ -235,7 +235,7 @@ static bool seg_begin(uint8_t i) {
   
     case SEG_CAR:  
       // Несущая: grid на 1 тон, ключ уже поднят — просто ждём.  
-      if (!vfo_prepare_grid((uint32_t)s_freq_hz * 1000u, 0, 1)) return false;  
+      if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull, 0, 1)) return false;
       s_seg_end_us = (int64_t)time_us_64() + (int64_t)sg->arg * 1000000LL;  
       return true;  
   
@@ -250,8 +250,8 @@ static bool seg_begin(uint8_t i) {
   
   // Пересборка grid под дескриптор под-моды  
   const ModeDesc* d = s_sub->desc();  
-  if (!vfo_prepare_grid((uint32_t)s_freq_hz * 1000u + d->base_offset_mHz,  
-                        d->step_mHz, d->ntones)) { 
+  if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + d->base_offset_mHz,  
+                      d->step_mHz, d->ntones)) {
     Serial.println("[SEQ] vfo_prepare_grid failed");  
     return false;  
   }  
