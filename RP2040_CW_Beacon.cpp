@@ -224,26 +224,30 @@ static void st_tx_prepare() {
       return;  
     }  
   }  
-  bool load_ok;    
-  switch (mode_id) {
-    case MODE_CW:   load_ok = cw_load_message(msg,  
-                        (t->active && t->param) ? (uint8_t)t->param : g_cw_wpm);  
-                    break;
-    case MODE_RTTY: load_ok = rtty_load_message(msg, g_rtty_invert); break;
-    // Код RSID: из задачи (t->param) или из RSIDTX <код> (g_rsid_code)
-    case MODE_RSID: load_ok = rsid_load_code(t->active ? t->param : g_rsid_code); break;
-    case MODE_SEQ:  
-      // Секвенсор: контекст ДО encode — freq/wpm/param нужны парсеру сегментов.  
-      // param задачи = мода текстовых сегментов (0=JTTY,1=RTTY,3=CW);  
-      // encode() парсит {RSID}{CAR=s}текст{PAUSE=s}{REP=n} → число сегментов.  
-      tx_seq_set_ctx(freq_hz,  
-               g_cw_wpm,                                   // wpm  
-               g_rsid_code,                                // RSID по умолчанию — из конфига  
-               t->active ? (uint8_t)t->param : MODE_CW);   // param = мода текста
-      load_ok = s_mode->encode(msg, nullptr, 0) > 0;  
-      break;
-    case MODE_JTTY:  
-    default:        load_ok = jtty_load_message(msg); break;
+  bool load_ok;  
+  if (tx_seq_present(msg)) {  
+    // Секвенсор этапа 2: в тексте есть {RSID}/{CAR=s}/{PAUSE=s}/{REP=n}.  
+    // Мода текстовых сегментов = мода задачи (mode_id), param свободен.  
+    // Контекст ДО encode — freq/wpm/мода нужны парсеру сегментов.  
+    s_mode = mode_seq();  
+    tx_seq_set_ctx(freq_hz,  
+                   (mode_id == MODE_CW)  
+                     ? ((t->active && t->param) ? (uint8_t)t->param : g_cw_wpm)  
+                     : g_cw_wpm,          // wpm для CW-сегментов  
+                   g_rsid_code,           // RSID по умолчанию — из конфига  
+                   mode_id);              // мода текстовых сегментов  
+    load_ok = s_mode->encode(msg, nullptr, 0) > 0;  
+  } else {  
+    switch (mode_id) {  
+      case MODE_CW:   load_ok = cw_load_message(msg,  
+                          (t->active && t->param) ? (uint8_t)t->param : g_cw_wpm);  
+                      break;
+      case MODE_RTTY: load_ok = rtty_load_message(msg, g_rtty_invert); break;  
+      // Код RSID: из задачи (t->param) или из RSIDTX <код> (g_rsid_code)  
+      case MODE_RSID: load_ok = rsid_load_code(t->active ? t->param : g_rsid_code); break;
+      case MODE_JTTY:  
+      default:        load_ok = jtty_load_message(msg); break;  
+    }  
   }
   if (!load_ok) {
     msg_printf("[TX] encode FAIL mode=%u len=%u msg='%s'\n",

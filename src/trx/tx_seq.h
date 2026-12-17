@@ -20,8 +20,12 @@
 #include "../modes/mode_iface.h"  
   
 const Mode* mode_seq(void);  
-  
+
 // Контекст для под-мод — ставится из st_tx_prepare до encode():  
 // freq_hz задачи, wpm для CW, param задачи (fallback кода RSID),  
 // mode_id — мода текстовых сегментов (MODE_CW/MODE_RTTY/MODE_JTTY).  
-void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_id);  
+void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_id);
+  
+// Есть ли в тексте макросы этапа 2 ({RSID}/{CAR=}/{PAUSE=}/{REP=}).  
+// Вызывается из st_tx_prepare ПОСЛЕ tpl_expand — до выбора мода.  
+bool tx_seq_present(const char* text);

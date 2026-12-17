@@ -128,7 +128,7 @@ static uint16_t seq_encode(const char* msg, uint8_t* /*tones*/, uint16_t /*cap*/
           mac_arg(p + 1 + nl, false, &val, &end)) {  
         // {RSID} → код по моде задачи; {RSID=N} → явный; fallback — param задачи  
         long code = (val >= 0) ? val : rsid_code_for_mode(s_text_mode);  
-        if (code <= 0) code = s_param;   // param — последний fallback
+        // s_param НЕ используем: у CW-задач param = WPM, уйдёт как код RSID 
         if (code <= 0 || code > 255) {  
           Serial.printf("[SEQ] {RSID}: нет кода для моды %u\n", s_text_mode);  
           return 0;  
@@ -278,11 +278,12 @@ static bool seg_advance(void) {
     // Выход из PAUSE — возвращаем несущую перед следующим сегментом.  
     if (sg->type != SEG_PAUSE) vfo_key(true);  
   
-    if (!seg_begin((uint8_t)s_cur)) {  
-      diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);  
-      return false;  
-    }  
-    return true;  
+    if (!seg_begin((uint8_t)s_cur)) {    
+      diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);    
+      s_rep_left = 0;          // финиш для is_finished(), иначе TX виснет  
+      return false;    
+    }    
+    return true;
   }  
 }  
   
@@ -302,10 +303,8 @@ static bool seq_service(void) {
   if (sg->type == SEG_TEXT) {  
     if (!s_sub) return false;  
     if (!s_sub->service()) return false;          // ошибка VFO → TX_ABORT снаружи  
-    if (s_sub->is_finished()) {  
-      if (!seg_advance()) { /* финиш — is_finished() отрапортует */ }  
-    }  
-    return true;  
+    if (s_sub->is_finished()) seg_advance();  
+    return true; 
   }  
   // CAR/PAUSE — ждём конца интервала  
   if ((int64_t)(time_us_64() - s_seg_end_us) >= 0) seg_advance();  
@@ -321,10 +320,26 @@ static void seq_abort(void) {
   s_cur = -1;  
   s_sub = nullptr;  
 }  
-  
+
+// ----------------------------------------------------------------------------  
+// Есть ли в тексте макросы этапа 2. Вызывается из st_tx_prepare ПОСЛЕ  
+// tpl_expand — до выбора мода. Нестатическая: объявлена в tx_seq.h.  
+// ----------------------------------------------------------------------------  
+bool tx_seq_present(const char* text) {  
+  for (const char* p = text; *p; p++) {  
+    if (*p != '{') continue;  
+    if (mac_name(p + 1, "RSID")  ||  
+        mac_name(p + 1, "CAR")   ||  
+        mac_name(p + 1, "PAUSE") ||  
+        mac_name(p + 1, "REP"))  
+      return true;  
+  }  
+  return false;  
+}  
+
 // Grid SEQ-задачи пересчитывается per-сегмент в seg_begin();  
 // поля desc — заглушка для штатного vfo_prepare_grid в st_tx_prepare.  
-// Порядок полей ModeDesc: {id, ntones, step_mHz, offset_mHz, invert, max_syms, flags}  
+// Порядок полей ModeDesc: {id, ntones, step_mHz, symbol_us, narrowband, max_msg_len, base_offset_mHz}
 static const ModeDesc s_seq_desc = {  
   MODE_SEQ, 1, 0, 0, false, 63, 0
 };  
