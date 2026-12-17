@@ -10,7 +10,8 @@
 #include "../diagnostics.h"             // diag_event (предупреждения)  
   
 extern uint32_t g_tx_seq;               // счётчик успешных TX (RP2040_CW_Beacon.cpp)  
-  
+extern bool     debug_flag;             // [DEBUG] из SET.TXT
+
 // ----------------------------------------------------------------------------  
 // Имена макросов  
 // ----------------------------------------------------------------------------  
@@ -131,28 +132,30 @@ uint16_t tx_tpl_expand(const char* tpl, char* out, uint16_t out_size,
     if (p[0] == '{' && p[1] == '{') { tw_putc(&w, '{'); p += 2; continue; }  
     if (p[0] == '}' && p[1] == '}') { tw_putc(&w, '}'); p += 2; continue; }  
   
-    if (*p == '{') {  
-      const char* e = strchr(p + 1, '}');  
-      if (e) {  
-        uint8_t nl = (uint8_t)(e - p - 1);  
-        int8_t id = tpl_find(p + 1, nl);  
-        if (id >= 0) {  
-          tpl_emit(&w, (uint8_t)id, ctx);  
-        } else {  
-          // литералом + диагностика (однократно, чтобы не спамить)  
-          for (const char* q = p; q <= e; q++) tw_putc(&w, *q);  
-          if (tpl_reserved(p + 1, nl)) {    
-            if (!s_warn_resv) {    
-              s_warn_resv = true;    
-              Serial.printf("[TPL] макрос этапа 2 проигнорирован: %.*s\n",    
-                            (int)nl, p + 1);    
-            }    
-          } else if (!s_warn_unknown) {    
-            s_warn_unknown = true;    
-            Serial.printf("[TPL] неизвестный макрос: %.*s\n", (int)nl, p + 1);    
-          }  
-        }  
-        p = e + 1;  
+    if (*p == '{') {
+      const char* e = strchr(p + 1, '}');
+      if (e) {
+        uint8_t nl = (uint8_t)(e - p - 1);
+        int8_t id = tpl_find(p + 1, nl);
+        if (id >= 0) {
+          tpl_emit(&w, (uint8_t)id, ctx);
+        } else {
+          // литералом + диагностика (однократно, чтобы не спамить)
+          for (const char* q = p; q <= e; q++) tw_putc(&w, *q);
+          if (tpl_reserved(p + 1, nl)) {
+            // Штатный путь этапа 2 — макрос дойдёт до секвенсора как литерал.
+            // Предупреждение только в отладочном режиме.
+            if (!s_warn_resv && debug_flag) {
+              s_warn_resv = true;
+              Serial.printf("[TPL] макрос этапа 2 проигнорирован: %.*s\n",
+                            (int)nl, p + 1);
+            }
+          } else if (!s_warn_unknown) {
+            s_warn_unknown = true;
+            Serial.printf("[TPL] неизвестный макрос: %.*s\n", (int)nl, p + 1);
+          }
+        }
+        p = e + 1;
         continue;  
       }  
       // незакрытая '{' — литерал  
