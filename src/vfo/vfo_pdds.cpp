@@ -878,10 +878,11 @@ static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t 
     uint32_t base_hz = (uint32_t)(base_mHz / 1000ULL);  
     double step_hz   = (double)step_mHz / 1000.0;  
     bool ok = vfo_pdds_init(base_hz, step_hz);  
-    Serial.printf("[PDDS] init: base=%lu step=%lu inited=%u clk_sys=%llu\n",  
-                  (unsigned long)base_hz, (unsigned long)step_hz,    
-                  (unsigned)pdds_inited,    
-                  (unsigned long long)pdds_current_clk_sys_hz);    
+    Serial.printf("[PDDS] init: pin=%d base=%lu step=%lu inited=%u clk_sys=%llu\n",    
+                  (int)hw_cfg.pin_freq_out,  
+                  (unsigned long)base_hz, (unsigned long)step_hz,      
+                  (unsigned)pdds_inited,      
+                  (unsigned long long)pdds_current_clk_sys_hz);
     for (uint8_t i = 0; i < ntones && i < PDDS_TONES_COUNT; i++) {    
         const PddsToneParams& t = pdds_tones[i];    
         Serial.printf("[PDDS] tone%u: int=%u frac=%u step=%lu swing=%lu Hz/frac\n",    
