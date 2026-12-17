@@ -224,14 +224,16 @@ static bool seg_begin(uint8_t i) {
       break;  
     }  
   
-    case SEG_RSID:  
-      // Заглушка: сюда не попадаем — seg_advance пропускает SEG_RSID,  
-      // пока в rsid.cpp не заполнена таблица генератора g[].  
-      // После заполнения g[] убрать skip в seg_advance и раскомментировать:  
-      //   if (!rsid_load_code(sg->arg)) return false;  
-      //   s_sub = mode_rsid();  
-      //   break;  
-      return false;  
+    case SEG_RSID: {  
+      const Mode* m = mode_rsid();  
+      if (!rsid_load_code((uint8_t)s_seg[s_cur].arg)) return false;  
+      const ModeDesc* d = m->desc();  
+      if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + d->base_offset_mHz,  
+                            d->step_mHz, d->ntones)) return false;  
+      s_sub = m;  
+      s_sub->start(time_us_64());  
+      return true;  
+    }
   
     case SEG_CAR:  
       // Несущая: grid на 1 тон, ключ уже поднят — просто ждём.  
@@ -268,12 +270,6 @@ static bool seg_advance(void) {
       s_cur = 0;  
     }  
     const Seg* sg = &s_seg[s_cur];  
-  
-    // Заглушка RSID: сегмент пропускается, код уже разрешён в парсере.  
-    if (sg->type == SEG_RSID) {  
-      Serial.printf("[SEQ] RSID stub: code=%u skipped\n", sg->arg);  
-      continue;  
-    }  
   
     // Выход из PAUSE — возвращаем несущую перед следующим сегментом.  
     if (sg->type != SEG_PAUSE) vfo_key(true);  

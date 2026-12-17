@@ -5,9 +5,12 @@
   
 #include "mode_iface.h"  
   
-// Коды RSID (по таблице fldigi)  
-#define RSID_RTTY_45   39  
-#define RSID_RTTY_50   37  
+// Коды RSID (по таблице fldigi rsid_defs.cxx)    
+#define RSID_RTTY_45   39    
+#define RSID_RTTY_50   40    
+#define RSID_RTTY_75   41    
+#define RSID_CW        26    
+#define RSID_FELD_HELL 104  
 // #define RSID_JTTY   <код> — добавить при наличии в таблице  
   
 const Mode* mode_rsid(void);  
