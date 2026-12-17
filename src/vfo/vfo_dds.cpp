@@ -68,27 +68,27 @@ static bool     dds_running  = false;  // несущая активна
 static bool     dds_key_on   = false;  
 static uint8_t  dds_pin      = 21;  
 static clock_handle_t dds_clk_idx = clk_gpout0;  
-static uint32_t dds_pll_out_hz = 0;    // выход pll_usb, Гц  
-static double   dds_carrier_hz = 0.0;  
-  
-// Атомарный снимок делителя несущей (Core0 пишет, Core1 читает)    
-static volatile uint32_t dds_target_div_q8 = 256;      
-static volatile uint32_t dds_target_step   = 0;    // шаг MASH-1-1, 32 бит      
-static volatile bool     dds_tone_changed  = false;      
-static volatile bool     dds_dither_reset  = false;  // только при tune_raw      
+static uint32_t dds_pll_out_hz = 0;    // выход pll_usb, Гц
+static double   dds_carrier_hz = 0.0;
 
-// Сетка тонов FSK: общий pll_out, у каждого тона свой div_q8 + step.  
-// Переключение — через dds_target_* без сброса накопителей (фаза непрерывна).  
-#define DDS_MAX_TONES 8  
-static uint8_t  dds_ntones = 0;  
-static uint32_t dds_tone_div_q8[DDS_MAX_TONES];  
-static uint32_t dds_tone_step[DDS_MAX_TONES];  
-static double   dds_tone_hz[DDS_MAX_TONES];  
+// Атомарный снимок делителя несущей (Core0 пишет, Core1 читает)
+static volatile uint32_t dds_target_div_q8 = 256;
+static volatile uint32_t dds_target_step   = 0;    // шаг MASH-1-1, 32 бит
+static volatile bool     dds_tone_changed  = false;
+static volatile bool     dds_dither_reset  = false;  // только при tune_raw
 
-// ----------------------------------------------------------------------------  
-// Утилиты  
-// ----------------------------------------------------------------------------  
-  
+// Сетка тонов FSK: общий pll_out, у каждого тона свой div_q8 + step
+// Переключение — через dds_target_* без сброса накопителей (фаза непрерывна)
+#define DDS_MAX_TONES  16   // RSID = 16 тонов
+static uint8_t  dds_ntones = 0;
+static uint32_t dds_tone_div_q8[DDS_MAX_TONES];
+static uint32_t dds_tone_step[DDS_MAX_TONES];
+static double   dds_tone_hz[DDS_MAX_TONES];
+
+// ----------------------------------------------------------------------------
+// Утилиты
+// ----------------------------------------------------------------------------
+
 // clk_gpoutN по номеру пина: GP21->0, GP23->1, GP24->2, GP25->3    
 static bool dds_clk_for_pin(uint8_t pin, clock_handle_t* clk_idx) {    
     switch (pin) {    
