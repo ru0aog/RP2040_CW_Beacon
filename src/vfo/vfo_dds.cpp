@@ -270,6 +270,18 @@ bool vfo_dds_enter(void) {
 // DDSNEAR — гибридный поиск (тот же перебор, что vfo_gp_find_nearest)  
 // ----------------------------------------------------------------------------  
 
+// Точное деление (N << 32) / den с округлением, без 128-бит и double.  
+// N = pll_out*256 <= ~2^39, den = dq8*2^32+st <= 2^56, частное < 2^32.  
+// 32 итерации long division: rem < den <= 2^56, rem<<1 <= 2^57 — в uint64.  
+static uint64_t dds_div_q32_round(uint64_t N, uint64_t den) {  
+    uint64_t rem = N, q = 0;  
+    for (int i = 31; i >= 0; i--) {  
+        rem <<= 1;  
+        if (rem >= den) { rem -= den; q |= (1ULL << i); }  
+    }  
+    if (rem >= den - rem) q += 1;   // round-half-up: 2*rem >= den  
+    return q;  
+}
 #if !DDS_SOLVER_FP
 DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {  
     DdsPlan best; memset(&best, 0, sizeof(best));  
@@ -427,9 +439,9 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
 // N = pll_out*256; ideal = N/f = q + r/f; rem = (N - dq8*f)/f.  
 // st = round(rem*2^32) = (diff*2^32 + f/2)/f, diff < f <= 255e6 ->  
 // diff*2^32 <= 1.1e18, переполнения нет.  
-// fa = round(pll_out*256*2^32 / den), den = dq8*2^32+st (<=2^56):  
-// считаем как (pll_out*256*2^24 + den'/2) / den', den' = den>>8 —  
-// ошибка < 1 Гц, внутри допуска A/B.  
+// fa = round(pll_out*256*2^32 / den), den = dq8*2^32+st (<=2^56):    
+// точное поразрядное деление dds_div_q32_round — 32 итерации,    
+// без 128-битной арифметики и без double.
 DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {  
     DdsPlan best; memset(&best, 0, sizeof(best));  
     DdsPlan best_clean; memset(&best_clean, 0, sizeof(best_clean));  
@@ -497,11 +509,10 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
 #if !DDS_DITHER_EN  
                         st = 0;  
 #endif  
-                        // fa = round(pll_out*256 / eff), eff = dq8 + st/2^32  
-                        uint64_t den  = (dq8 << 32) | st;      // <= 2^56  
-                        uint64_t den8 = den >> 8;              // >= 2^24  
-                        uint64_t num8 = (pll_out * 256ULL) << 24; // <= ~2^62  
-                        uint64_t fa   = (num8 + den8 / 2) / den8;  
+                        // fa = round(pll_out*256 / eff), eff = dq8 + st/2^32    
+                        // Точное (N<<32)/den — без приближения den>>8.    
+                        uint64_t den  = (dq8 << 32) | st;      // <= 2^56    
+                        uint64_t fa   = dds_div_q32_round(pll_out * 256ULL, den);
                         int64_t err = (int64_t)fa - (int64_t)f;  
                         uint64_t aerr = (err < 0) ? (uint64_t)(-err) : (uint64_t)err;  
                         bool clean = ((dq8 & 0xFFu) == 0);  
