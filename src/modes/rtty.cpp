@@ -12,7 +12,8 @@
 #include "../vfo/vfo.h"  
 #include "../diagnostics.h"  
 #include "../beacon_state.h"  
-  
+#include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
+
 extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);  
   
 // ----------------------------------------------------------------------------  
@@ -110,21 +111,21 @@ static uint16_t rtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
     uint8_t c = (uint8_t)*p;    
     uint8_t code; uint8_t need_reg = 0;   // 0=LTRS, 1=FIGS, 2=RUS    
     
-    // Кириллица UTF-8: пары 0xD0/0xD1 + второй байт    
-    if (c == 0xD0 || c == 0xD1) {    
-      uint8_t c2 = (uint8_t)p[1];    
-      if (!c2) break;    
-      p++;                                // съели второй байт    
-      uint16_t u = ((uint16_t)c2 << 8) | c;    
-      // строчные -> заглавные: а..п (D0 B0..BF) -> А..П (D0 90..9F),    
-      // р..я (D1 80..8F) -> Р..Я (D0 A0..AF); Ё/ё -> Е    
-      if (c == 0xD0 && c2 >= 0xB0 && c2 <= 0xBF) u = ((uint16_t)(c2 - 0x20) << 8) | 0xD0;    
-      else if (c == 0xD1 && c2 >= 0x80 && c2 <= 0x8F) u = ((uint16_t)(c2 + 0x20) << 8) | 0xD0;    
+    // Кириллица UTF-8: пары 0xD0/0xD1 + второй байт
+    if (c == 0xD0 || c == 0xD1) {
+      uint8_t c2 = (uint8_t)p[1];
+      if (!c2) break;
+      p++;                                // съели второй байт
+      uint16_t u = ((uint16_t)c2 << 8) | c;
+      // строчные -> заглавные: а..п (D0 B0..BF) -> А..П (D0 90..9F),
+      // р..я (D1 80..8F) -> Р..Я (D0 A0..AF); Ё/ё -> Е
+      if (c == 0xD0 && c2 >= 0xB0 && c2 <= 0xBF) u = ((uint16_t)(c2 - 0x20) << 8) | 0xD0;
+      else if (c == 0xD1 && c2 >= 0x80 && c2 <= 0x8F) u = ((uint16_t)(c2 + 0x20) << 8) | 0xD0;
       if (u == 0x81D0 || u == 0x91D1) u = 0x95D0;   // Ё/ё -> Е
-      code = 0xFF;    
-      for (uint8_t k = 0; k < 32; k++)    
-        if (mtk2_rus[k] == u) { code = k; need_reg = 2; break; }    
-      if (code == 0xFF) continue;         // буква вне МТК-2 — пропуск    
+      code = 0xFF;
+      for (uint8_t k = 0; k < 32; k++)
+        if (mtk2_rus[k] == u) { code = k; need_reg = 2; break; }
+      if (code == 0xFF) continue;         // буква вне МТК-2 — пропуск
     } else {    
       if (c >= 'a' && c <= 'z') c -= 32;    
       if (c >= 'A' && c <= 'Z')      code = ita2_ltrs[c - 'A'];    
@@ -183,7 +184,7 @@ static bool rtty_service(void) {
     s_pos++;  
   }  
   
-  if (s_pos >= s_total) { s_finished = true; return true; }  
+  if (s_pos >= s_total) { s_finished = true; led_tx(false); return true; }
   if (now < s_t_next) return true;  
   
   uint64_t dur = (uint64_t)s_dur[s_pos] * RTTY_HALF_US;  
@@ -193,7 +194,8 @@ static bool rtty_service(void) {
   
   uint8_t t = s_tones[s_pos];  
   if (s_invert) t ^= 1;                   // mark<->space  
-  
+  led_tx(t == RTTY_MARK);                 // TX-пин = уровень MARK
+
   if (!vfo_tone(t)) {  
     diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);  
     return false;  
@@ -201,11 +203,11 @@ static bool rtty_service(void) {
   s_t_next += dur;  
   s_pos++;  
   
-  if (s_pos >= s_total) s_finished = true;  
+  if (s_pos >= s_total) { s_finished = true; led_tx(false); }
   return true;  
 }  
   
-static void rtty_abort(void) { s_finished = true; }  
+static void rtty_abort(void) { s_finished = true; led_tx(false); }
 static bool rtty_is_finished(void) { return s_finished; }  
   
 // ----------------------------------------------------------------------------  

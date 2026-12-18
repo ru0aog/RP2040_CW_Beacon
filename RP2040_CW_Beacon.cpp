@@ -295,7 +295,8 @@ static void st_tx_active() {
 static void st_tx_stop() {  
   // Физическая последовательность гашения — только здесь  
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
-  vfo_key(false);  
+  vfo_key(false);
+  led_tx(false);              // TX-индикатор в тишину — единая точка гашения
   vfo_dds_release();          // gpout off + running=false (no-op, если DDS не бежал)
   vfo_pdds_release();         // SM off + running=false (no-op, если PIO-DDS не бежал)
   vfo_pdds_clk_boost_exit();  // pll_sys -> 133 МГц, vsel -> default 
@@ -411,7 +412,8 @@ void setup() {
   cfg_parse_tx (fm_file_data(FM_TX),  fm_file_size(FM_TX),  &tx_cfg);  
   memcpy(scheduler_tasks(), tx_cfg.tasks, sizeof(tx_cfg.tasks));  // задачи → планировщик    
   debug_flag = hw_cfg.debug_flag;  
-    
+  led_tx_init((uint8_t)hw_cfg.pin_led);   // TX-индикатор на [PIN_LED]
+
   power_init();                 // hw_cfg заполнен — пины корректны    
   
 

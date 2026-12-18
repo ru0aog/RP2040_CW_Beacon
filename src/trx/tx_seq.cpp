@@ -2,17 +2,18 @@
 // src/trx/tx_seq.cpp — секвенсор сегментов TX (этап 2 шаблонизатора)  
 // См. tx_seq.h — синтаксис макросов и ограничения.  
 // ============================================================================  
-  
-#include "tx_seq.h"  
-#include "../config.h"  
-#include "../diagnostics.h"  
-#include "../beacon_state.h"  
-#include "../vfo/vfo.h"  
-#include "../modes/cw.h"  
-#include "../modes/rtty.h"  
-#include "../modes/jtty.h"  
-#include "../modes/rsid.h"  
-  
+
+#include "tx_seq.h"
+#include "../config.h"
+#include "../diagnostics.h"
+#include "../beacon_state.h"
+#include "../vfo/vfo.h"
+#include "../modes/cw.h"
+#include "../modes/rtty.h"
+#include "../modes/jtty.h"
+#include "../modes/rsid.h"
+#include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
+
 // ----------------------------------------------------------------------------  
 // Типы сегментов  
 // ----------------------------------------------------------------------------  
@@ -225,7 +226,8 @@ static bool seg_begin(uint8_t i) {
   s_sub = nullptr;  
   
   switch (sg->type) {  
-    case SEG_TEXT: {  
+    case SEG_TEXT: {
+      led_tx(false);               // гасим пин: текстовая мода управляет им сама 
       char buf[SEQ_MAX_TEXT];  
       uint16_t n = sg->text_len;  
       if (n >= sizeof(buf)) n = sizeof(buf) - 1;  
@@ -254,19 +256,22 @@ static bool seg_begin(uint8_t i) {
       if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + d->base_offset_mHz,  
                             d->step_mHz, d->ntones)) return false;  
       s_sub = m;  
-      s_sub->start(time_us_64());  
+      s_sub->start(time_us_64());
+      led_tx(true);                    // RSID-маркер — несущая есть
       return true;  
     }
   
     case SEG_CAR:  
       // Несущая: grid на 1 тон, ключ уже поднят — просто ждём.  
       if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull, 0, 1)) return false;
-      s_seg_end_us = (int64_t)time_us_64() + (int64_t)sg->arg * 1000000LL;  
+      s_seg_end_us = (int64_t)time_us_64() + (int64_t)sg->arg * 1000000LL;
+      led_tx(true);                    // несущая есть  
       return true;  
   
     case SEG_PAUSE:  
       // Тишина: гасим ключ на время паузы, AMP остаётся HIGH.  
-      vfo_key(false);  
+      vfo_key(false);
+      led_tx(false);                   // TX-пин в тишину
       s_seg_end_us = (int64_t)time_us_64() + (int64_t)sg->arg * 1000000LL;  
       return true;  
   }  
@@ -338,7 +343,8 @@ static bool seq_finished(void) {
 static void seq_abort(void) {  
   s_rep_left = 0;  
   s_cur = -1;  
-  s_sub = nullptr;  
+  s_sub = nullptr;
+  led_tx(false);                   // TX-пин в тишину при аварии
 }  
 
 // ----------------------------------------------------------------------------  

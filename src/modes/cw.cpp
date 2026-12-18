@@ -14,7 +14,8 @@
 #include "../diagnostics.h"  
 #include "../beacon_state.h"
 #include "../disp/disp.h"          // disp_putc/disp_text — эхо на дисплей
-  
+#include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
+
 // ----------------------------------------------------------------------------  
 // Параметры мода  
 // ----------------------------------------------------------------------------  
@@ -219,7 +220,8 @@ static bool cw_service(void) {
     }  
   
     if (s_pos >= s_total) {    
-        s_finished = true;    
+        s_finished = true;
+        led_tx(false);                   // TX-пин в тишину на выходе
         if (Serial) Serial.println('"'); // закрыть эхо-строку
         disp_putc('\n');                 // перевод строки скролла
         return true;    
@@ -244,12 +246,14 @@ static bool cw_service(void) {
     if (!vfo_key(s_key[s_pos])) {
         diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);  
         return false;  
-    }  
+    }
+    led_tx(s_key[s_pos] != 0);          // TX-пин мигает в такт ключу
     s_t_next += (uint64_t)s_dur[s_pos] * s_dot_us;
     s_pos++;    
     
     if (s_pos >= s_total) {    
-        s_finished = true;    
+        s_finished = true;
+        led_tx(false);                   // TX-пин в тишину на выходе
         if (Serial) Serial.println('"');   // закрыть эхо-строку
         disp_putc('\n');    
     }    
@@ -257,32 +261,34 @@ static bool cw_service(void) {
 }  
   
 static void cw_abort(void) {    
-    s_finished = true;    
-    vfo_key(false);                          // ключ в тишину при аварии    
+    s_finished = true;
+    vfo_key(false);                          // ключ в тишину при аварии
+    led_tx(false);                           // TX-пин тоже в тишину
     if (Serial) Serial.println(F("\" (abort)"));  // закрыть эхо-строку
     disp_putc('\n');
 }  
 static bool cw_is_finished(void) { return s_finished; }  
   
 // ----------------------------------------------------------------------------  
-bool cw_load_message(const char* msg, uint8_t wpm) {    
-    if (wpm < 5) wpm = 5;    
-    if (wpm > 40) wpm = 40;    
-    strncpy(s_msg, msg, CW_MAX_MSG);         // для посимвольного эхо    
-    s_msg[CW_MAX_MSG] = 0;    
-    s_dot_us = 1200000UL / wpm;              // точка = 1200/wpm мс    
-    s_total  = cw_encode(msg, s_key, sizeof(s_key));    
+bool cw_load_message(const char* msg, uint8_t wpm) {
+    if (wpm < 5) wpm = 5;
+    if (wpm > 40) wpm = 40;
+    strncpy(s_msg, msg, CW_MAX_MSG);         // для посимвольного эхо
+    s_msg[CW_MAX_MSG] = 0;
+    s_dot_us = 1200000UL / wpm;              // точка = 1200/wpm мс
+    s_total  = cw_encode(msg, s_key, sizeof(s_key));
     return s_total > 0;
-}  
-  
-// ----------------------------------------------------------------------------  
-static const Mode s_cw = {  
-  .desc        = cw_desc,  
-  .encode      = cw_encode,  
-  .start       = cw_start,  
-  .service     = cw_service,  
-  .abort       = cw_abort,  
-  .is_finished = cw_is_finished,  
-};  
-  
+}
+
+// ----------------------------------------------------------------------------
+static const Mode s_cw = {
+  .desc        = cw_desc,
+  .encode      = cw_encode,
+  .start       = cw_start,
+  .service     = cw_service,
+  .abort       = cw_abort,
+  .is_finished = cw_is_finished,
+};
+
 const Mode* mode_cw(void) { return &s_cw; }
+

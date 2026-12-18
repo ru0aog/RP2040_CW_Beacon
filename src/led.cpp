@@ -17,27 +17,49 @@
 static const uint32_t RGB_PINS_MASK = (1u << LED_ZERO_PIN) | (1u << LED_YD_PIN);  
 static const uint32_t ALL_PINS_MASK = RGB_PINS_MASK | (1u << LED_PICO_PIN);   
   
-static bool s_enabled = true;  
-  
-void led_set_enabled(bool on) {    
-  s_enabled = on;    
-  if (!on) { led_off(); sio_hw->gpio_clr = (1u << LED_PICO_PIN); }    
+static bool s_enabled = true;
+
+// TX-индикатор: пин из [PIN_LED]; 255 = не назначен.
+// Пин может совпадать с LED_PICO_PIN — тогда он работает как TX-индикатор
+// (heartbeat-мигание GP25 всё равно закомментировано).
+static uint8_t  s_tx_pin = 255;
+static uint32_t s_tx_mask = 0;
+
+    
+void led_tx_init(uint8_t pin) {    
+  s_tx_pin = pin;    
+  if (pin >= 30) { s_tx_pin = 255; s_tx_mask = 0; return; }  // 255/невалид — off    
+  s_tx_mask = (1u << pin);    
+  gpio_init(pin);    
+  gpio_set_dir(pin, GPIO_OUT);    
+  sio_hw->gpio_clr = s_tx_mask;    
 }    
-bool led_enabled(void) { return s_enabled; }  
+    
+void led_tx(bool on) {    
+  if (!s_tx_mask || !s_enabled) return;    
+  if (on) sio_hw->gpio_set = s_tx_mask;    
+  else    sio_hw->gpio_clr = s_tx_mask;    
+}
+
+void led_set_enabled(bool on) {      
+  s_enabled = on;      
+  if (!on) { led_off(); sio_hw->gpio_clr = (1u << LED_PICO_PIN); led_tx(false); }      
+}      
+bool led_enabled(void) { return s_enabled; }
   
 // Тайминги WS2812B bit-bang (под ~133 МГц; при разгоне clk_sys пересчитать)  
-static void __time_critical_func(send_byte)(uint8_t v) {    
-  for (int i = 7; i >= 0; i--) {    
-    if ((v >> i) & 1) {    
-      sio_hw->gpio_set = RGB_PINS_MASK;   // GP16 + GP23 параллельно    
-      for (volatile int d = 0; d < 40; d++);    
-      sio_hw->gpio_clr = RGB_PINS_MASK;    
-      for (volatile int d = 0; d < 15; d++);    
-    } else {    
-      sio_hw->gpio_set = RGB_PINS_MASK;    
-      for (volatile int d = 0; d < 4; d++);    
-      sio_hw->gpio_clr = RGB_PINS_MASK;    
-      for (volatile int d = 0; d < 80; d++);    
+static void __time_critical_func(send_byte)(uint8_t v) {
+  for (int i = 7; i >= 0; i--) {
+    if ((v >> i) & 1) {
+      sio_hw->gpio_set = RGB_PINS_MASK;   // GP16 + GP23 параллельно
+      for (volatile int d = 0; d < 40; d++);
+      sio_hw->gpio_clr = RGB_PINS_MASK;
+      for (volatile int d = 0; d < 15; d++);
+    } else {
+      sio_hw->gpio_set = RGB_PINS_MASK;
+      for (volatile int d = 0; d < 4; d++);
+      sio_hw->gpio_clr = RGB_PINS_MASK;
+      for (volatile int d = 0; d < 80; d++);
     }    
   }    
 }    
@@ -124,3 +146,4 @@ void led_poll(void) {
   //sio_hw->gpio_set = (1u << LED_PICO_PIN);
 
 }
+

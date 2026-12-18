@@ -9,7 +9,8 @@
 #include "../vfo/vfo.h"  
 #include "../diagnostics.h"  
 #include "../beacon_state.h"  
-  
+#include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
+
 // Дедлайн для Si5351-бэкенда (объявлен в vfo_si5351.cpp)  
 extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);  
   
@@ -23,27 +24,27 @@ static uint64_t s_t0;                     // время старта, мкс
 static bool     s_finished;  
   
 // ----------------------------------------------------------------------------  
-static const ModeDesc s_desc = {  
-  .id              = MODE_JTTY,  
-  .ntones          = JTTY_NTONES,  
-  .step_mHz        = JTTY_STEP_MHZ,  
-  .symbol_us       = JTTY_SYMBOL_US,  
-  .narrowband      = true,  
-  .max_msg_len     = JTTY_MAX_MSG,  
-  .base_offset_mHz = 0,  
-};  
-  
-static const ModeDesc* jtty_desc(void) { return &s_desc; }  
-  
-// ----------------------------------------------------------------------------  
-// Кодирование: текст → кадры → плоский массив тонов  
-// ----------------------------------------------------------------------------  
-static uint16_t jtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {  
-  JttyFrameList fl;  
-  if (!jtty_pack_message(msg, &fl, 0, -1)) return 0;  
-  
-  uint16_t total = (uint16_t)fl.nframes * JTTY_NSYMS;  
-  if (total > buf_size) return 0;  
+static const ModeDesc s_desc = {
+  .id              = MODE_JTTY,
+  .ntones          = JTTY_NTONES,
+  .step_mHz        = JTTY_STEP_MHZ,
+  .symbol_us       = JTTY_SYMBOL_US,
+  .narrowband      = true,
+  .max_msg_len     = JTTY_MAX_MSG,
+  .base_offset_mHz = 0,
+};
+
+static const ModeDesc* jtty_desc(void) { return &s_desc; }
+
+// ----------------------------------------------------------------------------
+// Кодирование: текст → кадры → плоский массив тонов
+// ----------------------------------------------------------------------------
+static uint16_t jtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
+  JttyFrameList fl;
+  if (!jtty_pack_message(msg, &fl, 0, -1)) return 0;
+
+  uint16_t total = (uint16_t)fl.nframes * JTTY_NSYMS;
+  if (total > buf_size) return 0;
   
   for (int f = 0; f < fl.nframes; f++) {
     jtty_payload_to_tones(fl.frames[f], &tones[f * JTTY_NSYMS]);
@@ -78,7 +79,7 @@ static bool jtty_service(void) {
     s_pos++;                                       // слот просрочен — пропуск    
   }    
     
-  if (s_pos >= s_total) { s_finished = true; return true; }    
+  if (s_pos >= s_total) { s_finished = true; led_tx(false); return true; }
     
   uint64_t t_slot = s_t0 + (uint64_t)s_pos * JTTY_SYMBOL_US;    
   if (now < t_slot) return true;                   // слот ещё не наступил    
@@ -87,18 +88,22 @@ static bool jtty_service(void) {
   if (vfo_active_backend() == VFO_BACKEND_SI5351) {    
     vfo_si5351_set_deadline(t_slot + JTTY_SYMBOL_US);    
   }    
-    
+  
+  if (s_pos % JTTY_NSYMS == 0) led_tx(true);       // первый атом кадра — вспышка 
+
   if (!vfo_tone(s_tones[s_pos])) {    
     diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);    
+    led_tx(false);
     return false;                                  // → TX_ABORT    
   }    
   s_pos++;    
-    
-  if (s_pos >= s_total) s_finished = true;    
-  return true;    
-}    
-  
-static void jtty_abort(void) { s_finished = true; }  
+
+  if (s_pos % JTTY_NSYMS == 0) led_tx(false);      // кадр закончен — гасим 
+  if (s_pos >= s_total) { s_finished = true; led_tx(false); }
+  return true;
+}
+
+static void jtty_abort(void) { s_finished = true; led_tx(false); }
 static bool jtty_is_finished(void) { return s_finished; }  
   
 // ----------------------------------------------------------------------------  
