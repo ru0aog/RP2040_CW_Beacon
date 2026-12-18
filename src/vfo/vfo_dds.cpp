@@ -97,14 +97,21 @@ static uint32_t dds_grid_cache_step[DDS_MAX_TONES];
 #ifndef DDS_GRID_TIMING
 #define DDS_GRID_TIMING 1
 #endif
-  
+
 // Число опорных точек minimax: 32 = полный поиск (2*ntones, как до  
 // оптимизации), 16/8 — скоростные режимы ценой worst_step.  
 // Default 32: качество сетки важнее скорости холодного расчёта;  
 // повторные TX всё равно идут через кэш мгновенно.  
-#ifndef DDS_GRID_ANCHORS  
+#ifndef DDS_GRID_ANCHORS
 #define DDS_GRID_ANCHORS 32  
-#endif 
+#endif
+
+// Fixed-point solver: 1 = целочисленная арифметика в find_nearest,  
+// 0 = эталонная double-версия (A/B-сравнение эквивалентности).  
+#ifndef DDS_SOLVER_FP  
+#define DDS_SOLVER_FP 1  
+#endif
+
 // ----------------------------------------------------------------------------
 // Утилиты
 // ----------------------------------------------------------------------------
@@ -262,7 +269,8 @@ bool vfo_dds_enter(void) {
 // ----------------------------------------------------------------------------  
 // DDSNEAR — гибридный поиск (тот же перебор, что vfo_gp_find_nearest)  
 // ----------------------------------------------------------------------------  
-  
+
+#if !DDS_SOLVER_FP
 DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {  
     DdsPlan best; memset(&best, 0, sizeof(best));  
     DdsPlan best_clean; memset(&best_clean, 0, sizeof(best_clean));  
@@ -348,9 +356,9 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
                             if ((dq8 & 0xFFu) && dq8 < 512) continue;  
                             st = 0;  
                         }        
-#if !DDS_DITHER_EN    
+    #if !DDS_DITHER_EN    
                         st = 0;   // обходочка: ближайший узел div_q8, без дизера    
-#endif    
+    #endif    
                         double eff = (double)dq8 + (double)st / 4294967296.0;      
                         uint64_t fa = (uint64_t)((double)pll_out * 256.0 / eff + 0.5);    
                         int64_t err = (int64_t)fa - (int64_t)f;      
@@ -413,7 +421,130 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
         llabs(best_clean.err_hz) <= DDS_CLEAN_ERR_HZ)    
         return best_clean;    
     return best;    
+}
+#else  
+// Fixed-point версия: та же логика, но ideal/rem/step/fa в uint64.  
+// N = pll_out*256; ideal = N/f = q + r/f; rem = (N - dq8*f)/f.  
+// st = round(rem*2^32) = (diff*2^32 + f/2)/f, diff < f <= 255e6 ->  
+// diff*2^32 <= 1.1e18, переполнения нет.  
+// fa = round(pll_out*256*2^32 / den), den = dq8*2^32+st (<=2^56):  
+// считаем как (pll_out*256*2^24 + den'/2) / den', den' = den>>8 —  
+// ошибка < 1 Гц, внутри допуска A/B.  
+DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {  
+    DdsPlan best; memset(&best, 0, sizeof(best));  
+    DdsPlan best_clean; memset(&best_clean, 0, sizeof(best_clean));  
+    best.err_hz = INT32_MAX; best_clean.err_hz = INT32_MAX;  
+    uint64_t best_score = UINT64_MAX;  
+    uint64_t best_clean_score = UINT64_MAX;  
+  
+    uint64_t xosc = calibrated_xosc_hz();  
+    uint64_t f = freq_hz;  
+  
+    for (uint32_t refdiv = 1; refdiv <= 63; refdiv++) {  
+        wd_report(WD_CH_MAIN_LOOP);  
+        uint64_t ref_hz = xosc / refdiv;  
+        if (ref_hz < 1000000u) break;  
+        for (uint32_t p1 = 1; p1 <= 7; p1++) {  
+            for (uint32_t p2 = 1; p2 <= p1; p2++) {  
+                uint32_t pd = p1 * p2;  
+                uint64_t fb_lo = (DDS_VCO_MIN_HZ + ref_hz - 1) / ref_hz;  
+                uint64_t fb_hi = DDS_VCO_MAX_HZ / ref_hz;  
+                uint64_t fb_need = (f * pd + ref_hz - 1) / ref_hz;  
+                if (fb_need > fb_lo) fb_lo = fb_need;  
+                if (fb_hi > 320) fb_hi = 320;  
+                if (fb_lo < 16) fb_lo = 16;  
+                if (fb_lo > fb_hi) continue;  
+  
+                for (uint32_t fb = (uint32_t)fb_lo; fb <= (uint32_t)fb_hi; fb++) {  
+                    if ((fb & 0x3Fu) == 0u) watchdog_update();  
+                    uint64_t pll_out = ref_hz * fb / pd;  
+                    if (pll_out > DDS_PLL_OUT_MAX) continue;  
+  
+                    uint64_t N  = pll_out * 256ULL;      // числитель ideal  
+                    uint64_t fl = N / f;  
+                    uint64_t cand[4] = { fl, fl + 1,  
+                                         fl & ~0xFFULL,  
+                                         (fl & ~0xFFULL) + 256 };  
+                    for (int c = 0; c < 4; c++) {  
+                        uint64_t dq8 = cand[c];  
+                        if (dq8 < 256 || dq8 > 0xFFFFFFULL) continue;  
+                        if ((dq8 & 0xFFu) && dq8 < 512) continue;  
+                        uint32_t d_min = (uint32_t)(DDS_PLL_OUT_MAX / f);  
+                        if (d_min > 16) d_min = 16;  
+                        if (d_min > 2)  d_min -= 1;  
+                        if (d_min < 2)  d_min = 2;  
+                        if (dq8 < d_min * 256u) continue;  
+  
+                        // rem = (N - dq8*f)/f — знаковый остаток в долях f  
+                        int64_t diff = (int64_t)N - (int64_t)(dq8 * f);  
+                        uint32_t st = 0;  
+                        if (diff >= (int64_t)f) {              // rem ~ 1  
+                            dq8 += 1;  
+                            if (dq8 > 0xFFFFFFULL) continue;  
+                            if ((dq8 & 0xFFu) && dq8 < 512) continue;  
+                            st = 0;  
+                        } else if (diff > 0) {  
+                            st = (uint32_t)((((uint64_t)diff << 32) + f / 2) / f);  
+                            if (st == 0u) st = 1u;  
+                        }  
+                        if (st < (1u << 26)) st = 0;  
+                        else if (st > (0xFFFFFFFFu - (1u << 26))) {  
+                            dq8 += 1;  
+                            if (dq8 > 0xFFFFFFULL) continue;  
+                            if ((dq8 & 0xFFu) && dq8 < 512) continue;  
+                            st = 0;  
+                        }  
+#if !DDS_DITHER_EN  
+                        st = 0;  
+#endif  
+                        // fa = round(pll_out*256 / eff), eff = dq8 + st/2^32  
+                        uint64_t den  = (dq8 << 32) | st;      // <= 2^56  
+                        uint64_t den8 = den >> 8;              // >= 2^24  
+                        uint64_t num8 = (pll_out * 256ULL) << 24; // <= ~2^62  
+                        uint64_t fa   = (num8 + den8 / 2) / den8;  
+                        int64_t err = (int64_t)fa - (int64_t)f;  
+                        uint64_t aerr = (err < 0) ? (uint64_t)(-err) : (uint64_t)err;  
+                        bool clean = ((dq8 & 0xFFu) == 0);  
+  
+                        if (aerr > 20000) continue;  
+                        uint64_t step_dist = (st < (0xFFFFFFFFu - st))  
+                                             ? st : (0xFFFFFFFFu - st);  
+                        uint64_t score = aerr + (step_dist >> 14);  
+                        if (clean && st != 0) score += (1ULL << 30);  
+  
+                        if (score < best_score) {  
+                            best_score = score;  
+                            best.pll.refdiv = refdiv; best.pll.fbdiv = fb;  
+                            best.pll.p1 = p1; best.pll.p2 = p2;  
+                            best.pll.gpout_div_q8 = (uint32_t)dq8;  
+                            best.pll.dither_step = st;  
+                            best.f_act_hz = (uint32_t)fa;  
+                            best.err_hz = (int32_t)err;  
+                            best.clean = clean; best.valid = true;  
+                        }  
+                        if (clean && score < best_clean_score) {  
+                            best_clean_score = score;  
+                            best_clean.pll.refdiv = refdiv; best_clean.pll.fbdiv = fb;  
+                            best_clean.pll.p1 = p1; best_clean.pll.p2 = p2;  
+                            best_clean.pll.gpout_div_q8 = (uint32_t)dq8;  
+                            best_clean.pll.dither_step = st;  
+                            best_clean.f_act_hz = (uint32_t)fa;  
+                            best_clean.err_hz = (int32_t)err;  
+                            best_clean.clean = true; best_clean.valid = true;  
+                        }  
+                        if (clean && err == 0 && st == 0) return best_clean;  
+                    }  
+                }  
+            }  
+        }  
+    }  
+  
+    if (best_clean.valid && best_clean.pll.dither_step == 0 &&  
+        llabs(best_clean.err_hz) <= DDS_CLEAN_ERR_HZ)  
+        return best_clean;  
+    return best;  
 }  
+#endif
   
 // ----------------------------------------------------------------------------  
 // DDSRAW — применить раскладку: pll_usb + clk_gpout на pin  
