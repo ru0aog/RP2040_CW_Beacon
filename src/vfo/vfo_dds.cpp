@@ -112,6 +112,10 @@ static uint32_t dds_grid_cache_step[DDS_MAX_TONES];
 #define DDS_SOLVER_FP 1  
 #endif
 
+// Граница ошибки fa_approx в гибридном скоринге, Гц.  
+// |fa_approx - fa| < 260 (усечение <<8 + занижение den>>8); 512 — с запасом.  
+#define FA_APPROX_BOUND  512ULL  
+
 // ----------------------------------------------------------------------------
 // Утилиты
 // ----------------------------------------------------------------------------
@@ -509,17 +513,50 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
 #if !DDS_DITHER_EN  
                         st = 0;  
 #endif  
-                        // fa = round(pll_out*256 / eff), eff = dq8 + st/2^32    
-                        // Точное (N<<32)/den — без приближения den>>8.    
+                        // Гибридный fa: дешёвая оценка для всех кандидатов,  
+                        // точное деление — только для претендентов на best.  
+                        // fa_approx = ((N<<24)/(den>>8))<<8; ошибка < 260 Гц  
+                        // (усечение частного <=256 + занижение den <0.1).  
+                        // E=512 с запасом: кандидат может улучшить best  
+                        // только если score_approx < best_*_score + E.  
                         uint64_t den  = (dq8 << 32) | st;      // <= 2^56    
-                        uint64_t fa   = dds_div_q32_round(pll_out * 256ULL, den);
-                        int64_t err = (int64_t)fa - (int64_t)f;  
-                        uint64_t aerr = (err < 0) ? (uint64_t)(-err) : (uint64_t)err;  
+                        uint64_t den8 = den >> 8;    
+                        // (N<<24)/(den>>8) = N*2^32/den = fa — сдвиги    
+                        // компенсируют друг друга, <<8 НЕ нужен.    
+                        // Ошибка: den8 <= den/256 -> оценка завышена на    
+                        // fa*256/den < 1 Гц + усечение <1 -> |err| < 2.    
+                        uint64_t fa_approx = (N << 24) / den8;
+                        int64_t err_a = (int64_t)fa_approx - (int64_t)f;  
+                        uint64_t aerr_a = (err_a < 0) ? (uint64_t)(-err_a)  
+                                                      : (uint64_t)err_a;  
                         bool clean = ((dq8 & 0xFFu) == 0);  
   
-                        if (aerr > 20000) continue;  
+                        if (aerr_a > 20000 + FA_APPROX_BOUND) continue;  
                         uint64_t step_dist = (st < (0xFFFFFFFFu - st))  
                                              ? st : (0xFFFFFFFFu - st);  
+                        uint64_t score_a = aerr_a + (step_dist >> 14);  
+                        if (clean && st != 0) score_a += (1ULL << 30);  
+  
+                        // Претендент: может улучшить best или best_clean  
+                        // с учётом границы ошибки оценки.  
+                        // score_a < best + E без переполнения: при  
+                        // best_*_score = UINT64_MAX сумма заворачивается в 0.  
+                        // Эквивалент: score_a < best ИЛИ score_a - best < E.  
+                        bool contender =  
+                            (score_a < best_score ||  
+                             score_a - best_score < FA_APPROX_BOUND) ||  
+                            (clean &&  
+                             (score_a < best_clean_score ||  
+                              score_a - best_clean_score < FA_APPROX_BOUND)) ||  
+                            (clean && st == 0);   // точный err нужен для early-exit  
+                        if (!contender) continue;
+  
+                        // Точное fa — только для претендентов.  
+                        uint64_t fa   = dds_div_q32_round(N, den);  
+                        int64_t err = (int64_t)fa - (int64_t)f;  
+                        uint64_t aerr = (err < 0) ? (uint64_t)(-err) : (uint64_t)err;  
+  
+                        if (aerr > 20000) continue;  
                         uint64_t score = aerr + (step_dist >> 14);  
                         if (clean && st != 0) score += (1ULL << 30);  
   
@@ -543,7 +580,7 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
                             best_clean.err_hz = (int32_t)err;  
                             best_clean.clean = true; best_clean.valid = true;  
                         }  
-                        if (clean && err == 0 && st == 0) return best_clean;  
+                        if (clean && err == 0 && st == 0) return best_clean;
                     }  
                 }  
             }  
