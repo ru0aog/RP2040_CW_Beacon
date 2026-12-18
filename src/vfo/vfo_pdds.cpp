@@ -628,8 +628,7 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
                     {  
                         uint64_t tgt   = target_mhz / 1000ULL;  
                         uint64_t int_d = (clk_sys_hz + tgt) / (2ULL * tgt);  
-                        // Проверяем int_d-1, int_d, int_d+1: соседние целые  
-                        // делители тоже дают статический тон, иногда ближе.  
+                        // ближайший целый делитель ±1 — уплотняет сетку узлов  
                         for (int64_t d = (int64_t)int_d - 1;  
                              d <= (int64_t)int_d + 1; d++) {  
                             if (d < 2 || d > 0xFFFF) continue;  
@@ -650,7 +649,7 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
                                 clean_pll.is_oc    = (clk_sys_hz > PDDS_CLK_SYS_NOMINAL_HZ);  
                             }  
                         }  
-                    } 
+                    }
     
                     {    
                         uint64_t f_out_hz = target_mhz / 1000ULL;
@@ -718,7 +717,36 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
             }  
         }  
     }  
-  
+
+    // Ближайший чистый узел — печатаем ДО fallback n_arbit==0:  
+    // на ВЧ gate-фильтр может обнулить арбитражную сетку, и ранний  
+    // return обрезал бы диагностику (именно это было на 28.4 МГц).  
+    {  
+        uint64_t tgt = target_mhz / 1000ULL;  
+        if (clean_found) {  
+            Serial.printf("[PDDS] clean-node: f=%llu int=%lu err=%c%llu Hz clk=%llu\n",  
+                          (unsigned long long)clean_fout,  
+                          (unsigned long)pdds_clean_snap_int_d,  
+                          (clean_fout >= tgt) ? '+' : '-',  
+                          (unsigned long long)clean_err,  
+                          (unsigned long long)clean_pll.clk_sys_hz);  
+        } else {  
+            Serial.printf("[PDDS] clean-node: none in pll grid\n");  
+        }  
+    }
+
+    // Snap на чистый узел — ДО fallback n_arbit==0: на ВЧ gate-фильтр  
+    // обнуляет арбитражную сетку, и ранний return обрезал бы snap  
+    if (allow_clean_snap && clean_found && clean_err <= PDDS_CLEAN_SNAP_HZ) {  
+        Serial.printf("[PDDS] clean-snap: clk=%llu -> f=%llu err=%llu Hz\n",  
+                      (unsigned long long)clean_pll.clk_sys_hz,  
+                      (unsigned long long)clean_fout,  
+                      (unsigned long long)clean_err);  
+        pdds_clean_snap_fout_hz = clean_fout;  
+        return clean_pll;  
+    }  
+    pdds_clean_snap_fout_hz = 0;
+
     if (n_arbit == 0) {  
         uint64_t best_fb_clk = 0;  
         PddsPllConfig fb_pll = best_pll;  
@@ -758,31 +786,6 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
                   (unsigned long long)best_pll.clk_sys_hz,        
                   (unsigned long long)min_dds_metric);    
     
-    // Ближайший чистый узел (вверх или вниз от цели) — всегда,        
-    // чтобы можно было скорректировать целевую частоту под статический тон.        
-    if (clean_found) {  
-        int64_t signed_err = (int64_t)clean_fout - (int64_t)(target_mhz / 1000ULL);  
-        Serial.printf("[PDDS] clean-node: f=%llu int=%lu err=%+lld Hz clk=%llu\n",  
-                      (unsigned long long)clean_fout,  
-                      (unsigned long)pdds_clean_snap_int_d,  
-                      (long long)signed_err,  
-                      (unsigned long long)clean_pll.clk_sys_hz);  
-    } else {  
-        Serial.printf("[PDDS] clean-node: none in pll grid\n");  
-    }
-    
-    // Snap на чистый узел: frac=0 && dds_step=0 в пределах ±100 Гц —        
-    // статический тон без дизера, безусловный приоритет (CW).        
-    if (allow_clean_snap && clean_found && clean_err <= PDDS_CLEAN_SNAP_HZ) {    
-        Serial.printf("[PDDS] clean-snap: clk=%llu -> f=%llu err=%llu Hz\n",          
-                      (unsigned long long)clean_pll.clk_sys_hz,          
-                      (unsigned long long)clean_fout,          
-                      (unsigned long long)clean_err);          
-        pdds_clean_snap_fout_hz = clean_fout;   // тон-таблица строится на f_out      
-        return clean_pll;          
-    }      
-    pdds_clean_snap_fout_hz = 0;
-  
     return best_pll;    
 }
   

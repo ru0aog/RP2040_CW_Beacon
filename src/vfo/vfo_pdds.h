@@ -104,3 +104,7 @@ extern uint64_t pdds_current_clk_sys_hz;
   
 /* VfoEngine-обёртка для vfo.cpp */  
 const VfoEngine* vfo_engine_pdds(void);
+
+// Сканер чистых узлов (команда PDDSNODES), реализация в vfo_pdds_nodes.cpp  
+void vfo_pdds_scan_nodes(uint32_t f_start_hz, uint32_t f_end_hz);
+

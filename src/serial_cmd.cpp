@@ -771,10 +771,20 @@ static void serial_cmd_exec(char* cmd) {
             while (*a == ' ') a++;  
             cmd_ddsraw(a); }  
   else if (!strcmp(cmd, "DDSOFF")) cmd_ddsoff();
+  else if (!strncmp(cmd, "PDDSNODES", 9)) {  
+            const char* a = cmd + 9;  
+            while (*a == ' ') a++;  
+            unsigned long f1 = 0, f2 = 0;  
+            if (sscanf(a, "%lu %lu", &f1, &f2) != 2 || !f1 || f2 <= f1) {  
+              Serial.println(F("Формат: PDDSNODES <f_start_hz> <f_end_hz>"));  
+            } else {  
+              vfo_pdds_scan_nodes(f1, f2);  
+            } 
+          }
   else if (!strncmp(cmd, "PDDS", 4)) {    
             const char* a = cmd + 4;    
             while (*a == ' ') a++;    
-            cmd_pdds(a); }  
+            cmd_pdds(a); }
   else if (!strcmp(cmd, "REBOOT"))  { Serial.println("reboot...");  
                                       rtc_save_epoch();        // epoch -> паспорт  
                                       flash_store_commit();    // дожать запись ДО ребута  
