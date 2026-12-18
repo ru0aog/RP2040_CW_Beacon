@@ -48,22 +48,35 @@ void led_set_enabled(bool on) {
 }
 bool led_enabled(void) { return s_enabled; }
 
-// Тайминги WS2812B bit-bang (под ~133 МГц; при разгоне clk_sys пересчитать)
-static void __time_critical_func(send_byte)(uint8_t v) {
-  for (int i = 7; i >= 0; i--) {
-    if ((v >> i) & 1) {
-      sio_hw->gpio_set = RGB_PINS_MASK;   // GP16 + GP23 параллельно
-      for (volatile int d = 0; d < 40; d++);
-      sio_hw->gpio_clr = RGB_PINS_MASK;
-      for (volatile int d = 0; d < 15; d++);
-    } else {
-      sio_hw->gpio_set = RGB_PINS_MASK;
-      for (volatile int d = 0; d < 4; d++);
-      sio_hw->gpio_clr = RGB_PINS_MASK;
-      for (volatile int d = 0; d < 80; d++);
-    }    
-  }    
-}    
+// Тайминги WS2812B bit-bang. Константы подобраны под ~133 МГц;  
+// PDDS-автотюн разгоняет clk_sys до 76..412 МГц — пересчитываем  
+// счётчики пропорционально реальной частоте на каждый байт.  
+#include <hardware/clocks.h>   // clock_get_hz — можно в начало файла  
+  
+static void __time_critical_func(send_byte)(uint8_t v) {  
+  // масштаб = clk_sys / 133 МГц, в Q8 для точности  
+  uint32_t clk = clock_get_hz(clk_sys);  
+  uint32_t k = clk / (133000000u / 256u);          // ~256 при 133 МГц  
+  if (k < 64) k = 64;                              // защита от мусора  
+  uint32_t d1h = (40u * k) >> 8;                   // '1': high  
+  uint32_t d1l = (15u * k) >> 8;                   // '1': low  
+  uint32_t d0h = (4u  * k) >> 8;                   // '0': high  
+  uint32_t d0l = (80u * k) >> 8;                   // '0': low  
+  if (d0h < 2) d0h = 2;                            // минимальный фронт '0'  
+  for (int i = 7; i >= 0; i--) {  
+    if ((v >> i) & 1) {  
+      sio_hw->gpio_set = RGB_PINS_MASK;  
+      for (volatile uint32_t d = 0; d < d1h; d++);  
+      sio_hw->gpio_clr = RGB_PINS_MASK;  
+      for (volatile uint32_t d = 0; d < d1l; d++);  
+    } else {  
+      sio_hw->gpio_set = RGB_PINS_MASK;  
+      for (volatile uint32_t d = 0; d < d0h; d++);  
+      sio_hw->gpio_clr = RGB_PINS_MASK;  
+      for (volatile uint32_t d = 0; d < d0l; d++);  
+    }      
+  }      
+} 
   
 void __not_in_flash_func(led_set)(uint8_t r, uint8_t g, uint8_t b) {  
   uint32_t irq = save_and_disable_interrupts();  
