@@ -11,7 +11,8 @@
 #include "../vfo/vfo_iface.h"  
 #include "../vfo/vfo.h"  
 #include "../diagnostics.h"  
-#include "../beacon_state.h"  
+#include "../beacon_state.h"
+#include "../disp/disp.h"          // disp_putc — эхо на OLED 
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
 
 extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);  
@@ -19,20 +20,21 @@ extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);
 // ----------------------------------------------------------------------------  
 // Параметры мода  
 // ----------------------------------------------------------------------------  
-#define RTTY_NTONES      2  
-#define RTTY_SHIFT_MHZ   170000ULL   // 170 Гц  
-#define RTTY_HALF_US     11000UL     // полубит = 11 мс (бит 22 мс ≈ 45.45 бод)  
-#define RTTY_SYMBOL_US   (2 * RTTY_HALF_US)   // номинал символа для ModeDesc  
-#define RTTY_MAX_MSG     1024  
-#define RTTY_MAX_SYMS    (RTTY_MAX_MSG * 9)   // ~7.5 бита на символ + запас  
+#define RTTY_NTONES      2
+#define RTTY_SHIFT_MHZ   170000ULL   // 170 Гц
+#define RTTY_HALF_US     11000UL     // полубит = 11 мс (бит 22 мс ≈ 45.45 бод)
+#define RTTY_SYMBOL_US   (2 * RTTY_HALF_US)   // номинал символа для ModeDesc
+#define RTTY_MAX_MSG     128        // сообщение маяка — десятки символов  
+// 15 полубит на код; на символ до 3 кодов (FIGS+LTRS+символ) + DIDLE + LTRS    
+#define RTTY_MAX_SYMS  (RTTY_MAX_MSG * 3 * 15 + 30)   // 5790 слотов
   
-// Тоны: 0 = space, 1 = mark (до инверсии)  
-#define RTTY_SPACE  0  
-#define RTTY_MARK   1  
-  
-// ----------------------------------------------------------------------------  
-// ITA-2: коды LTRS (индекс = 'A'..'Z')  
-// ----------------------------------------------------------------------------  
+// Тоны: 0 = space, 1 = mark (до инверсии)
+#define RTTY_SPACE  0
+#define RTTY_MARK   1
+
+// ----------------------------------------------------------------------------
+// ITA-2: коды LTRS (индекс = 'A'..'Z')
+// ----------------------------------------------------------------------------
 static const uint8_t ita2_ltrs[26] = {    
    3, 25, 14,  9,  1, 13, 26, 20,  6, 11, 15, 18, 28,    
   12, 24, 22, 23, 10,  5, 16,  7, 30, 19, 29, 21, 17    
@@ -74,6 +76,14 @@ static uint64_t s_t_next;                 // время начала текущ�
 static bool     s_finished;  
 static bool     s_invert;  
   
+// Эхо: символ посылки = 15 полубитовых слотов (start2 + 5×2 + stop3).  
+// s_sym_echo[i] = печатный символ для i-го кода; 0 = служебный  
+// (DIDLE-преамбула, сдвиги регистра, хвост mark — без эха).  
+#define RTTY_SYM_SLOTS  15  
+static char     s_sym_echo[RTTY_MAX_MSG]; // по символу на код, хватает с запасом  
+static uint16_t s_sym_idx;                // номер текущего кода в посылке  
+static uint8_t  s_slot_in_sym;            // слот внутри кода 0..14 
+
 // ----------------------------------------------------------------------------  
 static const ModeDesc s_desc = {  
   .id              = MODE_RTTY,  
@@ -92,11 +102,15 @@ static const ModeDesc* rtty_desc(void) { return &s_desc; }
 // ----------------------------------------------------------------------------  
 static uint16_t rtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {  
   // s_dur заполняется параллельно; buf_size применим и к нему  
-  uint16_t n = 0;    
+  uint16_t n = 0;
+  uint16_t sym = 0;                       // номер кода (для эхо-таблицы) 
   uint8_t reg = 0;                        // 0=LTRS, 1=FIGS, 2=RUS    
   
-  // DIDLE: 8 бит mark в начале — даёт декодеру захват  
-  for (int i = 0; i < 8 && n < buf_size; i++) { tones[n] = RTTY_MARK; s_dur[n] = 2; n++; }  
+  // DIDLE: 15 слотов mark (= один код по длине) — даёт декодеру захват    
+  // и сохраняет выравнивание эхо-счётчика по RTTY_SYM_SLOTS.    
+  for (int i = 0; i < 15 && n < buf_size; i++) { tones[n] = RTTY_MARK; s_dur[n] = 2; n++; }    
+  if (sym < RTTY_MAX_MSG) s_sym_echo[sym] = 0;           // преамбула — без эха    
+  sym++;
   
   // Явный LTRS-регистр первым кодом: декодер мог остаться в FIGS/RUS  
   // после шума — без этого первые буквы уйдут в цифры/знаки.  
@@ -105,6 +119,8 @@ static uint16_t rtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
     tones[n] = RTTY_SPACE; s_dur[n] = 2; n++;              // start  
     for (int b = 0; b < 5; b++) { tones[n] = (s >> b) & 1; s_dur[n] = 2; n++; }  
     tones[n] = RTTY_MARK; s_dur[n] = 3; n++;               // stop 1.5  
+    if (sym < RTTY_MAX_MSG) s_sym_echo[sym] = 0;           // служебный — без эха  
+    sym++;
   }  
   
   for (const char* p = msg; *p && n + 15 < buf_size; p++) {
@@ -146,13 +162,17 @@ static uint16_t rtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
       tones[n] = RTTY_SPACE; s_dur[n] = 2; n++;    
       for (int b = 0; b < 5; b++) { tones[n] = (s >> b) & 1; s_dur[n] = 2; n++; }    
       tones[n] = RTTY_MARK; s_dur[n] = 3; n++;    
-      reg = need_reg;    
+      reg = need_reg;
+      if (sym < RTTY_MAX_MSG) s_sym_echo[sym] = 0;         // сдвиг — без эха  
+      sym++;
     }    
   
     // start + 5 бит LSB-first + stop 1.5  
     tones[n] = RTTY_SPACE; s_dur[n] = 2; n++;  
     for (int b = 0; b < 5; b++) { tones[n] = (code >> b) & 1; s_dur[n] = 2; n++; }  
-    tones[n] = RTTY_MARK; s_dur[n] = 3; n++;  
+    tones[n] = RTTY_MARK; s_dur[n] = 3; n++;
+    if (sym < RTTY_MAX_MSG) s_sym_echo[sym] = *p;          // печатный символ  
+    sym++;
   }  
   
   // Хвост: mark для чистого завершения  
@@ -163,8 +183,12 @@ static uint16_t rtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
 // ----------------------------------------------------------------------------  
 static void rtty_start(uint64_t t0_us) {  
   s_t_next   = t0_us;  
-  s_pos      = 0;  
-  s_finished = (s_total == 0);  
+  s_pos      = 0;
+  s_sym_idx  = 0;
+  s_slot_in_sym = 0;
+  s_finished = (s_total == 0);
+  if (Serial) Serial.print('"');          // открыть эхо-строку, как в CW  
+  disp_putc('"'); 
 }  
   
 // ----------------------------------------------------------------------------  
@@ -181,7 +205,8 @@ static bool rtty_service(void) {
     uint64_t dur = (uint64_t)s_dur[s_pos] * RTTY_HALF_US;  
     if (now < s_t_next + dur / 2) break;  
     s_t_next += dur;  
-    s_pos++;  
+    s_pos++;
+    if (++s_slot_in_sym >= RTTY_SYM_SLOTS) { s_slot_in_sym = 0; s_sym_idx++; }
   }  
   
   if (s_pos >= s_total) { s_finished = true; led_tx(false); return true; }
@@ -191,7 +216,16 @@ static bool rtty_service(void) {
   if (vfo_active_backend() == VFO_BACKEND_SI5351) {  
     vfo_si5351_set_deadline(s_t_next + dur);  
   }  
-  
+
+  // Граница кода: печатный символ — в эхо (Serial + OLED)  
+  if (s_slot_in_sym == 0 && s_sym_idx < RTTY_MAX_MSG) {  
+    char ec = s_sym_echo[s_sym_idx];  
+    if (ec) {  
+      if (Serial) Serial.print(ec);  
+      disp_putc(ec);  
+    }  
+  } 
+
   uint8_t t = s_tones[s_pos];  
   if (s_invert) t ^= 1;                   // mark<->space  
   led_tx(t == RTTY_MARK);                 // TX-пин = уровень MARK
@@ -202,19 +236,30 @@ static bool rtty_service(void) {
   }  
   s_t_next += dur;  
   s_pos++;  
-  
-  if (s_pos >= s_total) { s_finished = true; led_tx(false); }
-  return true;  
+  if (++s_slot_in_sym >= RTTY_SYM_SLOTS) { s_slot_in_sym = 0; s_sym_idx++; }
+
+  if (s_pos >= s_total) {  
+    s_finished = true; led_tx(false);  
+    if (Serial) Serial.println('"');      // закрыть эхо-строку  
+    disp_putc('\n');  
+  }  
+  return true;
 }  
   
-static void rtty_abort(void) { s_finished = true; led_tx(false); }
+static void rtty_abort(void) {  
+  s_finished = true; led_tx(false);  
+  if (Serial) Serial.println('"');        // закрыть эхо-строку при обрыве  
+  disp_putc('\n');  
+}
 static bool rtty_is_finished(void) { return s_finished; }  
   
 // ----------------------------------------------------------------------------  
-bool rtty_load_message(const char* msg, bool invert) {  
-  s_invert = invert;  
+bool rtty_load_message(const char* msg, bool invert) {    
+  s_invert = invert;    
   s_total  = rtty_encode(msg, s_tones, sizeof(s_tones));  
-  return s_total > 0;  
+  if (Serial) Serial.printf("[RTTY] msg='%s' len=%u total=%u\n",  
+                          msg, (unsigned)strlen(msg), (unsigned)s_total);  
+  return s_total > 0;    
 }  
   
 // ----------------------------------------------------------------------------  
@@ -228,3 +273,4 @@ static const Mode s_rtty = {
 };  
   
 const Mode* mode_rtty(void) { return &s_rtty; }
+
