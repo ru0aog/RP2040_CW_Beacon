@@ -625,28 +625,32 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
                     // чистый узел: ближайший ЦЕЛЫЙ делитель int_d для этого        
                     // clk_sys. f_out = clk/(2·int_d) — статический тон        
                     // (frac=0, step=0), ошибка от цели — кандидат на snap.        
-                    {        
-                        uint64_t tgt   = target_mhz / 1000ULL;        
-                        uint64_t int_d = (clk_sys_hz + tgt) / (2ULL * tgt);    
-                        if (int_d >= 2 && int_d <= 0xFFFF) {        
-                            uint64_t f_out = clk_sys_hz / (2ULL * int_d);        
-                            uint64_t err   = (f_out > tgt) ? f_out - tgt        
-                                                           : tgt - f_out;        
-                            if (err < clean_err) {          
-                                clean_err          = err;          
-                                clean_found        = true;          
-                                clean_fout         = f_out;          
-                                pdds_clean_snap_int_d = (uint32_t)int_d;
-                                clean_pll.fbdiv    = fbdiv;        
-                                clean_pll.p1       = p1;        
-                                clean_pll.p2       = p2;        
-                                clean_pll.refdiv   = refdiv;        
-                                clean_pll.clk_sys_hz = clk_sys_hz;        
-                                clean_pll.vsel     = (uint32_t)pdds_vsel_for(clk_sys_hz);        
-                                clean_pll.is_oc    = (clk_sys_hz > PDDS_CLK_SYS_NOMINAL_HZ);        
-                            }        
-                        }        
-                    }  
+                    {  
+                        uint64_t tgt   = target_mhz / 1000ULL;  
+                        uint64_t int_d = (clk_sys_hz + tgt) / (2ULL * tgt);  
+                        // Проверяем int_d-1, int_d, int_d+1: соседние целые  
+                        // делители тоже дают статический тон, иногда ближе.  
+                        for (int64_t d = (int64_t)int_d - 1;  
+                             d <= (int64_t)int_d + 1; d++) {  
+                            if (d < 2 || d > 0xFFFF) continue;  
+                            uint64_t f_out = clk_sys_hz / (2ULL * (uint64_t)d);  
+                            uint64_t err   = (f_out > tgt) ? f_out - tgt  
+                                                           : tgt - f_out;  
+                            if (err < clean_err) {  
+                                clean_err          = err;  
+                                clean_found        = true;  
+                                clean_fout         = f_out;  
+                                pdds_clean_snap_int_d = (uint32_t)d;  
+                                clean_pll.fbdiv    = fbdiv;  
+                                clean_pll.p1       = p1;  
+                                clean_pll.p2       = p2;  
+                                clean_pll.refdiv   = refdiv;  
+                                clean_pll.clk_sys_hz = clk_sys_hz;  
+                                clean_pll.vsel     = (uint32_t)pdds_vsel_for(clk_sys_hz);  
+                                clean_pll.is_oc    = (clk_sys_hz > PDDS_CLK_SYS_NOMINAL_HZ);  
+                            }  
+                        }  
+                    } 
     
                     {    
                         uint64_t f_out_hz = target_mhz / 1000ULL;
@@ -748,22 +752,35 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
         return (best_fb_clk > 0) ? fb_pll : best_pll;  
     }  
 
-    Serial.printf("[PDDS] frac0: found=%d clk=%llu int=%lu metric=%llu | best clk=%llu metric=%llu\n",      
-                  (int)f0_found, (unsigned long long)f0_clk,      
-                  (unsigned long)f0_int, (unsigned long long)f0_metric,      
-                  (unsigned long long)best_pll.clk_sys_hz,      
-                  (unsigned long long)min_dds_metric);  
-  
-    // Snap на чистый узел: frac=0 && dds_step=0 в пределах ±100 Гц —      
-    // статический тон без дизера, безусловный приоритет (CW).      
-    if (allow_clean_snap && clean_found && clean_err <= PDDS_CLEAN_SNAP_HZ) {  
-        Serial.printf("[PDDS] clean-snap: clk=%llu -> f=%llu err=%llu Hz\n",        
-                      (unsigned long long)clean_pll.clk_sys_hz,        
-                      (unsigned long long)clean_fout,        
-                      (unsigned long long)clean_err);        
-        pdds_clean_snap_fout_hz = clean_fout;   // тон-таблица строится на f_out    
-        return clean_pll;        
-    }    
+    Serial.printf("[PDDS] frac0: found=%d clk=%llu int=%lu metric=%llu | best clk=%llu metric=%llu\n",        
+                  (int)f0_found, (unsigned long long)f0_clk,        
+                  (unsigned long)f0_int, (unsigned long long)f0_metric,        
+                  (unsigned long long)best_pll.clk_sys_hz,        
+                  (unsigned long long)min_dds_metric);    
+    
+    // Ближайший чистый узел (вверх или вниз от цели) — всегда,        
+    // чтобы можно было скорректировать целевую частоту под статический тон.        
+    if (clean_found) {  
+        int64_t signed_err = (int64_t)clean_fout - (int64_t)(target_mhz / 1000ULL);  
+        Serial.printf("[PDDS] clean-node: f=%llu int=%lu err=%+lld Hz clk=%llu\n",  
+                      (unsigned long long)clean_fout,  
+                      (unsigned long)pdds_clean_snap_int_d,  
+                      (long long)signed_err,  
+                      (unsigned long long)clean_pll.clk_sys_hz);  
+    } else {  
+        Serial.printf("[PDDS] clean-node: none in pll grid\n");  
+    }
+    
+    // Snap на чистый узел: frac=0 && dds_step=0 в пределах ±100 Гц —        
+    // статический тон без дизера, безусловный приоритет (CW).        
+    if (allow_clean_snap && clean_found && clean_err <= PDDS_CLEAN_SNAP_HZ) {    
+        Serial.printf("[PDDS] clean-snap: clk=%llu -> f=%llu err=%llu Hz\n",          
+                      (unsigned long long)clean_pll.clk_sys_hz,          
+                      (unsigned long long)clean_fout,          
+                      (unsigned long long)clean_err);          
+        pdds_clean_snap_fout_hz = clean_fout;   // тон-таблица строится на f_out      
+        return clean_pll;          
+    }      
     pdds_clean_snap_fout_hz = 0;
   
     return best_pll;    
@@ -1046,11 +1063,12 @@ static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t 
         // Фактическая несущая tone0 в мГц — целочисленно, без %f  
         // (printf в Arduino-Pico собран без float).  
         const PddsToneParams& t = pdds_tones[0];    
-        // D в Q32: int<<32 | frac<<24 | step    
-        // (D = int + frac/256 + step/(256·2^32); D·2^32 = int·2^32 + frac·2^24 + step)    
-        uint64_t D_q32 = ((uint64_t)t.pio_int << 32) |    
-                         ((uint64_t)t.pio_frac << 24) |    
-                         (uint64_t)t.dds_step;    
+        // D в Q32: int<<32 | frac<<24 | step>>8  
+        // (D = int + frac/256 + step/(256·2^32);  
+        //  D·2^32 = int·2^32 + frac·2^24 + step/256)  
+        uint64_t D_q32 = ((uint64_t)t.pio_int << 32) |  
+                         ((uint64_t)t.pio_frac << 24) |  
+                         ((uint64_t)t.dds_step >> 8);
         if (D_q32 > 0) {    
             // f_hz = clk/(2·D) = clk·2^31 / D_q32    
             // clk·2^31 ≤ 390e6·2.1e9 ≈ 8.4e17 — влезает в uint64    
