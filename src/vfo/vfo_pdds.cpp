@@ -40,6 +40,9 @@ extern HwConfig hw_cfg;
 #define PDDS_FRAC0_OK_MAX_HZ    7500000ULL    
 // swing (Гц на frac-LSB) выше порога — квадратичный штраф в метрике    
 #define PDDS_SWING_WARN_HZ      50ULL    
+// Чистый узел (frac=0, dds_step=0 — точное целое попадание, тон без      
+// дизера) в пределах ±100 Гц от цели применяется безусловно      
+#define PDDS_CLEAN_SNAP_HZ      100ULL 
 
 PddsPllConfig pdds_pll_overclock = { 133, 6, 2, 133000000ULL,  
                                      (uint32_t)VREG_VOLTAGE_DEFAULT, false, 1 };  
@@ -110,7 +113,9 @@ static volatile bool pdds_inited  = false;
 #define PDDS_RAND_SEED_INIT 0xACE1u  
 static volatile uint32_t pdds_xorshift_state = PDDS_RAND_SEED_INIT;  
   
-uint64_t pdds_current_clk_sys_hz = 0;  
+uint64_t pdds_current_clk_sys_hz = 0;
+static uint64_t pdds_clean_snap_fout_hz = 0;   // f_out чистого узла, 0 = нет snap  
+static uint32_t pdds_clean_snap_int_d   = 0;   // целый делитель чистого узла
 static uint64_t pdds_base_mhz = 0;  
 static uint64_t pdds_step_mhz = 0;  
 static uint32_t pdds_current_freq_hz = 0;  
@@ -296,25 +301,26 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
         clkdiv_reg = &pdds_pio->sm[pdds_sm].clkdiv;  
     }  
   
-    if ((poll_cnt & ((1u << 6) - 1u)) == 0u) {  
-        if (__builtin_expect(pdds_tone_changed && pdds_spin_lock != nullptr, 0)) {  
-            uint32_t save = spin_lock_blocking(pdds_spin_lock);  
-            l_step  = (int32_t)pdds_step;  
-            l_int   = (int32_t)pdds_target_pio_int;  
-            l_frac  = (int32_t)pdds_target_pio_frac;  
-            l_dmask = pdds_frac_dither_mask;  
-            if (pdds_dither_reset_pending) {  
-                loc_acc1 = 0;  
-                loc_acc2 = 0;  
-                loc_m2_carry_prev = 0;  
-                loc_rand_state = pdds_xorshift_state;  
-                pdds_dither_reset_pending = false;  
-            }  
-            pdds_tone_changed = false;  
-            spin_unlock(pdds_spin_lock, save);  
-        }  
-    }  
-    poll_cnt++;  
+    // Смена тона — на каждом полле: задержка ~1 мкс вместо ~64 мкс.    
+    // Для RTTY 45 бод (22 мс/бит) гейт &63 давал джиттер фронтов FSK    
+    // до 64 мкс — декодер терял синхронизацию по битам.    
+    if (__builtin_expect(pdds_tone_changed && pdds_spin_lock != nullptr, 0)) {    
+        uint32_t save = spin_lock_blocking(pdds_spin_lock);    
+        l_step  = (int32_t)pdds_step;    
+        l_int   = (int32_t)pdds_target_pio_int;    
+        l_frac  = (int32_t)pdds_target_pio_frac;    
+        l_dmask = pdds_frac_dither_mask;    
+        if (pdds_dither_reset_pending) {    
+            loc_acc1 = 0;    
+            loc_acc2 = 0;    
+            loc_m2_carry_prev = 0;    
+            loc_rand_state = pdds_xorshift_state;    
+            pdds_dither_reset_pending = false;    
+        }    
+        pdds_tone_changed = false;    
+        spin_unlock(pdds_spin_lock, save);    
+    }    
+    poll_cnt++;
   
     loc_rand_state ^= loc_rand_state << 13;  
     loc_rand_state ^= loc_rand_state >> 17;  
@@ -482,19 +488,22 @@ static uint64_t pdds_pll_metric_verbose(uint64_t clk_sys_hz, uint64_t target_mhz
         b->total_metric += b->clk_penalty;    
     }    
   
-    // Штраф за грубый шаг дизера: swing = clk/(2·256·D²) Гц на frac-LSB.    
-    // Только дробным кандидатам — у frac=0 качания по frac нет    
-    // (дизер идёт по dds_step, swing формально считается, но не реализуется).    
-    if (test.pio_frac != 0u) {    
-        double D = (double)test.pio_int + (double)test.pio_frac / 256.0;    
-        if (D > 0.0) {    
-            double swing = (double)clk_sys_hz / (2.0 * 256.0 * D * D);    
-            if (swing > (double)PDDS_SWING_WARN_HZ) {    
-                double over = swing / (double)PDDS_SWING_WARN_HZ;    
-                b->total_metric += (uint64_t)(over * over) << 20;    
-            }    
-        }    
-    }    
+    // Штраф за грубый шаг дизера: swing = clk/(2·256·D²) Гц на frac-LSB.  
+    // ТОЛЬКО ниже PDDS_FRAC0_OK_MAX_HZ: там swing сотни Гц и штраф  
+    // помогает выбрать целочисленный делитель. Выше порога swing  
+    // неизбежно велик у всех кандидатов (8-бит frac PIO), а штраф  
+    // искажал выбор и ломал RTTY/JTTY — метрика остаётся дорефакторной.  
+    if (target_mhz / 1000ULL <= PDDS_FRAC0_OK_MAX_HZ &&  
+        test.dds_step != 0u) {  
+        double D = (double)test.pio_int + (double)test.pio_frac / 256.0;  
+        if (D > 0.0) {  
+            double swing = (double)clk_sys_hz / (2.0 * 256.0 * D * D);  
+            if (swing > (double)PDDS_SWING_WARN_HZ) {  
+                double over = swing / (double)PDDS_SWING_WARN_HZ;  
+                b->total_metric += (uint64_t)(over * over) << 20;  
+            }  
+        }  
+    }  
   
     if (test.dds_step != 0) { 
         uint32_t dist_k8 = pdds_step_min_dist_to_k8(test.dds_step);  
@@ -539,8 +548,9 @@ static uint64_t pdds_pll_metric(uint64_t clk_sys_hz, uint64_t target_mhz,
 // ----------------------------------------------------------------------------  
 // Автотюн: матричный скан refdiv × fbdiv × (p1,p2)  
 // ----------------------------------------------------------------------------  
-PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,    
-                                        unsigned long long max_clk_limit) {    
+PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,      
+                                        unsigned long long max_clk_limit,  
+                                        bool allow_clean_snap) {
     Serial.printf("[PDDS] solver v2 (frac0_ok=%d)\n",    
                   (int)(target_freq_hz <= PDDS_FRAC0_OK_MAX_HZ));    
     uint64_t crystal_hz = (uint64_t)calibrated_xosc_hz();    
@@ -567,6 +577,13 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
     uint64_t f0_metric = UINT64_MAX;    
     uint32_t f0_int    = 0;
 
+    // чистый узел: frac=0 && dds_step=0 — точное целое попадание,      
+    // статический тон без дизера. Snap в пределах ±PDDS_CLEAN_SNAP_HZ.      
+    bool          clean_found = false;      
+    uint64_t      clean_err   = UINT64_MAX;      
+    PddsPllConfig clean_pll   = best_pll;      
+    uint64_t      clean_fout  = 0;
+
     for (uint32_t refdiv = 1; refdiv <= 3; refdiv++) {
         wd_report(WD_CH_MAIN_LOOP);
         uint64_t ref_hz = crystal_hz / refdiv;  
@@ -588,10 +605,36 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
                     uint64_t cur_metric =  
                         pdds_pll_metric_verbose(clk_sys_hz, target_mhz,  
                                                 &brk, &test);  
-                    if (test.pio_int < 2) continue;  
+                    if (test.pio_int < 2) continue;    
   
-                    {  
-                        uint64_t f_out_hz = target_mhz / 1000ULL;  
+                    // чистый узел: ближайший ЦЕЛЫЙ делитель int_d для этого        
+                    // clk_sys. f_out = clk/(2·int_d) — статический тон        
+                    // (frac=0, step=0), ошибка от цели — кандидат на snap.        
+                    {        
+                        uint64_t tgt   = target_mhz / 1000ULL;        
+                        uint64_t int_d = (clk_sys_hz + tgt) / (2ULL * tgt);    
+                        if (int_d >= 2 && int_d <= 0xFFFF) {        
+                            uint64_t f_out = clk_sys_hz / (2ULL * int_d);        
+                            uint64_t err   = (f_out > tgt) ? f_out - tgt        
+                                                           : tgt - f_out;        
+                            if (err < clean_err) {          
+                                clean_err          = err;          
+                                clean_found        = true;          
+                                clean_fout         = f_out;          
+                                pdds_clean_snap_int_d = (uint32_t)int_d;
+                                clean_pll.fbdiv    = fbdiv;        
+                                clean_pll.p1       = p1;        
+                                clean_pll.p2       = p2;        
+                                clean_pll.refdiv   = refdiv;        
+                                clean_pll.clk_sys_hz = clk_sys_hz;        
+                                clean_pll.vsel     = (uint32_t)pdds_vsel_for(clk_sys_hz);        
+                                clean_pll.is_oc    = (clk_sys_hz > PDDS_CLK_SYS_NOMINAL_HZ);        
+                            }        
+                        }        
+                    }  
+    
+                    {    
+                        uint64_t f_out_hz = target_mhz / 1000ULL;
                         uint64_t prod_max = (max_allowed_clk * max_allowed_clk) /  
                                             (2ULL * f_out_hz);  
                         uint64_t gate = 4000000000ULL;  
@@ -690,14 +733,26 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
         return (best_fb_clk > 0) ? fb_pll : best_pll;  
     }  
 
-    Serial.printf("[PDDS] frac0: found=%d clk=%llu int=%lu metric=%llu | best clk=%llu metric=%llu\n",    
-                  (int)f0_found, (unsigned long long)f0_clk,    
-                  (unsigned long)f0_int, (unsigned long long)f0_metric,    
-                  (unsigned long long)best_pll.clk_sys_hz,    
-                  (unsigned long long)min_dds_metric);
-
-    return best_pll;  
-}  
+    Serial.printf("[PDDS] frac0: found=%d clk=%llu int=%lu metric=%llu | best clk=%llu metric=%llu\n",      
+                  (int)f0_found, (unsigned long long)f0_clk,      
+                  (unsigned long)f0_int, (unsigned long long)f0_metric,      
+                  (unsigned long long)best_pll.clk_sys_hz,      
+                  (unsigned long long)min_dds_metric);  
+  
+    // Snap на чистый узел: frac=0 && dds_step=0 в пределах ±100 Гц —      
+    // статический тон без дизера, безусловный приоритет (CW).      
+    if (allow_clean_snap && clean_found && clean_err <= PDDS_CLEAN_SNAP_HZ) {  
+        Serial.printf("[PDDS] clean-snap: clk=%llu -> f=%llu err=%llu Hz\n",        
+                      (unsigned long long)clean_pll.clk_sys_hz,        
+                      (unsigned long long)clean_fout,        
+                      (unsigned long long)clean_err);        
+        pdds_clean_snap_fout_hz = clean_fout;   // тон-таблица строится на f_out    
+        return clean_pll;        
+    }    
+    pdds_clean_snap_fout_hz = 0;
+  
+    return best_pll;    
+}
   
 // ----------------------------------------------------------------------------  
 // Таблица тонов  
@@ -713,7 +768,8 @@ static void pdds_rebuild_tone_table(uint64_t base_mhz, uint64_t step_mhz) {
 // ----------------------------------------------------------------------------  
 // Инициализация: автотюн pll_sys + PIO SM на hw_cfg.pin_freq_out + сетка  
 // ----------------------------------------------------------------------------  
-bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz) {
+bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz,  
+                   bool allow_clean_snap) { 
     pdds_inited = false;  
     bool parked = core_sync_park_core1(0);  
   
@@ -733,8 +789,9 @@ bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz) {
         pdds_spin_lock = spin_lock_init(lock_id);  
     }  
   
-    PddsPllConfig target_pll =  
-        vfo_pdds_find_optimal_pll(base_freq_hz, PDDS_CLK_SYS_MAX_HZ);  
+    PddsPllConfig target_pll =      
+        vfo_pdds_find_optimal_pll(base_freq_hz, PDDS_CLK_SYS_MAX_HZ,  
+                                  allow_clean_snap);
   
     uint32_t selected_vsel = target_pll.vsel;  
     if (selected_vsel == 0 || selected_vsel < (uint32_t)VREG_VOLTAGE_1_10) {  
@@ -770,10 +827,24 @@ bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz) {
     pio_sm_init(pdds_pio, pdds_sm, pdds_pio_offset, &c);  
     pio_sm_set_enabled(pdds_pio, pdds_sm, true);  
   
-    pdds_base_mhz = (uint64_t)base_freq_hz * 1000ULL;  
-    pdds_step_mhz = (uint64_t)(step_hz * 1000.0);  
-    pdds_current_freq_hz = base_freq_hz;  
-    pdds_rebuild_tone_table(pdds_base_mhz, pdds_step_mhz);  
+    // Если солвер снапнул на чистый узел — сетка строится на f_out,      
+    // тогда calc_params даст frac=0, step=0 (статический тон без дизера).      
+    uint64_t eff_base_hz = (pdds_clean_snap_fout_hz != 0)        
+                           ? pdds_clean_snap_fout_hz : (uint64_t)base_freq_hz;      
+    bool clean_snapped = (pdds_clean_snap_fout_hz != 0);  
+    pdds_clean_snap_fout_hz = 0;      
+    pdds_base_mhz = eff_base_hz * 1000ULL;      
+    pdds_step_mhz = (uint64_t)(step_hz * 1000.0);      
+    pdds_current_freq_hz = (uint32_t)eff_base_hz;  
+    pdds_rebuild_tone_table(pdds_base_mhz, pdds_step_mhz);    
+    if (clean_snapped && pdds_clean_snap_int_d >= 2) {  
+        // Чистый узел: clkdiv = int_d.0 напрямую — f_out = clk/(2·int_d)  
+        // точно, без усечения до целых Гц и без дизера.  
+        pdds_tones[0].pio_int  = (uint16_t)pdds_clean_snap_int_d;  
+        pdds_tones[0].pio_frac = 0;  
+        pdds_tones[0].dds_step = 0;  
+        pdds_clean_snap_int_d  = 0;  
+    }
     vfo_pdds_set_tone_instant(0);  
     vfo_pdds_dither_reset();  
   
@@ -848,7 +919,9 @@ void vfo_pdds_clk_boost_enter(unsigned int target_freq_hz) {
         return;  
     }  
   
-    PddsPllConfig opt = vfo_pdds_find_optimal_pll(target_freq_hz, PDDS_CLK_SYS_MAX_HZ);  
+    // boost вызывается вне контекста сетки — snap не разрешаем      
+    PddsPllConfig opt = vfo_pdds_find_optimal_pll(target_freq_hz,  
+                                                PDDS_CLK_SYS_MAX_HZ, false);
   
     uint64_t target_mhz = (uint64_t)target_freq_hz * 1000ULL;  
     PddsToneParams dummy;  
@@ -919,9 +992,7 @@ bool     vfo_pdds_inited(void)          { return pdds_inited; }
 // ============================================================================  
 static double pdds_dither_swing_hz(uint8_t tone_index) {    
     const PddsToneParams& t = pdds_tones[tone_index];    
-    if (t.pio_frac == 0) return 0.0;   // frac=0: качания по frac нет —    
-                                       // дизер идёт по dds_step, swing    
-                                       // формально считается, но не реализуется    
+    if (t.dds_step == 0) return 0.0;    // качания нет только без дизера
     double D = (double)t.pio_int + (double)t.pio_frac / 256.0 +    
                (double)t.dds_step / (256.0 * 4294967296.0);    
     if (D <= 0.0) return 0.0;    
@@ -937,19 +1008,44 @@ static bool pdds_eng_init(void) {
 static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones) {  
     uint32_t base_hz = (uint32_t)(base_mHz / 1000ULL);  
     double step_hz   = (double)step_mHz / 1000.0;  
-    bool ok = vfo_pdds_init(base_hz, step_hz);  
+    // Snap на чистый узел только для однотоновых мод (CW):      
+    // для RTTY/JTTY (ntones=2) snap сдвинул бы clk_sys и разнос FSK.      
+    bool ok = vfo_pdds_init(base_hz, step_hz, ntones == 1);
     Serial.printf("[PDDS] init: pin=%d base=%lu step=%lu inited=%u clk_sys=%llu\n",    
                   (int)hw_cfg.pin_freq_out,  
                   (unsigned long)base_hz, (unsigned long)step_hz,      
                   (unsigned)pdds_inited,      
                   (unsigned long long)pdds_current_clk_sys_hz);
-    for (uint8_t i = 0; i < ntones && i < PDDS_TONES_COUNT; i++) {    
-        const PddsToneParams& t = pdds_tones[i];    
-        Serial.printf("[PDDS] tone%u: int=%u frac=%u step=%lu swing=%lu Hz/frac\n",    
-                      i, (unsigned)t.pio_int, (unsigned)t.pio_frac,    
-                      (unsigned long)t.dds_step,    
-                      (unsigned long)pdds_dither_swing_hz(i));    
-    }    
+    for (uint8_t i = 0; i < ntones && i < PDDS_TONES_COUNT; i++) {      
+        const PddsToneParams& t = pdds_tones[i];      
+        Serial.printf("[PDDS] tone%u: int=%u frac=%u step=%lu swing=%lu Hz/frac\n",      
+                      i, (unsigned)t.pio_int, (unsigned)t.pio_frac,      
+                      (unsigned long)t.dds_step,      
+                      (unsigned long)pdds_dither_swing_hz(i));      
+    }      
+    // Фактическая несущая tone0: при clean-snap отличается от запрошенной      
+    // (f_out = clk/(2·int_d) точно, без усечения до целых Гц).      
+    {  
+        // Фактическая несущая tone0 в мГц — целочисленно, без %f  
+        // (printf в Arduino-Pico собран без float).  
+        const PddsToneParams& t = pdds_tones[0];    
+        // D в Q32: int<<32 | frac<<24 | step    
+        // (D = int + frac/256 + step/(256·2^32); D·2^32 = int·2^32 + frac·2^24 + step)    
+        uint64_t D_q32 = ((uint64_t)t.pio_int << 32) |    
+                         ((uint64_t)t.pio_frac << 24) |    
+                         (uint64_t)t.dds_step;    
+        if (D_q32 > 0) {    
+            // f_hz = clk/(2·D) = clk·2^31 / D_q32    
+            // clk·2^31 ≤ 390e6·2.1e9 ≈ 8.4e17 — влезает в uint64    
+            uint64_t num   = pdds_current_clk_sys_hz << 31;    
+            uint64_t f_hz  = num / D_q32;    
+            uint64_t rem   = num % D_q32;    
+            uint64_t f_mhz = rem * 1000ULL / D_q32;   // дробная часть в мГц    
+            Serial.printf("[PDDS] actual: %llu.%03llu Hz\n",    
+                          (unsigned long long)f_hz,    
+                          (unsigned long long)f_mhz);    
+        }
+    }
     return ok && pdds_inited;
 }  
   

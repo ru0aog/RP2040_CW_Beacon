@@ -60,12 +60,19 @@ extern PddsToneParams __attribute__((section(".time_critical.pdds_tones")))
    Вызывать из setup() ДО TinyUSBDevice — вместо vfo_dds_enter(). */  
 bool vfo_pdds_enter(void);
   
-/* Сухой поиск оптимальной раскладки pll_sys. max_clk_limit=0 — авто. */  
+/* Сухой поиск оптимальной раскладки pll_sys. max_clk_limit=0 — авто.  
+   allow_clean_snap: если в сетке pll есть чистый узел (frac=0, dds_step=0)  
+   в пределах ±PDDS_CLEAN_SNAP_HZ от цели — выбрать его безусловно.  
+   Только для однотоновых мод (CW): snap сдвигает clk_sys и ломает  
+   разнос FSK для многотоновых сеток (RTTY/JTTY). */  
 PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,  
-                                        unsigned long long max_clk_limit);  
+                                        unsigned long long max_clk_limit,  
+                                        bool allow_clean_snap);  
   
-/* Инициализация: автотюн pll_sys + PIO SM на hw_cfg.pin_freq_out + сетка. */  
-bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz);
+/* Инициализация: автотюн pll_sys + PIO SM на hw_cfg.pin_freq_out + сетка.  
+   allow_clean_snap — см. выше; передавать (ntones == 1). */  
+bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz,  
+                   bool allow_clean_snap);
   
 /* Фазово-непрерывная смена тона (FSK). */  
 void vfo_pdds_set_tone_instant(uint8_t tone_index);  

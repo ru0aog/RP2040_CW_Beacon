@@ -659,7 +659,7 @@ static void cmd_pdds(const char* arg) {
     Serial.println(F("Формат: PDDS <freq_hz 1k..30M> | PDDS OFF"));    
     return;    
   }    
-  if (!vfo_pdds_init((uint32_t)f, 0.0)) {    
+  if (!vfo_pdds_init((uint32_t)f, 0.0, true)) {   // однотоновый тест — snap разрешён
     Serial.println(F("PDDS: init failed (pll_sys автотюн не нашёл раскладку)"));
     return;    
   }    
