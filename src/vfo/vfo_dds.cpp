@@ -79,11 +79,24 @@ static volatile bool     dds_dither_reset  = false;  // только при tune
 
 // Сетка тонов FSK: общий pll_out, у каждого тона свой div_q8 + step
 // Переключение — через dds_target_* без сброса накопителей (фаза непрерывна)
-#define DDS_MAX_TONES  16   // RSID = 16 тонов
+#define DDS_MAX_TONES  32   // до 32 тонов MFSK
 static uint8_t  dds_ntones = 0;
 static uint32_t dds_tone_div_q8[DDS_MAX_TONES];
 static uint32_t dds_tone_step[DDS_MAX_TONES];
 static double   dds_tone_hz[DDS_MAX_TONES];
+// Одноэлементный кэш последней многотоновой сетки.
+static bool     dds_grid_cache_valid = false;
+static uint64_t dds_grid_cache_base_mHz, dds_grid_cache_step_mHz, dds_grid_cache_xosc;
+static int32_t  dds_grid_cache_xosc_ppb;
+static uint8_t  dds_grid_cache_ntones;
+static DdsPlan  dds_grid_cache_plan;
+static uint64_t dds_grid_cache_pll_out;
+static uint32_t dds_grid_cache_worst;
+static uint32_t dds_grid_cache_div[DDS_MAX_TONES];
+static uint32_t dds_grid_cache_step[DDS_MAX_TONES];
+#ifndef DDS_GRID_TIMING
+#define DDS_GRID_TIMING 0
+#endif
 
 // ----------------------------------------------------------------------------
 // Утилиты
@@ -566,21 +579,75 @@ static bool dds_eng_init(void) {
   
 static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones) {  
     if (ntones == 0 || ntones > DDS_MAX_TONES) return false;  
-    uint32_t base_hz = (uint32_t)(base_mHz / 1000ULL);  
+    uint32_t base_hz = (uint32_t)(base_mHz / 1000ULL);
+    uint64_t xosc = (uint64_t)calibrated_xosc_hz();
+#if DDS_GRID_TIMING
+    uint32_t grid_t0 = time_us_32();
+#endif
+    // Повторная многотоновая задача: используем готовую сетку.
+    if (ntones > 1 && dds_grid_cache_valid &&
+        dds_grid_cache_base_mHz == base_mHz &&
+        dds_grid_cache_step_mHz == step_mHz &&
+        dds_grid_cache_ntones == ntones &&
+        dds_grid_cache_xosc == xosc &&
+        dds_grid_cache_xosc_ppb == hw_cfg.xosc_corr_ppb) {
+        for (uint8_t i = 0; i < ntones; ++i) {
+            dds_tone_div_q8[i] = dds_grid_cache_div[i];
+            dds_tone_step[i] = dds_grid_cache_step[i];
+            dds_tone_hz[i] = (double)dds_grid_cache_pll_out * 256.0 /
+                ((double)dds_tone_div_q8[i] +
+                 (double)dds_tone_step[i] / 4294967296.0);
+        }
+        dds_ntones = ntones;
+        Serial.printf("[1T] grid: base=%lu Hz pll_out=%lu worst_step=%lu\n",
+                      (unsigned long)base_hz,
+                      (unsigned long)dds_grid_cache_pll_out,
+                      (unsigned long)dds_grid_cache_worst);
+        for (uint8_t i = 0; i < ntones; ++i) {
+            double f_i = (double)(base_mHz + (uint64_t)i * step_mHz) / 1000.0;
+            double D = (double)dds_tone_div_q8[i] / 256.0 +
+                (double)dds_tone_step[i] / (256.0 * 4294967296.0);
+            double swing = (D > 0.0)
+                ? (double)dds_grid_cache_pll_out / D -
+                  (double)dds_grid_cache_pll_out / (D + 1.0 / 256.0)
+                : 0.0;
+            Serial.printf("[1T] tone%u: f=%lu div_q8=%lu step=%lu f_act=%lu swing=%lu Hz/frac\n",
+                          (unsigned)i, (unsigned long)(f_i + 0.5),
+                          (unsigned long)dds_tone_div_q8[i],
+                          (unsigned long)dds_tone_step[i],
+                          (unsigned long)(dds_tone_hz[i] + 0.5),
+                          (unsigned long)(swing + 0.5));
+        }
+#if DDS_GRID_TIMING
+        Serial.printf("[1T] grid_time_us=%lu cache=1\n",
+                      (unsigned long)(time_us_32() - grid_t0));
+#endif
+        DdsPllConfig p0 = dds_grid_cache_plan.pll;
+        p0.gpout_div_q8 = dds_tone_div_q8[0];
+        p0.dither_step = dds_tone_step[0];
+        return vfo_dds_tune_raw((uint8_t)hw_cfg.pin_freq_out, &p0);
+    }  
   
     // Minimax по опорным точкам: find_nearest от каждого тона сетки,  
     // для каждого кандидата pll_out считаем step всех тонов и берём  
     // pll_out, где ХУДШИЙ step_dist минимален — все тона дизерят  
     // умеренно вместо одного чистого и одного шумного (step~0.97).  
-    uint64_t xosc = calibrated_xosc_hz();  
     DdsPlan   plan; memset(&plan, 0, sizeof(plan));  
     uint64_t  pll_out = 0;  
     uint32_t  best_worst = 0xFFFFFFFFu;  
   
     // Опорные точки с шагом step/2: тоны сетки + середины между ними —
     // больше кандидатов pll_out, выше шанс малого worst_step.
-    for (uint8_t a = 0; a < 2u * ntones; a++) {
-        watchdog_update();   // 32 вызова find_nearest подряд — кормим железо
+    const uint8_t total_anchors = (uint8_t)(2u * ntones);
+    const uint8_t nanchors = (total_anchors < 8u) ? total_anchors : 8u;
+    uint64_t seen_out[8];
+    uint8_t seen_count = 0;
+    for (uint8_t k = 0; k < nanchors; k++) {
+        watchdog_update();
+        // При <=4 тонах сохраняем все прежние якоря; далее равномерно
+        // покрываем весь интервал крайних тонов и промежуточных точек.
+        uint8_t a = (nanchors == total_anchors) ? k :
+            (uint8_t)(((uint16_t)k * (total_anchors - 1u)) / (nanchors - 1u));
         uint32_t anchor_hz = (uint32_t)((base_mHz + step_mHz * a / 2) / 1000ULL);
         DdsPlan cand = vfo_dds_find_nearest(anchor_hz);
         if (!cand.valid) continue;
@@ -591,13 +658,20 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
         // перестаёт соответствовать железу.  
         uint64_t c_out = (xosc * cand.pll.fbdiv) /  
                          ((uint64_t)cand.pll.refdiv * cand.pll.p1 * cand.pll.p2);  
-        if (c_out == 0) continue;  
+        if (c_out == 0) continue;
+        bool duplicate = false;
+        for (uint8_t j = 0; j < seen_count; ++j) {
+            if (seen_out[j] == c_out) { duplicate = true; break; }
+        }
+        if (duplicate) continue;
+        if (seen_count < 8u) seen_out[seen_count++] = c_out;  
   
         // Худший step_dist по всем тонам при этом pll_out.  
         // Snap применяем ТО ЖЕ, что в таблице ниже — иначе worst_step  
         // не соответствует реально записанным step.  
         uint32_t worst = 0;    
-        bool cand_ok = true;  
+        bool cand_ok = true;
+        bool pruned = false;
         for (uint8_t i = 0; i < ntones; i++) {    
             double f_i = (double)(base_mHz + step_mHz * i) / 1000.0;    
             double ideal = (double)c_out * 256.0 / f_i;    
@@ -630,13 +704,15 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
             if (d_min < 2)  d_min = 2;      
             if (dq8 < d_min * 256u) { cand_ok = false; break; }      
             uint32_t dist = (st < (0xFFFFFFFFu - st)) ? st : (0xFFFFFFFFu - st);    
-            if (dist > worst) worst = dist;    
-        }    
-        if (!cand_ok) continue;  
-        if (worst < best_worst) {  
-            best_worst = worst;  
-            plan = cand;  
-            pll_out = c_out;  
+            if (dist > worst) worst = dist;
+            if (worst >= best_worst) { pruned = true; break; }
+        }
+        if (!cand_ok || pruned) continue;
+        if (worst < best_worst) {
+            best_worst = worst;
+            plan = cand;
+            pll_out = c_out;
+            if (best_worst == 0) break;
         }  
     }  
     if (!plan.valid) return false;  
@@ -711,7 +787,27 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
                       (unsigned long)(dds_tone_hz[i] + 0.5),  
                       (unsigned long)(swing + 0.5));  
     }  
-    dds_ntones = ntones;  
+    dds_ntones = ntones;
+    if (ntones > 1) {
+        dds_grid_cache_valid = true;
+        dds_grid_cache_base_mHz = base_mHz;
+        dds_grid_cache_step_mHz = step_mHz;
+        dds_grid_cache_ntones = ntones;
+        dds_grid_cache_xosc = xosc;
+        dds_grid_cache_xosc_ppb = hw_cfg.xosc_corr_ppb;
+        dds_grid_cache_plan = plan;
+        dds_grid_cache_pll_out = pll_out;
+        dds_grid_cache_worst = best_worst;
+        for (uint8_t i = 0; i < ntones; ++i) {
+            dds_grid_cache_div[i] = dds_tone_div_q8[i];
+            dds_grid_cache_step[i] = dds_tone_step[i];
+        }
+    }
+#if DDS_GRID_TIMING
+    Serial.printf("[1T] grid_time_us=%lu cache=0 anchors=%u\n",
+                  (unsigned long)(time_us_32() - grid_t0),
+                  (unsigned)((2u * ntones < 8u) ? 2u * ntones : 8u));
+#endif  
   
     // Применяем раскладку с параметрами тона 0 на пин из SET.TXT    
     // (21/23/24/25 — класс проверен при выборе топологии в setup())    
