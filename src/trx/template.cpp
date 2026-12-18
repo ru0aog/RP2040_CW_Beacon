@@ -144,10 +144,10 @@ uint16_t tx_tpl_expand(const char* tpl, char* out, uint16_t out_size,
           for (const char* q = p; q <= e; q++) tw_putc(&w, *q);
           if (tpl_reserved(p + 1, nl)) {
             // Штатный путь этапа 2 — макрос дойдёт до секвенсора как литерал.
-            // Предупреждение только в отладочном режиме.
+            // Диагностика только в отладочном режиме.
             if (!s_warn_resv && debug_flag) {
               s_warn_resv = true;
-              Serial.printf("[TPL] макрос этапа 2 проигнорирован: %.*s\n",
+              Serial.printf("[TPL] макрос передан секвенсору: %.*s\n",
                             (int)nl, p + 1);
             }
           } else if (!s_warn_unknown) {

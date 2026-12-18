@@ -16,4 +16,4 @@
 const Mode* mode_rsid(void);  
   
 // Загрузка кода RSID (до start()). false — код вне диапазона.  
-bool rsid_load_code(uint8_t code);
+bool rsid_load_code(uint16_t code);

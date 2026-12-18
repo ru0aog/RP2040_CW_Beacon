@@ -20,7 +20,7 @@ enum SegType : uint8_t { SEG_TEXT = 0, SEG_RSID, SEG_CAR, SEG_PAUSE };
   
 struct Seg {  
   SegType  type;  
-  uint8_t  arg;        // RSID: код; CAR/PAUSE: секунды (<=255 после клампа)  
+  uint16_t arg;        // RSID: код (12 бит); CAR/PAUSE: секунды
   uint16_t text_off;   // SEG_TEXT: смещение в s_text  
   uint16_t text_len;   // SEG_TEXT: длина  
 };  
@@ -130,18 +130,21 @@ static uint16_t seq_encode(const char* msg, uint8_t* /*tones*/, uint16_t /*cap*/
       if ((nl = mac_name(p + 1, "RSID")) &&  
           mac_arg(p + 1 + nl, false, &val, &end)) {  
         // {RSID} → код по моде задачи; {RSID=N} → явный; fallback — param задачи  
-        long code = (val >= 0) ? val : rsid_code_for_mode(s_text_mode);  
-        // s_param НЕ используем: у CW-задач param = WPM, уйдёт как код RSID   
-        if (code <= 0 || code > 255) {    
-          if (Serial)  
-            Serial.printf("[SEQ] {RSID}: нет кода для моды %u — пропущен\n",  
-                          s_text_mode);    
-          p = end; seg_start = (uint16_t)(p - s_text);   // макрос съеден, сегмента нет  
-          continue;    
-        }
-        if (s_nseg >= SEQ_MAX_SEG) return 0;  
-        Seg* s = &s_seg[s_nseg++];  
-        s->type = SEG_RSID; s->arg = (uint8_t)code;  
+        long code = (val >= 0) ? val : rsid_code_for_mode(s_text_mode);    
+        // s_param НЕ используем: у CW-задач param = WPM, уйдёт как код RSID     
+        if (code <= 0 || code > 0x0FFF) {    // RSID-код — 12 бит  
+          if (Serial)    
+            Serial.printf("[SEQ] {RSID}: код %ld вне диапазона (мода %u) — пропущен\n",    
+                          code, s_text_mode);      
+          p = end; seg_start = (uint16_t)(p - s_text);   // макрос съеден, сегмента нет    
+          continue;      
+        }  
+        if (Serial)  
+          Serial.printf("[SEQ] RSID: code=%ld (%s)\n", code,  
+                        (val >= 0) ? "макрос" : "дефолт по моде");  
+        if (s_nseg >= SEQ_MAX_SEG) return 0;    
+        Seg* s = &s_seg[s_nseg++];    
+        s->type = SEG_RSID; s->arg = (uint16_t)code;
         s->text_off = 0; s->text_len = 0;  
         p = end; seg_start = (uint16_t)(p - s_text);  
         continue;  
@@ -152,7 +155,7 @@ static uint16_t seq_encode(const char* msg, uint8_t* /*tones*/, uint16_t /*cap*/
         if (val > SEQ_CAR_MAX) val = SEQ_CAR_MAX;  
         if (s_nseg >= SEQ_MAX_SEG) return 0;  
         Seg* s = &s_seg[s_nseg++];  
-        s->type = SEG_CAR; s->arg = (uint8_t)val;  
+        s->type = SEG_CAR; s->arg = (uint16_t)val;  
         s->text_off = 0; s->text_len = 0;  
         p = end; seg_start = (uint16_t)(p - s_text);  
         continue;  
@@ -163,7 +166,7 @@ static uint16_t seq_encode(const char* msg, uint8_t* /*tones*/, uint16_t /*cap*/
         if (val > SEQ_PAUSE_MAX) val = SEQ_PAUSE_MAX;  
         if (s_nseg >= SEQ_MAX_SEG) return 0;  
         Seg* s = &s_seg[s_nseg++];  
-        s->type = SEG_PAUSE; s->arg = (uint8_t)val;  
+        s->type = SEG_PAUSE; s->arg = (uint16_t)val;  
         s->text_off = 0; s->text_len = 0;  
         p = end; seg_start = (uint16_t)(p - s_text);  
         continue;  
@@ -172,7 +175,7 @@ static uint16_t seq_encode(const char* msg, uint8_t* /*tones*/, uint16_t /*cap*/
           mac_arg(p + 1 + nl, true, &val, &end)) {  
         if (val < SEQ_REP_MIN) val = SEQ_REP_MIN;  
         if (val > SEQ_REP_MAX) val = SEQ_REP_MAX;  
-        s_rep_left = (uint8_t)val;  
+        s_rep_left = (uint16_t)val;  
         p = end; seg_start = (uint16_t)(p - s_text);  
         continue;  
       }
