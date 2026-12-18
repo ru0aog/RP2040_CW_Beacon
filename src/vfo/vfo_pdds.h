@@ -19,7 +19,7 @@
 /* ------------------------- Лимиты частотного плана ------------------------ */  
 #define PDDS_CLK_SYS_NOMINAL_HZ  133000000ULL  // базовый режим  
 #define PDDS_CLK_SYS_MIN_HZ       48000000ULL  // нижняя граница поиска  
-#define PDDS_CLK_SYS_MAX_HZ      410000000ULL  // АБСОЛЮТНЫЙ барьер clk_sys  
+#define PDDS_CLK_SYS_MAX_HZ      390000000ULL  // АБСОЛЮТНЫЙ барьер clk_sys  
 #define PDDS_PLL_VCO_MAX_HZ     4300000000ULL  // АБСОЛЮТНЫЙ барьер VCO pll_sys  
 #define PDDS_PLL_VCO_MIN_HZ      750000000ULL  // даташит: VCO 750..1600 МГц  
   

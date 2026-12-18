@@ -35,7 +35,12 @@ extern HwConfig hw_cfg;
 #define PDDS_SPUR_MIN_OFFSET_HZ 1000000ULL  
 #define PDDS_K8_BELT            (1u << 25)  
 #define PDDS_SPUR_HORIZON_HZ    3000000ULL  
-  
+// Ниже этой частоты frac=0+dds_step (целочисленный делитель + MASH)    
+// разрешён без запрета 2^42 — swing дробного делителя там слишком грубый    
+#define PDDS_FRAC0_OK_MAX_HZ    7500000ULL    
+// swing (Гц на frac-LSB) выше порога — квадратичный штраф в метрике    
+#define PDDS_SWING_WARN_HZ      50ULL    
+
 PddsPllConfig pdds_pll_overclock = { 133, 6, 2, 133000000ULL,  
                                      (uint32_t)VREG_VOLTAGE_DEFAULT, false, 1 };  
   
@@ -448,12 +453,16 @@ static uint64_t pdds_pll_metric_verbose(uint64_t clk_sys_hz, uint64_t target_mhz
     }  
     b->total_metric += b->spur_power_pen;  
   
-    if (test.pio_frac == 0) {  
-        uint64_t act = (test.dds_step <= (0xFFFFFFFFu - test.dds_step))  
-                    ? (uint64_t)test.dds_step  
-                    : (0xFFFFFFFFu - (uint64_t)test.dds_step);  
-        b->total_metric += (act >> 4) + (1ULL << 36);  
-    }  
+    if (test.pio_frac == 0) {    
+        uint64_t act = (test.dds_step <= (0xFFFFFFFFu - test.dds_step))    
+                    ? (uint64_t)test.dds_step    
+                    : (0xFFFFFFFFu - (uint64_t)test.dds_step);    
+        // На низких частотах frac=0+dds_step — лучший кандидат (swing→0):    
+        // оставляем только штраф за величину остатка, без запретного 2^36.    
+        uint64_t f0_pen = (target_mhz / 1000ULL <= PDDS_FRAC0_OK_MAX_HZ)    
+                          ? 0 : (1ULL << 36);    
+        b->total_metric += (act >> 4) + f0_pen;    
+    }
   
     {  
         uint32_t f = test.pio_frac;  
@@ -465,15 +474,29 @@ static uint64_t pdds_pll_metric_verbose(uint64_t clk_sys_hz, uint64_t target_mhz
         b->total_metric += b->ctz_penalty;  
     }  
   
-    {  
-        const uint64_t DEN_REF = 400000000ULL * 55ULL;  
-        uint64_t dens = clk_sys_hz * (uint64_t)test.pio_int;  
-        b->clk_penalty = (dens < DEN_REF)  
-            ? ((DEN_REF - dens) * (1ULL << 30)) / DEN_REF : 0;  
-        b->total_metric += b->clk_penalty;  
-    }  
+    {    
+        const uint64_t DEN_REF = 400000000ULL * 55ULL;    
+        uint64_t dens = clk_sys_hz * (uint64_t)test.pio_int;    
+        b->clk_penalty = (dens < DEN_REF)    
+            ? ((DEN_REF - dens) * (1ULL << 30)) / DEN_REF : 0;    
+        b->total_metric += b->clk_penalty;    
+    }    
   
-    if (test.dds_step != 0) {  
+    // Штраф за грубый шаг дизера: swing = clk/(2·256·D²) Гц на frac-LSB.    
+    // Только дробным кандидатам — у frac=0 качания по frac нет    
+    // (дизер идёт по dds_step, swing формально считается, но не реализуется).    
+    if (test.pio_frac != 0u) {    
+        double D = (double)test.pio_int + (double)test.pio_frac / 256.0;    
+        if (D > 0.0) {    
+            double swing = (double)clk_sys_hz / (2.0 * 256.0 * D * D);    
+            if (swing > (double)PDDS_SWING_WARN_HZ) {    
+                double over = swing / (double)PDDS_SWING_WARN_HZ;    
+                b->total_metric += (uint64_t)(over * over) << 20;    
+            }    
+        }    
+    }    
+  
+    if (test.dds_step != 0) { 
         uint32_t dist_k8 = pdds_step_min_dist_to_k8(test.dds_step);  
         b->center_dist = dist_k8;  
         if (dist_k8 < PDDS_K8_BELT) {  
@@ -516,10 +539,12 @@ static uint64_t pdds_pll_metric(uint64_t clk_sys_hz, uint64_t target_mhz,
 // ----------------------------------------------------------------------------  
 // Автотюн: матричный скан refdiv × fbdiv × (p1,p2)  
 // ----------------------------------------------------------------------------  
-PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,  
-                                        unsigned long long max_clk_limit) {  
-    uint64_t crystal_hz = (uint64_t)calibrated_xosc_hz();  
-    uint64_t target_mhz = (uint64_t)target_freq_hz * 1000ULL;  
+PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,    
+                                        unsigned long long max_clk_limit) {    
+    Serial.printf("[PDDS] solver v2 (frac0_ok=%d)\n",    
+                  (int)(target_freq_hz <= PDDS_FRAC0_OK_MAX_HZ));    
+    uint64_t crystal_hz = (uint64_t)calibrated_xosc_hz();    
+    uint64_t target_mhz = (uint64_t)target_freq_hz * 1000ULL;
   
     uint64_t clk_limit = (max_clk_limit == 0) ? PDDS_CLK_SYS_MAX_HZ  
                                               : max_clk_limit;  
@@ -535,7 +560,13 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
   
     uint64_t min_dds_metric = UINT64_MAX;  
     uint32_t n_arbit = 0;  
-  
+
+    // диагностика: лучший frac=0-кандидат (для отладки выбора на низких f)    
+    bool     f0_found  = false;    
+    uint64_t f0_clk    = 0;    
+    uint64_t f0_metric = UINT64_MAX;    
+    uint32_t f0_int    = 0;
+
     for (uint32_t refdiv = 1; refdiv <= 3; refdiv++) {
         wd_report(WD_CH_MAIN_LOOP);
         uint64_t ref_hz = crystal_hz / refdiv;  
@@ -591,11 +622,23 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
   
                     n_arbit++;  
   
-                    uint64_t arb_metric = cur_metric;  
-                    if (frac_forbidden) arb_metric += (1ULL << 40);  
-                    if (test.pio_frac == 0u && test.dds_step != 0u)  
-                        arb_metric += (1ULL << 42);  
-  
+                    uint64_t arb_metric = cur_metric;    
+                    if (frac_forbidden) arb_metric += (1ULL << 40);    
+                    // frac=0+dds_step запрещён только на высоких частотах:    
+                    // там swing дробного делителя мал, а idle-тон DDS    
+                    // ФНЧ не снимает. Ниже PDDS_FRAC0_OK_MAX_HZ целочисленный    
+                    // делитель с MASH-дизером — лучший кандидат (swing→0).    
+                    if (test.pio_frac == 0u && test.dds_step != 0u &&    
+                        target_freq_hz > PDDS_FRAC0_OK_MAX_HZ)    
+                        arb_metric += (1ULL << 42); 
+
+                    if (test.pio_frac == 0u && arb_metric < f0_metric) {    
+                        f0_found  = true;    
+                        f0_metric = arb_metric;    
+                        f0_clk    = clk_sys_hz;    
+                        f0_int    = test.pio_int;    
+                    }
+
                     bool prefer = (arb_metric < min_dds_metric) ||  
                                   (arb_metric == min_dds_metric &&  
                                    clk_sys_hz > best_pll.clk_sys_hz);  
@@ -646,7 +689,13 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
         }  
         return (best_fb_clk > 0) ? fb_pll : best_pll;  
     }  
-  
+
+    Serial.printf("[PDDS] frac0: found=%d clk=%llu int=%lu metric=%llu | best clk=%llu metric=%llu\n",    
+                  (int)f0_found, (unsigned long long)f0_clk,    
+                  (unsigned long)f0_int, (unsigned long long)f0_metric,    
+                  (unsigned long long)best_pll.clk_sys_hz,    
+                  (unsigned long long)min_dds_metric);
+
     return best_pll;  
 }  
   
@@ -868,15 +917,18 @@ bool     vfo_pdds_inited(void)          { return pdds_inited; }
 // ============================================================================  
 // VfoEngine-обёртка  
 // ============================================================================  
-static double pdds_dither_swing_hz(uint8_t tone_index) {  
-    const PddsToneParams& t = pdds_tones[tone_index];  
-    double D = (double)t.pio_int + (double)t.pio_frac / 256.0 +  
-               (double)t.dds_step / (256.0 * 4294967296.0);  
-    if (D <= 0.0) return 0.0;  
-    double f0 = (double)pdds_current_clk_sys_hz / (2.0 * D);  
-    double f1 = (double)pdds_current_clk_sys_hz / (2.0 * (D + 1.0 / 256.0));  
-    return f0 - f1;  
-}  
+static double pdds_dither_swing_hz(uint8_t tone_index) {    
+    const PddsToneParams& t = pdds_tones[tone_index];    
+    if (t.pio_frac == 0) return 0.0;   // frac=0: качания по frac нет —    
+                                       // дизер идёт по dds_step, swing    
+                                       // формально считается, но не реализуется    
+    double D = (double)t.pio_int + (double)t.pio_frac / 256.0 +    
+               (double)t.dds_step / (256.0 * 4294967296.0);    
+    if (D <= 0.0) return 0.0;    
+    double f0 = (double)pdds_current_clk_sys_hz / (2.0 * D);    
+    double f1 = (double)pdds_current_clk_sys_hz / (2.0 * (D + 1.0 / 256.0));    
+    return f0 - f1;    
+}
   
 static bool pdds_eng_init(void) {  
     return true;   // PIO/спинлок лениво поднимаются в prepare_grid  
