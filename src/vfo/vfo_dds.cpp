@@ -270,11 +270,13 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
                 if (fb_lo > fb_hi) continue;  
   
                 for (uint32_t fb = (uint32_t)fb_lo; fb <= (uint32_t)fb_hi; fb++) {
-                    // Кормим WDT раз в 64 кандидата fb — перебор до ~2 млн
-                    // итераций, кормление только на refdiv не успевает.
-                    if ((fb & 0x3Fu) == 0u) wd_report(WD_CH_MAIN_LOOP);
-                    uint64_t pll_out = ref_hz * fb / pd;  
-                    if (pll_out > DDS_PLL_OUT_MAX) continue;  
+                    // Перебор до ~2 млн итераций внутри main loop:
+                    // wd_report только метит канал, железо кормит
+                    // wd_service() — а он до конца перебора не вызовется.
+                    // Кормим аппаратный WDT напрямую.
+                    if ((fb & 0x3Fu) == 0u) watchdog_update();
+                    uint64_t pll_out = ref_hz * fb / pd;
+                    if (pll_out > DDS_PLL_OUT_MAX) continue;
   
                     uint64_t fl = (pll_out * 256ULL) / f;  
                     uint64_t cand[4] = { fl, fl + 1,  
@@ -578,7 +580,7 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
     // Опорные точки с шагом step/2: тоны сетки + середины между ними —
     // больше кандидатов pll_out, выше шанс малого worst_step.
     for (uint8_t a = 0; a < 2u * ntones; a++) {
-        wd_report(WD_CH_MAIN_LOOP);   // 32 вызова find_nearest подряд
+        watchdog_update();   // 32 вызова find_nearest подряд — кормим железо
         uint32_t anchor_hz = (uint32_t)((base_mHz + step_mHz * a / 2) / 1000ULL);
         DdsPlan cand = vfo_dds_find_nearest(anchor_hz);
         if (!cand.valid) continue;
