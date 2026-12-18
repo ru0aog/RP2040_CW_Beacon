@@ -103,3 +103,6 @@ bool fm_is_ready(void);
 void fm_request_reenum(void);            // ручной re-enum (команда REENUM):    
                                          // detach/attach в fm_update(),    
                                          // COM-порт упадёт на ~1 с
+
+bool fm_save_inflight(void);   // запись хоста принята, дебаунс/парсер ещё идёт
+

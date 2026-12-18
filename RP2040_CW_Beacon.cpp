@@ -69,16 +69,23 @@ void tud_resume_cb(void)  { rt.usb_connected = true; }
 // ============================================================================  
 // Обработчики состояний  
 // ============================================================================  
-static void st_idle() {    
-  if (s_idle_enter_ms == 0) s_idle_enter_ms = millis();  // метка входа в IDLE  
-  // 1. Расписание — высший приоритет    
-  int8_t task = scheduler_check();    
-  if (task >= 0) {    
-    s_tx_task = task;    
-    s_idle_enter_ms = 0;  
-    beacon_set_state(ST_TX_PREPARE);    
-    return;    
-  }    
+static void st_idle() {      
+  if (s_idle_enter_ms == 0) s_idle_enter_ms = millis();  // метка входа в IDLE    
+  // 0. Запись файла с ПК в полёте или конфиг ждёт применения —    
+  //    TX не стартуем: иначе прерванная записью посылка перезапустится    
+  //    со СТАРЫМИ параметрами до того, как fm_update допарсит файл.    
+  //    Дебаунс ~1 с, затем ST_CONFIG_UPDATE применит конфиг —    
+  //    и только после этого задача пойдёт с новыми параметрами.    
+  if (!fm_save_inflight() && !rt.config_pending) {    
+    // 1. Расписание — высший приоритет      
+    int8_t task = scheduler_check();      
+    if (task >= 0) {      
+      s_tx_task = task;      
+      s_idle_enter_ms = 0;    
+      beacon_set_state(ST_TX_PREPARE);      
+      return;      
+    }      
+  }
   // 2. Отложенные записи лога (накопились во время TX)      
   log_ring_flush_deferred();      
   // 3. Климатический замер    
@@ -121,12 +128,12 @@ static void st_config_update() {
   debug_flag = hw_cfg.debug_flag;
   led_tx_init((uint8_t)hw_cfg.pin_led);   // [PIN_LED] применяется без ребута  
   led_set_enabled(hw_cfg.led_enable);     // [LED_ENABLE] применяется без ребута
-  if (!flash_store_commit()) {    
-    diag_event(EV_FLASH_ERROR, 0xFD);   // коммит не удался — pending остаётся,    
-    return;                             // повторная попытка на следующем IDLE    
-  }    
-  rt.config_pending = false;    
-  rt.applied_generation = rt.config_generation;    
+  if (!flash_store_commit()) {
+    diag_event(EV_FLASH_ERROR, 0xFD);   // коммит не удался — pending остаётся,
+    return;                             // повторная попытка на следующем IDLE
+  }
+  rt.config_pending = false;
+  rt.applied_generation = rt.config_generation;
   
   // Смена класса PIN_FREQ_OUT = смена DDS-топологии. Топология фиксируется    
   // в setup() до старта USB и на лету не перестраивается — только ребут.    
