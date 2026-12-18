@@ -672,7 +672,8 @@ bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz) {
   
     if (pdds_sm >= 0) {  
         pio_sm_set_enabled(pdds_pio, pdds_sm, false);  
-        pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm, pin, 1, false);  
+        pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm, pin, 1, false);
+        gpio_pull_down(pin);            // Hi-Z + ноль до первого ключа
     }  
   
     pdds_active_tone = PDDS_TONE_NONE;  
@@ -769,12 +770,18 @@ void __not_in_flash_func(vfo_pdds_dither_reset)(void) {
     spin_unlock(pdds_spin_lock, save);  
 }  
   
-void __not_in_flash_func(vfo_pdds_operation_set)(bool key_down) {  
-    if (pdds_sm < 0) { pdds_running = false; return; }  
-    pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm,  
-                                   (uint8_t)hw_cfg.pin_freq_out, 1, key_down);  
-    pdds_running = key_down;  
-}  
+void __not_in_flash_func(vfo_pdds_operation_set)(bool key_down) {    
+    if (pdds_sm < 0) { pdds_running = false; return; }    
+    uint8_t pin = (uint8_t)hw_cfg.pin_freq_out;  
+    if (key_down) {  
+        gpio_disable_pulls(pin);            // снять pull-down на время несущей  
+    }  
+    pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm, pin, 1, key_down);  
+    if (!key_down) {  
+        gpio_pull_down(pin);                // Hi-Z + слабая притяжка к нулю (~50-80 кОм)  
+    }  
+    pdds_running = key_down;    
+}
   
 void vfo_pdds_set_narrowband(bool on) {  
     if (pdds_spin_lock == nullptr) { pdds_narrowband_mode = on ? 1u : 0u; return; }  
@@ -842,13 +849,14 @@ void vfo_pdds_clk_boost_exit(void) {
 // ----------------------------------------------------------------------------  
 // Release: SM off + running=false (аналог vfo_dds_release)  
 // ----------------------------------------------------------------------------  
-void vfo_pdds_release(void) {  
-    if (pdds_sm >= 0) {  
-        pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm,  
-                                       (uint8_t)hw_cfg.pin_freq_out, 1, false);  
-    }  
-    pdds_running = false;  
-}  
+void vfo_pdds_release(void) {    
+    if (pdds_sm >= 0) {    
+        pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm,    
+                                       (uint8_t)hw_cfg.pin_freq_out, 1, false);    
+        gpio_pull_down((uint8_t)hw_cfg.pin_freq_out);   // Hi-Z + ноль после TX  
+    }    
+    pdds_running = false;    
+}
   
 // ----------------------------------------------------------------------------  
 // Диагностика  

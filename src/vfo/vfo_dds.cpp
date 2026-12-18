@@ -559,13 +559,23 @@ void __not_in_flash_func(vfo_dds_poll)(void) {
     *div_reg = (uint32_t)div;  
 }    
   
-// Ключевание: enable/disable clk_gpout — пин уходит в Z, без глитчей SRC  
-void vfo_dds_key(bool on) {  
-    if (!dds_running) return;  
-    if (on)  clocks_hw->clk[dds_clk_idx].ctrl |=  CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS;  
-    else     clocks_hw->clk[dds_clk_idx].ctrl &= ~CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS;  
-    dds_key_on = on;  
-}  
+// Ключевание: enable/disable clk_gpout. При key-off пин уходит в Hi-Z    
+// (SIO input) + внутренний pull-down — в паузах на выходе 0 В, а не    
+// последний уровень меандра. При key-on — обратно на GPCK.    
+void vfo_dds_key(bool on) {    
+    if (!dds_running) return;    
+    if (on) {    
+        gpio_disable_pulls(dds_pin);                    // снять pull-down на время TX    
+        gpio_set_function(dds_pin, GPIO_FUNC_GPCK);     // пин обратно на clk_gpout    
+        clocks_hw->clk[dds_clk_idx].ctrl |=  CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS;    
+    } else {    
+        clocks_hw->clk[dds_clk_idx].ctrl &= ~CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS;    
+        gpio_set_function(dds_pin, GPIO_FUNC_SIO);      // отсоединить от gpout    
+        gpio_set_dir(dds_pin, GPIO_IN);                 // Hi-Z    
+        gpio_pull_down(dds_pin);                        // высокоомный ноль в паузе    
+    }    
+    dds_key_on = on;    
+}
   
 // ----------------------------------------------------------------------------  
 // DDSOFF — полный выход: gpout off, домены на pll_usb 48 МГц,  
@@ -574,12 +584,13 @@ void vfo_dds_key(bool on) {
   
 void vfo_dds_exit(void) {    
     // Гасим несущую и отпускаем пин    
-    if (dds_running) {    
-        vfo_dds_key(false);    
-        gpio_set_function(dds_pin, GPIO_FUNC_SIO);    
-        gpio_set_dir(dds_pin, GPIO_IN);    
-        dds_running = false;    
-    }    
+    if (dds_running) {      
+        vfo_dds_key(false);      
+        gpio_set_function(dds_pin, GPIO_FUNC_SIO);      
+        gpio_set_dir(dds_pin, GPIO_IN);      
+        gpio_pull_down(dds_pin);                        // Hi-Z + ноль после TX    
+        dds_running = false;      
+    }
     if (!dds_inited) return;    
     
     // pll_usb -> номинал 48 МГц. clk_peri уже на XOSC (с enter),    
@@ -592,11 +603,14 @@ void vfo_dds_exit(void) {
     // повторный вызов при живом USB пересадил бы clk_usb и уронил порт.  
 }  
 
-void vfo_dds_release(void) {    
-    if (!dds_running) return;    
-    hw_clear_bits(&clocks_hw->clk[dds_clk_idx].ctrl, CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS);    
-    dds_running = false;    
-}  
+void vfo_dds_release(void) {      
+    if (!dds_running) return;      
+    hw_clear_bits(&clocks_hw->clk[dds_clk_idx].ctrl, CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS);      
+    gpio_set_function(dds_pin, GPIO_FUNC_SIO);    
+    gpio_set_dir(dds_pin, GPIO_IN);    
+    gpio_pull_down(dds_pin);                            // Hi-Z + ноль    
+    dds_running = false;      
+}
 
 void vfo_dds_init_lite(void) {    
     dds_inited = true;   // backend доступен; pll_sys остаётся как есть (192 МГц)    
