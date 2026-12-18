@@ -291,10 +291,11 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
     static uint32_t loc_acc1 = 0;  
     static uint32_t loc_acc2 = 0;  
     static uint32_t loc_m2_carry_prev = 0;  
-    static uint32_t loc_rand_state = PDDS_RAND_SEED_INIT;  
-  
-    static volatile uint32_t *clkdiv_reg = nullptr;  
-    static uint32_t poll_cnt = 0;  
+    static uint32_t loc_rand_state = PDDS_RAND_SEED_INIT;    
+    
+    static volatile uint32_t *clkdiv_reg = nullptr;    
+    static uint32_t poll_cnt = 0;    
+    static uint32_t last_static_clkdiv = 0xFFFFFFFFu;   // вынесено из блока ниже 
   
     if (pdds_sm < 0) { clkdiv_reg = nullptr; return; }  
     if (clkdiv_reg == nullptr) {  
@@ -317,12 +318,26 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
             loc_rand_state = pdds_xorshift_state;    
             pdds_dither_reset_pending = false;    
         }    
-        pdds_tone_changed = false;    
-        spin_unlock(pdds_spin_lock, save);    
-    }    
-    poll_cnt++;
-  
-    loc_rand_state ^= loc_rand_state << 13;  
+        pdds_tone_changed = false;        
+        spin_unlock(pdds_spin_lock, save);        
+        // Смена тона (и ре-init SM с clkdiv=1.0 из default config) —      
+        // инвалидируем кэш, чтобы статик-путь записал clkdiv заново.      
+        last_static_clkdiv = 0xFFFFFFFFu;      
+    }        
+    poll_cnt++;    
+    
+    // Чистый узел: step=0 и dmask=0 — делитель статичен.    
+    if (l_step == 0 && l_dmask == 0u) {    
+        uint32_t clkdiv = ((uint32_t)l_int << 16) |    
+                          (((uint32_t)l_frac & 0xFFu) << 8);    
+        if (clkdiv != last_static_clkdiv) {    
+            *clkdiv_reg = clkdiv;    
+            last_static_clkdiv = clkdiv;    
+        }    
+        return;    
+    }  
+    
+    loc_rand_state ^= loc_rand_state << 13; 
     loc_rand_state ^= loc_rand_state >> 17;  
     loc_rand_state ^= loc_rand_state << 5;  
   
@@ -867,15 +882,17 @@ void __not_in_flash_func(vfo_pdds_set_tone_instant)(uint8_t tone_index) {
     pdds_target_pio_frac = pdds_tones[tone_index].pio_frac;  
     pdds_step            = pdds_tones[tone_index].dds_step;  
   
-    if (pdds_narrowband_mode) {  
+    if (pdds_narrowband_mode || pdds_step == 0u) {  
+        // clean-узел (step=0): RPDF тоже глушим — иначе ±dmask LSB  
+        // качают frac на статическом тоне (слышно как хрип)  
         pdds_frac_dither_mask = 0x00u;  
-    } else if (pdds_target_pio_int >= 38) {  
-        pdds_frac_dither_mask = 0x03u;  
-    } else if (pdds_target_pio_int >= 19) {  
-        pdds_frac_dither_mask = 0x01u;  
-    } else {  
-        pdds_frac_dither_mask = 0x00u;  
-    }  
+    } else if (pdds_target_pio_int >= 38) {    
+        pdds_frac_dither_mask = 0x03u;    
+    } else if (pdds_target_pio_int >= 19) {    
+        pdds_frac_dither_mask = 0x01u;    
+    } else {    
+        pdds_frac_dither_mask = 0x00u;    
+    }
   
     pdds_tone_changed = true;  
     spin_unlock(pdds_spin_lock, save);  
