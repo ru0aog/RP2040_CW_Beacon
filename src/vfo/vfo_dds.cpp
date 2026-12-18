@@ -95,9 +95,16 @@ static uint32_t dds_grid_cache_worst;
 static uint32_t dds_grid_cache_div[DDS_MAX_TONES];
 static uint32_t dds_grid_cache_step[DDS_MAX_TONES];
 #ifndef DDS_GRID_TIMING
-#define DDS_GRID_TIMING 0
+#define DDS_GRID_TIMING 1
 #endif
-
+  
+// Число опорных точек minimax: 32 = полный поиск (2*ntones, как до  
+// оптимизации), 16/8 — скоростные режимы ценой worst_step.  
+// Default 32: качество сетки важнее скорости холодного расчёта;  
+// повторные TX всё равно идут через кэш мгновенно.  
+#ifndef DDS_GRID_ANCHORS  
+#define DDS_GRID_ANCHORS 32  
+#endif 
 // ----------------------------------------------------------------------------
 // Утилиты
 // ----------------------------------------------------------------------------
@@ -636,17 +643,20 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
     uint64_t  pll_out = 0;  
     uint32_t  best_worst = 0xFFFFFFFFu;  
   
-    // Опорные точки с шагом step/2: тоны сетки + середины между ними —
-    // больше кандидатов pll_out, выше шанс малого worst_step.
-    const uint8_t total_anchors = (uint8_t)(2u * ntones);
-    const uint8_t nanchors = (total_anchors < 8u) ? total_anchors : 8u;
-    uint64_t seen_out[8];
-    uint8_t seen_count = 0;
-    for (uint8_t k = 0; k < nanchors; k++) {
-        watchdog_update();
-        // При <=4 тонах сохраняем все прежние якоря; далее равномерно
-        // покрываем весь интервал крайних тонов и промежуточных точек.
-        uint8_t a = (nanchors == total_anchors) ? k :
+    // Опорные точки с шагом step/2: тоны сетки + середины между ними —  
+    // больше кандидатов pll_out, выше шанс малого worst_step.  
+    // DDS_GRID_ANCHORS: 32 = все якоря (полный поиск), меньше —  
+    // равномерная выборка по интервалу (скоростной режим).  
+    const uint8_t total_anchors = (uint8_t)(2u * ntones);  
+    const uint8_t nanchors = (total_anchors < DDS_GRID_ANCHORS)  
+                                 ? total_anchors : DDS_GRID_ANCHORS;  
+    uint64_t seen_out[DDS_GRID_ANCHORS];  
+    uint8_t seen_count = 0;  
+    for (uint8_t k = 0; k < nanchors; k++) {  
+        watchdog_update();  
+        // При nanchors == total_anchors — все якоря подряд; иначе  
+        // равномерно покрываем весь интервал крайних тонов и середин.  
+        uint8_t a = (nanchors == total_anchors) ? k :  
             (uint8_t)(((uint16_t)k * (total_anchors - 1u)) / (nanchors - 1u));
         uint32_t anchor_hz = (uint32_t)((base_mHz + step_mHz * a / 2) / 1000ULL);
         DdsPlan cand = vfo_dds_find_nearest(anchor_hz);
@@ -664,7 +674,7 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
             if (seen_out[j] == c_out) { duplicate = true; break; }
         }
         if (duplicate) continue;
-        if (seen_count < 8u) seen_out[seen_count++] = c_out;  
+        if (seen_count < DDS_GRID_ANCHORS) seen_out[seen_count++] = c_out;
   
         // Худший step_dist по всем тонам при этом pll_out.  
         // Snap применяем ТО ЖЕ, что в таблице ниже — иначе worst_step  
@@ -803,11 +813,11 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
             dds_grid_cache_step[i] = dds_tone_step[i];
         }
     }
-#if DDS_GRID_TIMING
-    Serial.printf("[1T] grid_time_us=%lu cache=0 anchors=%u\n",
-                  (unsigned long)(time_us_32() - grid_t0),
-                  (unsigned)((2u * ntones < 8u) ? 2u * ntones : 8u));
-#endif  
+#if DDS_GRID_TIMING  
+    Serial.printf("[1T] grid_time_us=%lu cache=0 anchors=%u\n",  
+                  (unsigned long)(time_us_32() - grid_t0),  
+                  (unsigned)nanchors);  
+#endif
   
     // Применяем раскладку с параметрами тона 0 на пин из SET.TXT    
     // (21/23/24/25 — класс проверен при выборе топологии в setup())    
