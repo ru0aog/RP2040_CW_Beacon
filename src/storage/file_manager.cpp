@@ -74,9 +74,15 @@ static const FmFile s_files[FM_COUNT] = {
 // RAM: boot + dir + SET + TX + DEVICES (~19 КБ). FAT/README/SHEM/LOG — синтез.  
 static uint8_t  s_boot[FM_SECTOR_SIZE];  
 static uint8_t  s_dir[FM_SECTOR_SIZE];  
-static uint8_t  s_set[FM_SET_CLUSTERS * FM_SECTOR_SIZE];  
-static uint8_t  s_tx[FM_TX_CLUSTERS * FM_SECTOR_SIZE];  
-static uint8_t  s_devices[FM_DEVICES_CLUSTERS * FM_SECTOR_SIZE];  
+static uint8_t  s_set[FM_SET_CLUSTERS * FM_SECTOR_SIZE];
+static uint8_t  s_tx[FM_TX_CLUSTERS * FM_SECTOR_SIZE];
+static uint8_t  s_devices[FM_DEVICES_CLUSTERS * FM_SECTOR_SIZE];
+
+// Shadow-буфер: atomic-save редакторы пишут temp-файл в свободный пул,
+// а не в кластеры SET/TX. Копим записи пула сюда; при dir-записи, где
+// SET/TX получает чужой стартовый кластер, переносим в буфер файла.
+static uint8_t  s_shadow[FM_SET_CLUSTERS * FM_SECTOR_SIZE];
+static bool     s_shadow_valid = false;
   
 static Adafruit_USBD_MSC usb_msc;    
 static bool     s_ready = false;    
@@ -292,21 +298,37 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
       int8_t known = -1;    
       for (uint8_t f = 0; f < FM_COUNT; f++)    
         if (!memcmp(e, s_files[f].name83, 11)) { known = (int8_t)f; break; }    
-      if (known >= 0) {    
-        memcpy(e + 26, saved[known], 2);              // кластер — всегда наш    
-        if (known == FM_SET || known == FM_TX) {    
-          // Размер от хоста — он редактор; обрезать по резерву кластеров    
-          uint32_t hsz;    
-          memcpy(&hsz, e + 28, 4);    
-          if (hsz > s_files[known].max_size) {    
-            hsz = s_files[known].max_size;    
-            memcpy(e + 28, &hsz, 4);    
-          }    
-        } else {    
-          memcpy(e + 28, saved[known] + 2, 4);        // размер — наш (LOG/README/…)    
-        }    
-        continue;    
-      }    
+      if (known >= 0) {      
+        uint16_t hcl;  
+        memcpy(&hcl, e + 26, 2);                      // кластер от хоста (до подмены)  
+        memcpy(e + 26, saved[known], 2);              // кластер — всегда наш      
+        if (known == FM_SET || known == FM_TX) {      
+          // Размер от хоста — он редактор; обрезать по резерву кластеров      
+          uint32_t hsz;      
+          memcpy(&hsz, e + 28, 4);      
+          if (hsz > s_files[known].max_size) {      
+            hsz = s_files[known].max_size;      
+            memcpy(e + 28, &hsz, 4);      
+          }  
+          // Atomic-save: хост отдал файлу кластер из пула → данные лежат  
+          // в shadow, а не в s_set/s_tx. Переносим и штатно триггерим парсер.  
+          if (hcl != s_files[known].first_cluster && s_shadow_valid) {  
+            uint8_t* d = file_data_ptr((FmFileId)known);  
+            uint32_t n = (hsz < sizeof(s_shadow)) ? hsz : sizeof(s_shadow);  
+            memset(d, 0, s_files[known].clusters * FM_SECTOR_SIZE);  
+            memcpy(d, s_shadow, n);  
+            s_shadow_valid = false;  
+            last_msc_write_time = millis();  
+            pc_written_regions |= (uint8_t)(1u << known);  
+            pc_file_written = true;  
+            rt.last_tx_stop_reason = TX_STOP_CONFIG;  
+            if (rt.is_transmitting) beacon_set_state(ST_TX_STOP);  
+          }  
+        } else {      
+          memcpy(e + 28, saved[known] + 2, 4);        // размер — наш (LOG/README/…)      
+        }      
+        continue;      
+      }
       e[0] = 0xE5;                                    // чужая запись    
       // LFN-сироты перед ней (attr 0x0F) — иначе chkdsk "повреждённый    
       // длинный элемент папки" (как dir_fix_foreign в af_fm.cpp)    
@@ -340,7 +362,16 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
     if (f == FM_DEVICES) flash_store_request(FREQ_DEVICES);    
     return FM_SECTOR_SIZE;    
   }  
-  return FM_SECTOR_SIZE;                  // пул/зазоры — проглотить  
+  // Свободный пул: atomic-save редакторы пишут temp-файл сюда.  
+  // Копим в shadow — при dir-записи с чужим кластером перенесём в файл.  
+  if (lba >= FM_FREE_LBA) {  
+    uint32_t off = (lba - FM_FREE_LBA) * FM_SECTOR_SIZE;  
+    if (off < sizeof(s_shadow)) {  
+      memcpy(s_shadow + off, buffer, FM_SECTOR_SIZE);  
+      s_shadow_valid = true;  
+    }  
+  }  
+  return FM_SECTOR_SIZE;                  // зазоры — проглотить    
 }  
   
 static void msc_flush_cb(void) { }  
@@ -414,7 +445,11 @@ void fm_update() {
       s_media_changed = true;      
     }      
   }      
-    
+  
+  /*
+  // ОТКЛЮЧЕНО: переэнумерация при записи в лог убрана — новые записи  
+  // видны хосту только после перезагрузки платы.
+
   // Смена размера LOG.TXT → medium-changed:    
   if (s_media_changed && !pc_file_written &&    
       (uint32_t)(millis() - last_msc_write_time) > 2000) {        
@@ -423,7 +458,8 @@ void fm_update() {
     delay(50);                     // дать хосту успеть опросить      
     usb_msc.setUnitReady(true);    // READY → sense "medium changed"      
   }      
-    
+*/
+
   // Команда REENUM: полный detach/attach — сбрасывает кэш Windows,      
   // COM-порт падает на ~1 с. Та же защита от записи хоста.      
   if (s_reenum_pending && !pc_file_written &&        
@@ -445,4 +481,5 @@ void fm_update() {
   rt.config_pending = true;   // st_idle() → ST_CONFIG_UPDATE → st_config_update()  
                             // НЕ beacon_set_state() напрямую — иначе коммит  
                             // вырвет ST_TX_ACTIVE посреди посылки  
-}    
+}
+
