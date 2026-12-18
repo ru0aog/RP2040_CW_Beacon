@@ -19,7 +19,8 @@ static const uint32_t ALL_PINS_MASK = RGB_PINS_MASK | (1u << LED_PICO_PIN);
   
 static bool s_enabled = true;
 
-// TX-индикатор: пин из [PIN_LED]; 255 = не назначен.
+// TX-индикатор: пин из [PIN_LED]; -1 (255) = отключён.  
+// Независим от LED_ENABLE — глушится только своим параметром.
 // Пин может совпадать с LED_PICO_PIN — тогда он работает как TX-индикатор
 // (heartbeat-мигание GP25 всё равно закомментировано).
 static uint8_t  s_tx_pin = 255;
@@ -34,20 +35,20 @@ void led_tx_init(uint8_t pin) {
   gpio_set_dir(pin, GPIO_OUT);    
   sio_hw->gpio_clr = s_tx_mask;    
 }    
-    
-void led_tx(bool on) {    
-  if (!s_tx_mask || !s_enabled) return;    
-  if (on) sio_hw->gpio_set = s_tx_mask;    
-  else    sio_hw->gpio_clr = s_tx_mask;    
+
+void led_tx(bool on) {
+  if (!s_tx_mask) return;
+  if (on) sio_hw->gpio_set = s_tx_mask;
+  else    sio_hw->gpio_clr = s_tx_mask;
 }
 
 void led_set_enabled(bool on) {      
   s_enabled = on;      
-  if (!on) { led_off(); sio_hw->gpio_clr = (1u << LED_PICO_PIN); led_tx(false); }      
-}      
+  if (!on) { led_off(); sio_hw->gpio_clr = (1u << LED_PICO_PIN); }
+}
 bool led_enabled(void) { return s_enabled; }
-  
-// Тайминги WS2812B bit-bang (под ~133 МГц; при разгоне clk_sys пересчитать)  
+
+// Тайминги WS2812B bit-bang (под ~133 МГц; при разгоне clk_sys пересчитать)
 static void __time_critical_func(send_byte)(uint8_t v) {
   for (int i = 7; i >= 0; i--) {
     if ((v >> i) & 1) {
@@ -76,13 +77,14 @@ void __not_in_flash_func(led_set)(uint8_t r, uint8_t g, uint8_t b) {
   
 void __not_in_flash_func(led_off)(void) { led_set(0, 0, 0); }  
   
-void led_init(void) {      
-  gpio_init(LED_ZERO_PIN); gpio_set_dir(LED_ZERO_PIN, GPIO_OUT);    
-  gpio_init(LED_YD_PIN);   gpio_set_dir(LED_YD_PIN,   GPIO_OUT);    
-  gpio_init(LED_PICO_PIN); gpio_set_dir(LED_PICO_PIN, GPIO_OUT);    
-  sio_hw->gpio_clr = ALL_PINS_MASK;    
-  led_set(0, 0, 10);   // слабый синий — маркер старта (GP16 и GP23)    
-}      
+void led_init(void) {        
+  gpio_init(LED_ZERO_PIN); gpio_set_dir(LED_ZERO_PIN, GPIO_OUT);      
+  gpio_init(LED_YD_PIN);   gpio_set_dir(LED_YD_PIN,   GPIO_OUT);      
+  gpio_init(LED_PICO_PIN); gpio_set_dir(LED_PICO_PIN, GPIO_OUT);      
+  sio_hw->gpio_clr = ALL_PINS_MASK;      
+  if (s_enabled)  
+    led_set(0, 0, 10);   // слабый синий — маркер старта (GP16 и GP23)      
+}
   
 // ----------------------------------------------------------------------------  
 // Heartbeat: огибающая 0..50 по фазе 1 с; цвет — по состоянию маяка.  

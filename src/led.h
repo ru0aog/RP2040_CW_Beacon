@@ -16,12 +16,13 @@ void led_off(void);                             // погасить
 void led_set_enabled(bool on);                  // глушит heartbeat (SLEEP/USB)  
 bool led_enabled(void);
   
-// TX-индикатор на пине [PIN_LED] из SET.TXT:  
-//   CW   — зеркало ключа (мигает в такт посылкам)  
-//   RTTY — уровень MARK  
+// TX-индикатор на пине [PIN_LED] из SET.TXT:
+//   CW   — зеркало ключа (мигает в такт посылкам)
+//   RTTY — уровень MARK
 //   JTTY — вспышка на кадре  
-//   RSID/{CAR} — поднят на время сегмента («несущая есть»)  
-// LED_ENABLE=0 глушит и TX-пин.  
+//   RSID/{CAR} — поднят на время сегмента («несущая есть»)    
+// LED_ENABLE=0 глушит только RGB-heartbeat; TX-пин отключается  
+// через [PIN_LED]=-1.
 void led_tx_init(uint8_t pin);                  // пин на выход, опущен; 255 = off  
 void led_tx(bool on);                           // уровень TX-индикатора  
 

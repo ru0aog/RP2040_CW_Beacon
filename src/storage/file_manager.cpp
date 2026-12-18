@@ -322,7 +322,7 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
             pc_written_regions |= (uint8_t)(1u << known);  
             pc_file_written = true;  
             rt.last_tx_stop_reason = TX_STOP_CONFIG;  
-            if (rt.is_transmitting) beacon_set_state(ST_TX_STOP);  
+      if (rt.state == ST_TX_ACTIVE) beacon_set_state(ST_TX_STOP);
           }  
         } else {      
           memcpy(e + 28, saved[known] + 2, 4);        // размер — наш (LOG/README/…)      
@@ -357,7 +357,7 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
     if (f == FM_SET || f == FM_TX) {    
       pc_file_written = true;             // дебаунс → парсер + FREQ_CONFIG    
       rt.last_tx_stop_reason = TX_STOP_CONFIG;    
-      if (rt.is_transmitting) beacon_set_state(ST_TX_STOP);    
+      if (rt.state == ST_TX_ACTIVE) beacon_set_state(ST_TX_STOP);
     }    
     if (f == FM_DEVICES) flash_store_request(FREQ_DEVICES);    
     return FM_SECTOR_SIZE;    
@@ -478,8 +478,10 @@ void fm_update() {
   cfg_parse_set(s_set, fm_file_size(FM_SET), &hw_cfg);          
   cfg_parse_tx (s_tx,  fm_file_size(FM_TX),  &tx_cfg);          
   flash_store_request(FREQ_CONFIG);          
-  rt.config_pending = true;   // st_idle() → ST_CONFIG_UPDATE → st_config_update()  
-                            // НЕ beacon_set_state() напрямую — иначе коммит  
-                            // вырвет ST_TX_ACTIVE посреди посылки  
+  rt.config_pending = true;   // st_idle() → ST_CONFIG_UPDATE → st_config_update().  
+                            // Если запись пришла во время TX — write_cb уже  
+                            // вызвал beacon_set_state(ST_TX_STOP): посылка  
+                            // прерывается (TX_ABORT/TX_STOP_CONFIG), коммит  
+                            // выполняется после возврата автомата в idle.
 }
 
