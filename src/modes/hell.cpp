@@ -24,7 +24,7 @@
 #define HELL_COLS       7          // столбцов в глифе  
 #define HELL_ROWS       14         // пикселей в столбце  
 #define HELL_PIX_GLYPH  (HELL_COLS * HELL_ROWS)          // 98  
-#define HELL_GAP_PIX    7          // межсимвольный зазор: полстолбца тишины между глифами (было 14)
+#define HELL_GAP_PIX    0          // межсимвольный зазор: полстолбца тишины между глифами (было 14)
 #define HELL_LEAD_PIX   (2 * HELL_PIX_GLYPH)  // стартовая тишина ~2 глифа  
 #define HELL_TAIL_PIX   HELL_PIX_GLYPH        // хвост ~1 глиф  
 #define HELL_MAX_PIXELS (HELL_MAX_MSG * (HELL_PIX_GLYPH + HELL_GAP_PIX) + \
@@ -327,7 +327,8 @@ static bool hell_service(void) {
     uint64_t now = time_us_64();  
     if (now < s_t0) return true;  
   
-    uint32_t pos = (uint32_t)((now - s_t0) / HELL_PIXEL_US);  
+    //uint32_t pos = (uint32_t)((now - s_t0) / HELL_PIXEL_US);
+    uint32_t pos = (uint32_t)(((now - s_t0) * 245ULL) / 1000000ULL);
     if (pos >= s_total) {  
         s_finished = true;  
         if (s_key_state) { vfo_key(false); s_key_state = false; }  
