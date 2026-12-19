@@ -415,8 +415,8 @@ static float pdds_frac_spur_level_db(uint16_t pio_int, uint8_t pio_frac) {
   
 static PddsToneParams pdds_calc_params_mhz(uint64_t clk_sys_hz,  
                                            uint64_t mhz_target) {  
-    if (mhz_target < 100000000ULL)   mhz_target = 100000000ULL;  
-    if (mhz_target > 40000000000ULL) mhz_target = 40000000000ULL;  
+    if (mhz_target < 100000ULL)   mhz_target = 100000ULL;  
+    if (mhz_target > 94500000000ULL) mhz_target = 94500000000ULL;  
   
     uint64_t vfo_denom = mhz_target * 2ULL;  
   
@@ -565,8 +565,8 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
     PddsPllConfig best_pll = { 133, 6, 2, 133000000ULL,  
                                (uint32_t)VREG_VOLTAGE_DEFAULT, false, 1 };  
   
-    if (target_mhz < 100000000ULL)    target_mhz = 100000000ULL;  
-    if (target_mhz > 40000000000ULL)  target_mhz = 40000000000ULL;  
+    if (target_mhz < 100000ULL)    target_mhz = 100000ULL;  
+    if (target_mhz > 94500000000ULL)  target_mhz = 94500000000ULL;  
   
     const uint64_t min_allowed_clk = PDDS_CLK_SYS_MIN_HZ;  
     const uint64_t max_allowed_clk = clk_limit;  
