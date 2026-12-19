@@ -1027,23 +1027,28 @@ static bool pdds_eng_init(void) {
     return true;   // PIO/спинлок лениво поднимаются в prepare_grid  
 }  
   
-static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones) {  
+static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
+                                  bool allow_snap) {
     uint32_t base_hz = (uint32_t)(base_mHz / 1000ULL);  
     double step_hz   = (double)step_mHz / 1000.0;  
   
     // Кэш сеток: секвенсор вызывает prepare_grid на каждый сегмент
-    static uint64_t c_base = 0, c_step = 0, c_clk = 0;  
+    static uint64_t c_base = 0, c_step = 0, c_clk = 0;    
     static uint8_t  c_nt   = 0xFF;  
-    bool ok = true;  
-    // c_clk: boost_exit возвращает pll_sys на номинал
-    if (!(pdds_inited && c_base == base_mHz && c_step == step_mHz &&  
-          c_nt == ntones && c_clk == pdds_current_clk_sys_hz)) {  
-        ok = vfo_pdds_init(base_hz, step_hz,  
-                           ntones == 1 && hw_cfg.pdds_clean_snap);
-        if (ok) { c_base = base_mHz; c_step = step_mHz; c_nt = ntones;  
-                  c_clk = pdds_current_clk_sys_hz; }
-        } else {  
-            vfo_pdds_set_tone_instant(0);  
+    static bool     c_snap = false;  
+    bool ok = true;    
+    // c_clk: boost_exit возвращает pll_sys на номинал;  
+    // c_snap: CAR-сегмент (allow_snap=false) не должен попадать  
+    // на кэш-хит от snap'нутой сетки — иначе несущая уедет на узел.  
+    if (!(pdds_inited && c_base == base_mHz && c_step == step_mHz &&    
+          c_nt == ntones && c_clk == pdds_current_clk_sys_hz &&  
+          c_snap == allow_snap)) {    
+        ok = vfo_pdds_init(base_hz, step_hz,    
+                           ntones == 1 && allow_snap && hw_cfg.pdds_clean_snap);  
+        if (ok) { c_base = base_mHz; c_step = step_mHz; c_nt = ntones;    
+                  c_clk = pdds_current_clk_sys_hz; c_snap = allow_snap; }  
+        } else {    
+            vfo_pdds_set_tone_instant(0);    
     }
     Serial.printf("[PDDS] init: pin=%d base=%lu step=%lu inited=%u clk_sys=%llu\n",    
                   (int)hw_cfg.pin_freq_out,  

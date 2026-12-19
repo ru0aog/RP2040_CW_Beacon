@@ -70,7 +70,8 @@ static bool si_init(void) {
   return true;    
 }    
   
-static bool si_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones) {  
+static bool si_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
+                            bool /*allow_snap*/) {
   if (!s_initialized || ntones > 8) return false;  
   
   for (uint8_t i = 0; i < ntones; i++)  

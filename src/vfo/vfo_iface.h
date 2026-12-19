@@ -28,7 +28,10 @@ struct VfoEngine {
   // DDS: строит таблицу тюнинг-слов. Si5351: проверяет достижимость  
   // всех частот и предвычисляет параметры multisynth.  
   // false — сетка недостижима, передача не начинается.  
-  bool (*prepare_grid)(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones);  
+  // allow_snap — разрешить притяжку к чистому узлу (PDDS). false для  
+  // сегментов, где частота обязана быть точной (несущая CAR на марке).  
+  bool (*prepare_grid)(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
+                       bool allow_snap);
   
   // Запуск генерации (несущая = тон 0). false — старт не удался.  
   bool (*start)(void);  

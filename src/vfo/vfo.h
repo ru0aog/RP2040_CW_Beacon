@@ -31,7 +31,8 @@ extern DdsTopology active_topology;
 uint8_t vfo_init(void);  
   
 // Подготовка сетки тонов на активном бэкенде (мГц).  
-bool vfo_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones);  
+bool vfo_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
+                      bool allow_snap = true);
   
 // Ключ передатчика: true = излучаем (тон 0), false = тишина.  
 bool vfo_key(bool on);  

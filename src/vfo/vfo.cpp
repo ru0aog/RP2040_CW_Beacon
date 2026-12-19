@@ -80,12 +80,10 @@ uint8_t vfo_init() {
 }  
   
 // ----------------------------------------------------------------------------  
-bool vfo_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones) {        
-  if (!s_eng) { Serial.println(F("[VFO] grid: no engine")); return false; }        
-    
-  // Мультитон (ntones>1) поддерживается обоими DDS-движками:    
-  // dds_eng_prepare_grid (clk_gpout) и pdds_eng_prepare_grid (PIO).
-  bool ok = s_eng->prepare_grid(base_mHz, step_mHz, ntones);      
+bool vfo_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
+                      bool allow_snap) {  
+  if (!s_eng) { Serial.println(F("[VFO] grid: no engine")); return false; }  
+  bool ok = s_eng->prepare_grid(base_mHz, step_mHz, ntones, allow_snap);
   Serial.printf("[VFO] grid: backend=%u ok=%u\n", s_active, (unsigned)ok);      
   return ok;      
 }        

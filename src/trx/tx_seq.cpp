@@ -271,8 +271,11 @@ static bool seg_begin(uint8_t i) {
         const ModeDesc* td = tm->desc();  
         if (td) car_off = -td->base_offset_mHz;  
       }  
-      if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + car_off, 0, 1))  
-        return false;  
+      // allow_snap=false: несущая обязана остаться точно на марке —  
+      // snap утащил бы её на ближайший чистый узел (наблюдалось -245 Гц).  
+      if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + car_off, 0, 1,  
+                            false))  
+        return false;
       s_seg_end_us = (int64_t)time_us_64() + (int64_t)sg->arg * 1000000LL;  
       led_tx(true);                    // несущая есть    
       return true;  

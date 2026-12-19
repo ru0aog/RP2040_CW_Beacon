@@ -629,7 +629,8 @@ static bool dds_eng_init(void) {
     return vfo_dds_inited();  
 }  
   
-static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones) {  
+static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
+                                 bool /*allow_snap*/) {
     if (ntones == 0 || ntones > DDS_MAX_TONES) return false;  
     uint32_t base_hz = (uint32_t)(base_mHz / 1000ULL);
     uint64_t xosc = (uint64_t)calibrated_xosc_hz();
