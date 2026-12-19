@@ -37,7 +37,8 @@ struct HwConfig {
   int32_t xosc_corr_ppb;      // коррекция кварца, ppb     [XOSC_PPB]  
   uint8_t clim_sample_min;    // интервал климат-замера    [CLIM_SAMPLE_MIN]  
   uint8_t log_format;         // формат LOG.TXT: 0=CSV, 1=таблица [LOG_FORMAT]  
-  int16_t report_thr_x10;     // порог эпизодов авто-отчёта, x10 °C [REPORT_THR]  
+  int16_t report_thr_x10;     // порог эпизодов авто-отчёта, x10 °C [REPORT_THR]
+  bool    pdds_clean_snap;    // притяжка CW к чистым узлам [PDDS_CLEAN_SNAP]
 };  
   
 // ----------------------------------------------------------------------------  

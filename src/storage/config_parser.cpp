@@ -103,6 +103,7 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->clim_sample_min = 10;  
   hw->log_format      = 0;          // CSV    
   hw->report_thr_x10  = 0;          // 0.0 °C — порог эпизодов авто-отчёта    
+  hw->pdds_clean_snap = true;       // притяжка CW к чистым узлам включена
 
   tx->callsign     = "NOCALL";    
   tx->qth          = "XX00XX";    
@@ -161,7 +162,9 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
     hw->log_format = (uint8_t)constrain(s.toInt(), 0, 1);   // 0=CSV 1=таблица    
   if (find_tag(t, len, "REPORT_THR", &s))    
     hw->report_thr_x10 = (int16_t)constrain(s.toInt(), -500, 500); // x10 °C    
-    
+  if (find_tag(t, len, "PDDS_CLEAN_SNAP", &s))  
+    hw->pdds_clean_snap = (s.toInt() != 0);   // 1=притяжка CW к чистым узлам
+
   return true;    
 }  
   
@@ -260,7 +263,11 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     ";[XOSC_PPB] — коррекция кварца, ppb: +N = кварц быстрее 12 МГц на N ppb\r\n"  
     ";   (положительное значение понижает выходную частоту)\r\n"
     "[XOSC_PPB]=28200\r\n"  
-    "[LOG_FORMAT]=0\r\n");          // 0=CSV, 1=таблица  
+    "[LOG_FORMAT]=0\r\n"          // 0=CSV, 1=таблица  
+    ";[PDDS_CLEAN_SNAP] — притяжка CW к чистым узлам (статический тон без дизера):\r\n"  
+    ";   1 = snap на узел в ±100 Гц (уход от точной частоты);\r\n"  
+    ";   0 = всегда точная частота с дизером (для координированных частот)\r\n"  
+    "[PDDS_CLEAN_SNAP]=1\r\n"); 
 }  
   
 void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {    
