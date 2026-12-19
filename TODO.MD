@@ -36,7 +36,20 @@
      декодирует маркер.  
 - [x] cfg_defaults до cfg_parse_set во всех точках загрузки конфига  
      (fm_load_files, fm_update, st_config_update) — BUGS #37.  
-  
+- [x] Мода WHELL (waterfall text): 14 тонов × 50 Гц, эталонный шрифт  
+     fldigi feldhell_12 (row-major), кириллица UTF-8 по Unicode CP,  
+     флаги ориентации FLIP_COL/FLIP_ROW/FLIP_TONE/DIR. Проверена  
+     на водопаде до 94.5 МГц.  
+- [x] Мода HELL (Feld Hell): эталонный шрифт feldhell_12, 122.5 бод  
+     (полупиксель 4.08 мс, 49 интервалов/символ), кириллица UTF-8.  
+     Декодируется fldigi — проверено на стенде.  
+- [x] PDDS: дизер отключён на чистых узлах (frac=0 → dmask=0) —  
+     убрана юбка ±3 LSB на CW/HELL.  
+- [x] PDDS: потолок частоты поднят 40 → 94.5 МГц (кламп в  
+     pdds_calc_params_mhz и солвере).  
+- [x] {CAR} в CW-задачах садится на snap'нутый чистый узел  
+     (allow_snap = car_off==0); для RTTY марк остаётся точным.  
+
 ## Открытые задачи  
   
 ### Надёжность  
