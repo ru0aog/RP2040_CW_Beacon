@@ -39,6 +39,7 @@ struct HwConfig {
   uint8_t log_format;         // формат LOG.TXT: 0=CSV, 1=таблица [LOG_FORMAT]  
   int16_t report_thr_x10;     // порог эпизодов авто-отчёта, x10 °C [REPORT_THR]
   bool    pdds_clean_snap;    // притяжка CW к чистым узлам [PDDS_CLEAN_SNAP]
+  uint16_t pdds_snap_range_hz; // поле захвата притяжки, Гц [PDDS_SNAP_RANGE]
 };  
   
 // ----------------------------------------------------------------------------  

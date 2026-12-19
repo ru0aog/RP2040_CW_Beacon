@@ -726,7 +726,15 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
 
     // Snap на чистый узел — ДО fallback n_arbit==0: на ВЧ gate-фильтр  
     // обнуляет арбитражную сетку, и ранний return обрезал бы snap  
-    if (allow_clean_snap && clean_found && clean_err <= PDDS_CLEAN_SNAP_HZ) {  
+    // if (allow_clean_snap && clean_found && clean_err <= PDDS_CLEAN_SNAP_HZ) {  
+    /*
+    const uint64_t snap_range =  
+        (uint64_t)constrain((int)hw_cfg.pdds_snap_range_hz, 0, 5000);
+    if (allow_clean_snap && clean_found &&  
+        clean_err <= hw_cfg.pdds_snap_range_hz) {
+    */
+    if (allow_clean_snap && clean_found && clean_err <= 100ULL) {
+
         if (hw_cfg.debug_flag)  
             Serial.printf("[PDDS] clean-snap: clk=%llu -> f=%llu err=%llu Hz\n",  
                           (unsigned long long)clean_pll.clk_sys_hz,  
@@ -1040,7 +1048,9 @@ static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t 
         ok = vfo_pdds_init(base_hz, step_hz,  
                            ntones == 1 && hw_cfg.pdds_clean_snap);
         if (ok) { c_base = base_mHz; c_step = step_mHz; c_nt = ntones;  
-                  c_clk = pdds_current_clk_sys_hz; }  
+                  c_clk = pdds_current_clk_sys_hz; }
+        } else {  
+            vfo_pdds_set_tone_instant(0);  
     }
     Serial.printf("[PDDS] init: pin=%d base=%lu step=%lu inited=%u clk_sys=%llu\n",    
                   (int)hw_cfg.pin_freq_out,  
@@ -1049,10 +1059,11 @@ static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t 
                   (unsigned long long)pdds_current_clk_sys_hz);
     for (uint8_t i = 0; i < ntones && i < PDDS_TONES_COUNT; i++) {      
         const PddsToneParams& t = pdds_tones[i];      
-        Serial.printf("[PDDS] tone%u: int=%u frac=%u step=%lu swing=%lu Hz/frac\n",      
-                      i, (unsigned)t.pio_int, (unsigned)t.pio_frac,      
-                      (unsigned long)t.dds_step,      
-                      (unsigned long)pdds_dither_swing_hz(i));      
+        Serial.printf("[PDDS] tone%u: int=%u frac=%u step=%lu dmask=%lu swing=%lu Hz/frac\n",  
+                      i, (unsigned)t.pio_int, (unsigned)t.pio_frac,  
+                      (unsigned long)t.dds_step,  
+                      (unsigned long)pdds_frac_dither_mask,  
+                      (unsigned long)pdds_dither_swing_hz(i));
     }      
     // Фактическая несущая tone0: при clean-snap отличается от запрошенной      
     // (f_out = clk/(2·int_d) точно, без усечения до целых Гц).      
