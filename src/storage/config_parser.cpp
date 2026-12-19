@@ -178,7 +178,7 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
 // ----------------------------------------------------------------------------  
 // Парсер TX.TXT  
 // Формат задачи: [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ,ЧАСТОТА[,ПАРАМ[,БОД[,РАЗНОС]]]      
-//   МОДА      — CW | JTTY | RTTY | RSID      
+//   МОДА      — CW | JTTY | RTTY | RSID | HELL
 //   ПАРАМ     — опционально: CW — WPM; RSID — код моды (напр. 39 = RTTY-45)      
 //   БОД       — только RTTY: скорость в бодах (45, 45.45, 50); 0/пропуск = 45.45  
 //   РАЗНОС    — только RTTY: Гц со знаком; <0 = инверсия; 0/пропуск = 170
@@ -215,11 +215,12 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     TaskItem* it = &tx->tasks[i];      
       
     // Мода по имени; OFF/неизвестная — задача пропускается (active остаётся 0)      
-    if      (f[0].equalsIgnoreCase("CW"))   it->mode = MODE_CW;   
-    else if (f[0].equalsIgnoreCase("JTTY")) it->mode = MODE_JTTY;      
-    else if (f[0].equalsIgnoreCase("RTTY")) it->mode = MODE_RTTY;      
-    else if (f[0].equalsIgnoreCase("RSID")) it->mode = MODE_RSID;      
-    else continue;      
+    if      (f[0].equalsIgnoreCase("CW"))   it->mode = MODE_CW;
+    else if (f[0].equalsIgnoreCase("JTTY")) it->mode = MODE_JTTY;
+    else if (f[0].equalsIgnoreCase("RTTY")) it->mode = MODE_RTTY;
+    else if (f[0].equalsIgnoreCase("RSID")) it->mode = MODE_RSID;
+    else if (f[0].equalsIgnoreCase("HELL")) it->mode = MODE_HELL;
+    else continue;
       
     it->active = true;   // только после успешного разбора моды
     
@@ -309,13 +310,14 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
   *out_len = put_str(buf,    
     "; Расписание передач\r\n"    
     "; [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ,ЧАСТОТА_ГЦ[,ПАРАМ]\r\n"        
-    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | OFF\r\n"  
+    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | HELL | OFF\r\n"
     "; ИНТЕРВАЛ: минуты — сетка от СТАРТ (ленивый маяк);\r\n"  
     ";           Sxx — пауза xx сек от конца предыдущей TX (активный маяк)\r\n"  
     "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"    
     ";          [TASK_01]=JTTY,DAILY,00:00,23:59,S300,3600000\r\n"    
     "; RTTY: +БОД,РАЗНОС — [TASK_02]=RTTY,DAILY,00:00,23:59,S300,14080000,0,45.45,-170\r\n"  
     ";   БОД: 45, 45.45, 50... (0 = 45.45); РАЗНОС: Гц, <0 = инверсия (0 = 170)\r\n"
+    "; HELL: Feld Hell 122.5 бод, только латиница/цифры, текст <= 256 симв.\r\n"
     "; OFF в поле МОДА — задача выключена (парсер пропускает)\r\n"    
     "; [MSG] — шаблон текста передачи, макросы:\r\n"      
     ";   {CALL} {LOC} {FREQ} {MODE} {WPM} {SEQ} {TIME} {DATE} {UP} {TEMP}\r\n"      
@@ -329,7 +331,7 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
   
 void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {      
   static const char kReadme[] =        
-    "=========== Мультимодовый маяк CW/RTTY/JTTY ================\r\n"
+    "========= Мультимодовый маяк CW/RTTY/JTTY/HELL ============\r\n"
     "Автономный КВ/УКВ-маяк: ВЧ-сигнал генерируется прямо\r\n"  
     "на выводе RP2040, без внешнего синтезатора.\r\n"  
     "\r\n"  
@@ -340,8 +342,9 @@ void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {
     "LOG.TXT  — журнал событий маяка\r\n"   
     "SHEM.GIF — схема подключения\r\n"      
     "\r\n"      
-    "Моды: CW (5-40 WPM), RTTY 45.45 бод/170 Гц, JTTY.\r\n"  
-    "Кириллица UTF-8 поддерживается во всех модах.\r\n"  
+    "Моды: CW (5-40 WPM), RTTY 45.45 бод/170 Гц, JTTY,\r\n"  
+    "HELL (Feld Hell 122.5 бод, только латиница).\r\n"  
+    "Кириллица UTF-8 поддерживается в CW/RTTY/JTTY.\r\n"
     "Макросы [MSG]: {CALL} {LOC} {FREQ} {MODE} {WPM} {SEQ}\r\n"  
     "{TIME} {DATE} {UP} {TEMP}; секвенсор: {CAR=с}\r\n"  
     "{PAUSE=с} {REP=N}; {RSID} — experimental.\r\n"  

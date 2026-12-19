@@ -12,6 +12,7 @@
 #include "../modes/rtty.h"
 #include "../modes/jtty.h"
 #include "../modes/rsid.h"
+#include "../modes/hell.h"         // hell_load_message — Feld Hell
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
 
 // ----------------------------------------------------------------------------  
@@ -74,7 +75,8 @@ void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_i
 static uint8_t rsid_code_for_mode(uint8_t mode_id) {  
   switch (mode_id) {  
     case MODE_RTTY: return RSID_RTTY_45;   // 39  
-    case MODE_CW:   return RSID_CW;        // 26  
+    case MODE_CW:   return RSID_CW;        // 26
+    case MODE_HELL: return RSID_FELD_HELL; // 104
     // case MODE_JTTY:  return <код JTTY>;  
     default:        return 0;  
   }  
@@ -247,7 +249,8 @@ static bool seg_begin(uint8_t i) {
           rtty_set_params(s_rtty_baud_x100, s_rtty_shift_hz);  
           ok = rtty_load_message(buf, rtty_is_inverted());  
           break;    
-        case MODE_JTTY: ok = jtty_load_message(buf);        break;    
+        case MODE_JTTY: ok = jtty_load_message(buf);        break;
+        case MODE_HELL: ok = hell_load_message(buf);        break;
         default: break;    
       }
       if (!ok) {  

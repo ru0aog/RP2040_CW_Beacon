@@ -81,7 +81,9 @@ static void cmd_help() {
   Serial.println(F("RTTYLOOP <freq_hz> [INV] <текст> — RTTY-45 по кольцу до TXSTOP"));  
   Serial.println(F("RSIDTX <freq_hz> <код> — RSID-маркер (RTTY-45 = 39)"));  
   Serial.println(F("CWTX <freq_hz> [WPM] <текст> — CW-посылка (A1A)"));  
-  Serial.println(F("CWLOOP <freq_hz> [WPM] <текст> — CW по кольцу до TXSTOP"));  
+  Serial.println(F("CWLOOP <freq_hz> [WPM] <текст> — CW по кольцу до TXSTOP"));
+  Serial.println(F("HELLTX <freq_hz> <текст> — Feld Hell посылка (122.5 бод)"));    
+  Serial.println(F("HELLLOOP <freq_hz> <текст> — Feld Hell по кольцу до TXSTOP"));
   Serial.println(F("CARRIER <clk> <freq_hz> | CARRIER OFF — тестовая несущая (Si5351)"));  
 }  
   
@@ -201,7 +203,8 @@ static const char* sched_mode_name(uint8_t m) {
     case MODE_JTTY: return "JTTY";    
     case MODE_RTTY: return "RTTY";    
     case MODE_RSID: return "RSID";    
-    case MODE_CW:   return "CW";    
+    case MODE_CW:   return "CW";
+    case MODE_HELL: return "HELL";
     default:        return "?";    
   }    
 }    
@@ -498,14 +501,71 @@ static void cmd_cwloop(const char* args) {
   g_tx_freq_override = (uint32_t)f;    
   g_tx_mode_override = MODE_CW;    
   txloop_set(true);    
-  Serial.printf("TX: CW loop -> ST_TX_PREPARE f=%lu Hz wpm=%u text='%s' (TXSTOP для остановки)\n",    
-                f, (unsigned)g_cw_wpm, g_tx_text);    
-  beacon_set_state(ST_TX_PREPARE);    
-}    
-
-// ----------------------------------------------------------------------------  
-// Диспетчер  
-// ----------------------------------------------------------------------------  
+  Serial.printf("TX: CW loop -> ST_TX_PREPARE f=%lu Hz wpm=%u text='%s' (TXSTOP для остановки)\n",      
+                f, (unsigned)g_cw_wpm, g_tx_text);      
+  beacon_set_state(ST_TX_PREPARE);      
+}      
+  
+// HELLTX <freq_hz> <текст> — одна посылка Feld Hell (122.5 бод, растр 7x14)  
+// Только латиница/цифры/знаки из таблицы Feld Hell; текст <= 256 симв.  
+// Пример: HELLTX 14097000 HELLO WORLD  
+static void cmd_helltx(const char* args) {      
+  if (rt.state != ST_IDLE) {      
+    Serial.println(F("HELLTX: автомат занят"));      
+    return;      
+  }      
+  unsigned long f = 0;      
+  int n = sscanf(args, "%lu", &f);      
+  if (n != 1 || f < 8000UL || f > 256000000UL) {      
+    Serial.println(F("Формат: HELLTX <freq_hz> <текст>"));      
+    return;      
+  }      
+  while (*args && *args != ' ') args++;      
+  while (*args == ' ') args++;      
+  if (!*args) {      
+    Serial.println(F("HELLTX: пустой текст"));      
+    return;      
+  }      
+  strncpy(g_tx_text, args, sizeof(g_tx_text) - 1);      
+  g_tx_text[sizeof(g_tx_text) - 1] = 0;      
+  g_tx_freq_override = (uint32_t)f;      
+  g_tx_mode_override = MODE_HELL;      
+  Serial.printf("TX: HELL -> ST_TX_PREPARE f=%lu Hz text='%s'\n",      
+                f, g_tx_text);      
+  beacon_set_state(ST_TX_PREPARE);      
+}      
+  
+// HELLLOOP <freq_hz> <текст> — Feld Hell по кольцу до TXSTOP      
+static void cmd_hellloop(const char* args) {      
+  if (rt.state != ST_IDLE) {      
+    Serial.println(F("HELLLOOP: автомат занят"));      
+    return;      
+  }      
+  unsigned long f = 0;      
+  int n = sscanf(args, "%lu", &f);      
+  if (n != 1 || f < 8000UL || f > 256000000UL) {      
+    Serial.println(F("Формат: HELLLOOP <freq_hz> <текст>"));      
+    return;      
+  }      
+  while (*args && *args != ' ') args++;      
+  while (*args == ' ') args++;      
+  if (!*args) {      
+    Serial.println(F("HELLLOOP: пустой текст"));      
+    return;      
+  }      
+  strncpy(g_tx_text, args, sizeof(g_tx_text) - 1);      
+  g_tx_text[sizeof(g_tx_text) - 1] = 0;      
+  g_tx_freq_override = (uint32_t)f;      
+  g_tx_mode_override = MODE_HELL;      
+  txloop_set(true);      
+  Serial.printf("TX: HELL loop -> ST_TX_PREPARE f=%lu Hz text='%s' (TXSTOP для остановки)\n",      
+                f, g_tx_text);      
+  beacon_set_state(ST_TX_PREPARE);      
+}      
+  
+// ----------------------------------------------------------------------------    
+// Диспетчер    
+// ----------------------------------------------------------------------------    
 
 static void cmd_logtest(const char* arg);   // определена ниже   
   
@@ -746,11 +806,19 @@ static void serial_cmd_exec(char* cmd) {
             const char* a = cmd + 6;    
             while (*a == ' ') a++;    
             cmd_cwloop(a); }    
-  else if (!strncmp(cmd, "CWTX", 4)) {    
-            const char* a = cmd + 4;    
-            while (*a == ' ') a++;    
-            cmd_cwtx(a); }    
-  else if (!strcmp(cmd, "TXSTOP"))  cmd_txstop();      
+  else if (!strncmp(cmd, "CWTX", 4)) {      
+            const char* a = cmd + 4;      
+            while (*a == ' ') a++;      
+            cmd_cwtx(a); }      
+  else if (!strncmp(cmd, "HELLLOOP", 8)) {      
+            const char* a = cmd + 8;      
+            while (*a == ' ') a++;      
+            cmd_hellloop(a); }      
+  else if (!strncmp(cmd, "HELLTX", 6)) {      
+            const char* a = cmd + 6;      
+            while (*a == ' ') a++;      
+            cmd_helltx(a); }      
+  else if (!strcmp(cmd, "TXSTOP"))  cmd_txstop();
   else if (!strncmp(cmd, "SETTIME", 7)) {      
             // пропускаем "SETTIME" и пробелы перед аргументами      
             const char* a = cmd + 7;      

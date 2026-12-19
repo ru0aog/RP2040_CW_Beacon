@@ -57,14 +57,14 @@ static void tpl_emit(TplW* w, uint8_t mid, const TxTplCtx* ctx) {
     case M_CALL: tw_puts(w, tx_cfg.callsign.c_str()); break;  
     case M_LOC:  tw_puts(w, tx_cfg.qth.c_str());      break;  
     case M_FREQ: tw_u32(w, ctx->freq_hz);             break;  
-    case M_MODE: {  
-      const Mode* m = mode_by_id(ctx->mode_id);  
-      // имён у Mode нет — короткие литералы по id  
-      static const char* const mn[] = {"JTTY","RTTY","RSID","CW"};  
-      tw_puts(w, (ctx->mode_id < MODE_COUNT) ? mn[ctx->mode_id] : "?");  
-      (void)m;  
-      break;  
-    }  
+    case M_MODE: {    
+      const Mode* m = mode_by_id(ctx->mode_id);    
+      // имён у Mode нет — короткие литералы по id (порядок = enum ModeId)    
+      static const char* const mn[] = {"JTTY","RTTY","RSID","CW","SEQ","HELL"};    
+      tw_puts(w, (ctx->mode_id < MODE_COUNT) ? mn[ctx->mode_id] : "?");    
+      (void)m;    
+      break;    
+    }
     case M_WPM:  tw_u32(w, ctx->wpm);                 break;  
     case M_SEQ:  tw_u32(w, g_tx_seq + 1);             break; // номер ЭТОЙ передачи  
     case M_UP:   tw_u32(w, millis() / 1000);          break;  

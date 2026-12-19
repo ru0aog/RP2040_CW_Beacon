@@ -12,6 +12,7 @@ const Mode* mode_by_id(uint8_t id) {
     case MODE_RTTY: return mode_rtty();
     case MODE_RSID: return mode_rsid();
     case MODE_SEQ:  return mode_seq();
+    case MODE_HELL: return mode_hell();
     default:        return nullptr;
   }    
 }    

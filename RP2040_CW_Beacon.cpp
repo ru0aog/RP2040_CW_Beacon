@@ -26,6 +26,7 @@
 #include "src/modes/jtty.h"
 #include "src/modes/rtty.h"        // rtty_load_message  
 #include "src/modes/rsid.h"        // rsid_load_code 
+#include "src/modes/hell.h"        // hell_load_message — Feld Hell
 #include "src/storage/flash_store.h"  
 #include "src/storage/file_manager.h"  
 #include "src/storage/config_parser.h"
@@ -264,6 +265,7 @@ static void st_tx_prepare() {
                           g_rtty_invert || rtty_is_inverted()); break;
       // Код RSID: из задачи (t->param) или из RSIDTX <код> (g_rsid_code)  
       case MODE_RSID: load_ok = rsid_load_code(t->active ? t->param : g_rsid_code); break;
+      case MODE_HELL: load_ok = hell_load_message(msg); break;
       case MODE_JTTY:  
       default:        load_ok = jtty_load_message(msg); break;  
     }  
