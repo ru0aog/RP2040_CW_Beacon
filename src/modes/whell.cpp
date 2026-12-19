@@ -210,7 +210,7 @@ static uint16_t whell_encode(const char* msg, uint8_t* tones, uint16_t buf_size)
 #else    
                 tones[n++] = black ? (uint8_t)(WHELL_ROWS - row) : 0;   // row 0 → тон 13 (верх)    
 #endif    
-            }        
+            }
         }  
 
         for (uint8_t i = 0; i < WHELL_GAP_PIX; i++) tones[n++] = 0;    
