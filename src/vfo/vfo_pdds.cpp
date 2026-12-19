@@ -898,12 +898,16 @@ void __not_in_flash_func(vfo_pdds_set_tone_instant)(uint8_t tone_index) {
     if (pdds_narrowband_mode || pdds_step == 0u) {  
         // clean-узел (step=0): RPDF тоже глушим
         pdds_frac_dither_mask = 0x00u;  
-    } else if (pdds_target_pio_int >= 38) {    
-        pdds_frac_dither_mask = 0x03u;    
-    } else if (pdds_target_pio_int >= 19) {    
-        pdds_frac_dither_mask = 0x01u;    
-    } else {    
-        pdds_frac_dither_mask = 0x00u;    
+    } else if (pdds_target_pio_frac == 0) {  
+        // frac=0: точная подстройка идёт через dds_step, дизер frac  
+        // только гуляет несущую на ±(mask × swing) — грязный сигнал.  
+        pdds_frac_dither_mask = 0x00u;  
+    } else if (pdds_target_pio_int >= 38) {      
+        pdds_frac_dither_mask = 0x03u;      
+    } else if (pdds_target_pio_int >= 19) {      
+        pdds_frac_dither_mask = 0x01u;      
+    } else {      
+        pdds_frac_dither_mask = 0x00u;      
     }
   
     pdds_tone_changed = true;  
