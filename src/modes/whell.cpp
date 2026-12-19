@@ -21,13 +21,15 @@
 // ----------------------------------------------------------------------------  
 #define WHELL_ROWS        14     // строк глифа = тонов сетки  
 #define WHELL_COLS         7     // столбцов глифа  
-#define WHELL_STEP_HZ    200     // шаг между строками, Гц (дизер swing ~1 кГц!)  
-#define WHELL_PIXEL_MS   300     // длительность пикселя, мс (~30 с/символ)  
+#define WHELL_STEP_HZ    120     // шаг между строками, Гц (полоса глифа ~1.6 кГц;    
+                                 // подбирается под масштаб водопада)    
+#define WHELL_PIXEL_MS   100     // длительность пикселя, мс (столбец = 1.4 с,    
+                                 // глиф ~11 с; 300 мс даёт сильный наклон)    
 #define WHELL_MAX_MSG     64     // 64 симв ≈ 35 мин непрерывной передачи  
 #define WHELL_PIX_GLYPH  (WHELL_ROWS * WHELL_COLS)   // 98 пикселей на глиф  
 #define WHELL_GAP_PIX    WHELL_ROWS                  // пустой столбец между глифами  
-#define WHELL_LEAD_PIX   (2 * WHELL_PIX_GLYPH)       // стартовая пауза  
-#define WHELL_TAIL_PIX   (2 * WHELL_PIX_GLYPH)       // хвост  
+#define WHELL_LEAD_PIX   WHELL_ROWS                  // стартовая пауза ~4 с    
+#define WHELL_TAIL_PIX   WHELL_ROWS                  // хвост ~4 с    
 #define WHELL_MAX_PIXELS (WHELL_MAX_MSG * (WHELL_PIX_GLYPH + WHELL_GAP_PIX) \
                           + WHELL_LEAD_PIX + WHELL_TAIL_PIX)  
   
@@ -124,10 +126,11 @@ static const ModeDesc s_whell_desc = {
 };  
 static const ModeDesc* whell_desc(void) { return &s_whell_desc; }  
   
-// ----------------------------------------------------------------------------  
-// encode: сканирование ПО СТРОКАМ (row 0 = верх глифа = тон 0 = низ сетки).  
-// Внутри строки — col 0..6 слева направо. Чёрный пиксель → row+1, белый → 0.  
-// ----------------------------------------------------------------------------  
+// ----------------------------------------------------------------------------    
+// encode: сканирование ПО СТОЛБЦАМ (col = ось времени = горизонталь глифа).    
+// Внутри столбца — row 0..13 сверху вниз; row 0 = верх глифа = тон 13 =    
+// верх полосы. Чёрный пиксель → тон+1, белый → 0 (тишина).    
+// ----------------------------------------------------------------------------    
 static uint16_t whell_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {  
     uint32_t n = 0;  
     for (uint32_t i = 0; i < WHELL_LEAD_PIX && n < buf_size; i++) tones[n++] = 0;  
@@ -135,18 +138,17 @@ static uint16_t whell_encode(const char* msg, uint8_t* tones, uint16_t buf_size)
     for (const char* p = msg; *p; p++) {  
         const whell_glyph_t* g = whell_lookup(*p);  
         if (!g) continue;                       // неизвестные/UTF-8 — пропуск  
-        for (uint8_t row = 0; row < WHELL_ROWS; row++) {  
-            for (uint8_t col = 0; col < WHELL_COLS; col++) {  
-                if (n >= buf_size) return 0;  
-                // бит row в столбце col; бит 0 = низ глифа →  
-                // верхняя строка = бит (WHELL_ROWS-1-row)  
+        // Сканирование ПО СТОЛБЦАМ: col = ось времени, row = частота.    
+        // Белые пиксели НЕ занимают эфир — столбец = только его чёрные    
+        // точки подряд (2-5 слотов вместо 14) → штрихи плотные по времени.    
+        // row 0 = верх глифа = тон 13 = верх полосы.    
+        for (uint8_t col = 0; col < WHELL_COLS; col++) {    
+            for (uint8_t row = 0; row < WHELL_ROWS; row++) {    
                 bool black = (g->col[col] >> (WHELL_ROWS - 1 - row)) & 1;    
-                // верх глифа (row 0) → верх сетки (тон 13): частота растёт    
-                // вверх на водопаде — иначе текст перевёрнут по вертикали    
-                tones[n++] = black ? (uint8_t)(WHELL_ROWS - row) : 0;
-            }  
-        }  
-        for (uint8_t i = 0; i < WHELL_GAP_PIX && n < buf_size; i++) tones[n++] = 0;  
+                if (black) tones[n++] = (uint8_t)(WHELL_ROWS - row);    
+            }    
+        }    
+        for (uint8_t i = 0; i < WHELL_GAP_PIX; i++) tones[n++] = 0;    
     }  
   
     for (uint32_t i = 0; i < WHELL_TAIL_PIX && n < buf_size; i++) tones[n++] = 0;  
@@ -214,15 +216,10 @@ static bool whell_service(void) {
             s_cur_tone  = 0xFF;  
             led_tx(false);  
         }  
-    } else {                                    // чёрный — тон строки px-1  
+    } else {                                    // чёрный — тон строки px-1    
         uint8_t tone = (uint8_t)(px - 1);    
-        if (tone != s_cur_tone) {               // тон ДО ключа: без помарки    
-            if (!vfo_tone(tone)) {              // на фронте из тишины    
-                diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);    
-                return false;    
-            }    
-            s_cur_tone = tone;    
-        }    
+        // Порядок строго key→tone: vfo_tone() при опущенном ключе    
+        // возвращает false (vfo.cpp: s_keyed==false → ошибка → TX_ABORT).    
         if (!s_key_state) {    
             if (!vfo_key(true)) {    
                 diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);    
@@ -230,8 +227,16 @@ static bool whell_service(void) {
             }    
             s_key_state = true;    
             led_tx(true);    
-        }
-    }  
+            s_cur_tone  = 0xFF;                 // после подъёма ключа тон перевыдать    
+        }    
+        if (tone != s_cur_tone) {    
+            if (!vfo_tone(tone)) {    
+                diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);    
+                return false;    
+            }    
+            s_cur_tone = tone;    
+        }  
+    }    
     return true;  
 }  
   
