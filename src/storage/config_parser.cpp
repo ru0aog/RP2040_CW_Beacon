@@ -104,6 +104,7 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->log_format      = 0;          // CSV    
   hw->report_thr_x10  = 0;          // 0.0 °C — порог эпизодов авто-отчёта    
   hw->pdds_clean_snap = true;       // притяжка CW к чистым узлам включена
+  hw->pdds_snap_range_hz = 100;     // поле захвата притяжки, Гц
 
   tx->callsign     = "NOCALL";    
   tx->qth          = "XX00XX";    
@@ -164,8 +165,14 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
     hw->report_thr_x10 = (int16_t)constrain(s.toInt(), -500, 500); // x10 °C    
   if (find_tag(t, len, "PDDS_CLEAN_SNAP", &s))  
     hw->pdds_clean_snap = (s.toInt() != 0);   // 1=притяжка CW к чистым узлам
-
-  return true;    
+  if (find_tag(t, len, "PDDS_SNAP_RANGE", &s))    
+    hw->pdds_snap_range_hz = (uint16_t)constrain(s.toInt(), 0, 5000); // поле захвата, Гц  
+  
+  // Страховка: поля, читаемые солвером PDDS, всегда в валидном диапазоне —  
+  // даже если hw пришёл с мусором (бинарный restore, пропущенный cfg_defaults).  
+  hw->pdds_snap_range_hz = (uint16_t)constrain((int)hw->pdds_snap_range_hz, 0, 5000);  
+  
+  return true;   
 }  
   
 // ----------------------------------------------------------------------------  

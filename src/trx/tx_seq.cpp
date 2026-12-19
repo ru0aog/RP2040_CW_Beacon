@@ -261,12 +261,22 @@ static bool seg_begin(uint8_t i) {
       return true;  
     }
   
-    case SEG_CAR:  
+    case SEG_CAR: {  
       // Несущая: grid на 1 тон, ключ уже поднят — просто ждём.  
-      if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull, 0, 1)) return false;
-      s_seg_end_us = (int64_t)time_us_64() + (int64_t)sg->arg * 1000000LL;
-      led_tx(true);                    // несущая есть  
+      // Для FSK-мод несущая на марке (верхний тон): mark = freq - base_offset.  
+      // RTTY: base_offset=-85 Гц → марк на +85 Гц. CW: offset=0 — без изменений.  
+      int64_t car_off = 0;  
+      const Mode* tm = mode_by_id(s_text_mode);  
+      if (tm) {  
+        const ModeDesc* td = tm->desc();  
+        if (td) car_off = -td->base_offset_mHz;  
+      }  
+      if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + car_off, 0, 1))  
+        return false;  
+      s_seg_end_us = (int64_t)time_us_64() + (int64_t)sg->arg * 1000000LL;  
+      led_tx(true);                    // несущая есть    
       return true;  
+    }
   
     case SEG_PAUSE:  
       // Тишина: гасим ключ на время паузы, AMP остаётся HIGH.  

@@ -1,3 +1,9 @@
+откатит весь локальный проект к состоянию на коммит 5f95f83
+git fetch origin
+git reset --hard 5f95f83
+git clean -fd 
+git push origin main --force
+
 
 
 Принудительно забрать изменения с гитхаб
@@ -12,3 +18,6 @@ git add .
 git commit -m "Update"
 git push origin main
 
+
+сетка чистых узлов
+PDDSNODES 28300000 28500000

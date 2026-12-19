@@ -38,9 +38,6 @@ extern HwConfig hw_cfg;
 #define PDDS_FRAC0_OK_MAX_HZ    7500000ULL    
 // swing (Гц на frac-LSB) выше порога — квадратичный штраф в метрике    
 #define PDDS_SWING_WARN_HZ      50ULL    
-// Чистый узел (frac=0, dds_step=0 — точное целое попадание, тон без      
-// дизера) в пределах ±100 Гц от цели применяется безусловно      
-#define PDDS_CLEAN_SNAP_HZ      100ULL 
   
 // ----------------------------------------------------------------------------  
 // Типы  
@@ -725,15 +722,11 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
     }
 
     // Snap на чистый узел — ДО fallback n_arbit==0: на ВЧ gate-фильтр  
-    // обнуляет арбитражную сетку, и ранний return обрезал бы snap  
-    // if (allow_clean_snap && clean_found && clean_err <= PDDS_CLEAN_SNAP_HZ) {  
-    
+    // обнуляет арбитражную сетку, и ранний return обрезал бы snap.  
+    // Порог из SET.TXT [PDDS_SNAP_RANGE], кламп — страховка от мусора.  
     const uint64_t snap_range =  
-        (uint64_t)constrain((int)hw_cfg.pdds_snap_range_hz, 0, 5000);
-    if (allow_clean_snap && clean_found &&  
-        clean_err <= hw_cfg.pdds_snap_range_hz) {
-    
-    // if (allow_clean_snap && clean_found && clean_err <= 100ULL) {
+        (uint64_t)constrain((int)hw_cfg.pdds_snap_range_hz, 0, 5000);  
+    if (allow_clean_snap && clean_found && clean_err <= snap_range) {
 
         if (hw_cfg.debug_flag)  
             Serial.printf("[PDDS] clean-snap: clk=%llu -> f=%llu err=%llu Hz\n",  

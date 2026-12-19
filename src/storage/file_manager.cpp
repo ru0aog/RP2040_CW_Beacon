@@ -195,7 +195,8 @@ static uint8_t* file_data_ptr(FmFileId id) {
 // после ребута SET/TX/DEVICES всегда были дефолтными (BUG-002).  
 static void fm_load_files() {    
   uint32_t len;      
-  
+
+  cfg_defaults(&hw_cfg, &tx_cfg);     // ДО парсинга: поля без тегов = дефолт, не нули
   len = flash_store_read(FOBJ_SET, s_set, sizeof(s_set));      
   if (len == 0) fm_default_set_txt(s_set, &len);      
   fm_dir_set_size(FM_SET, len);        
@@ -474,7 +475,10 @@ void fm_update() {
   
   if (!pc_file_written) return;      
   if ((uint32_t)(millis() - last_msc_write_time) < 1000) return;  // покой 1 с      
-  pc_file_written = false;          
+  pc_file_written = false;
+  cfg_defaults(&hw_cfg, &tx_cfg);     // сброс к дефолтам перед парсингом — 
+                                      // удалённые из SET.TXT теги не должны  
+                                      // оставлять старые значения
   cfg_parse_set(s_set, fm_file_size(FM_SET), &hw_cfg);          
   cfg_parse_tx (s_tx,  fm_file_size(FM_TX),  &tx_cfg);          
   flash_store_request(FREQ_CONFIG);          
