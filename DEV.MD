@@ -64,6 +64,19 @@
   предел PIO-топологии; чистый тон только через snap на узел.  
 - Команда `PDDSNODES <f1> <f2>` (src/vfo/vfo_pdds_nodes.cpp) — скан  
   pll-сетки, дедупликация по f_out (max clk), сортировка, колонка step.  
+- `PDDS_SNAP_RANGE` (SET.TXT, 0..5000, дефолт 100) — поле захвата snap;  
+  читается через `hw_cfg.pdds_snap_range_hz` с клампом в солвере.  
+- `allow_snap` — 4-й параметр `vfo_prepare_grid` (дефолт true);  
+  false для CAR/RSID-сегментов: несущая/маркер обязаны стоять на  
+  расчётной частоте, snap утащил бы на узел. `c_snap` входит в ключ  
+  кэша сеток — иначе CAR наследовал snap'нутый clk от TEXT-сегмента.  
+- Пропуск `pdds_set_clk_sys` при `target.clk == pdds_current_clk_sys_hz`  
+  — pll не перестраивается между сегментами с одинаковым clk  
+  (пауза CAR→TEXT сокращена до тика секвенсора).  
+- Правило: новое поле `HwConfig` = инициализация в `cfg_defaults` +  
+  парсинг + строка в `fm_default_set_txt`; `cfg_defaults` обязан  
+  вызываться ДО `cfg_parse_set` во всех точках (BUGS #37 — симптом  
+  был «шумовой горб» в эфире, далеко от места ошибки).  
 
 ## RTC (src/rtc.cpp)    
     
@@ -121,7 +134,11 @@
 - Известные мелочи: `[TPL] макрос этапа 2 проигнорирован` — штатное    
   предупреждение этапа 1 (печатается при debug_flag); `seq_encode`    
   возвращает число сегментов, не символов.    
-    
+- `{CAR}` для RTTY строится на марке: `freq − base_offset_mHz`  
+  (+shift/2); для CW/JTTY — на freq. Snap для CAR/RSID отключён.  
+- `tx_seq_set_ctx` расширен rtty_baud_x100/rtty_shift_hz — параметры  
+  RTTY задачи применяются в seg_begin перед rtty_load_message.  
+
 ## Кириллица UTF-8 в сообщениях    
     
 - `[MSG]` до ~500 русских символов (1024 байта UTF-8) для всех мод.    
@@ -140,7 +157,19 @@
   `RSIDTX` ограничен кодом ≤255 (e30f0a9).    
 - Внимание: 500 символов ≈ CW 5+ мин, RTTY ~2 мин, JTTY ~5 мин    
   непрерывной передачи — проверять окно задачи и тепловой режим УМ.    
-    
+
+## RTTY-параметры задачи (src/modes/rtty.cpp)  
+  
+- f[7] — скорость, бод (целое или дробное: 45, 45.45, 50); 0/пропуск  
+  = 45.45. Хранится как baud×100 в `TaskItem.rtty_baud_x100`;  
+  `s_half_us = 50000000 / baud_x100`.  
+- f[8] — разнос, Гц со знаком; <0 = инверсия mark/space; 0 = 170.  
+  `s_desc` пересчитывается: step_mHz=|shift|·1000,  
+  symbol_us=2·half_us, base_offset=−|shift|·500.  
+- `rtty_set_params` вызывается в st_tx_prepare/seg_begin ДО чтения  
+  desc и до vfo_prepare_grid; `rtty_is_inverted()` — источник истины  
+  для invert в rtty_load_message.  
+
 ## DDS-бэкенды    
     
 - GPOUT (PIN_FREQ_OUT 21/23/24/25): pll_sys=192 МГц постоянно,    

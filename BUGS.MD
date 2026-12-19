@@ -41,3 +41,10 @@
 | 34 | Хриплый тон на «чистом» узле | RPDF-маска `dmask` не глушилась при `step=0` (int≥38 → ±3 LSB дизер) | Исправлено (`dmask=0` при `step==0`) |
 | 35 | Строка `clean-node:` не печаталась на ВЧ | печать стояла после fallback `n_arbit==0` | Исправлено (перенос выше fallback) |
 | 36 | `n_arbit==0` на 28 МГц — gate отсекает все кандидаты | `clk·int < 2.41e9` при `clk=389.3М, int=6` → `2.34e9`; fallback спасает | Открыт (gate для ВЧ пересмотреть) |
+| 37 | Широкий шумовой горб вместо тона на 10м | `pdds_snap_range_hz`/`pdds_clean_snap` читались без `cfg_defaults` до `cfg_parse_set` — поля = 0/мусор, snap непредсказуем | Исправлено (`cfg_defaults` в fm_load_files, fm_update, st_config_update) |  
+| 38 | `PDDS_SNAP_RANGE` из SET.TXT не действовал | поле объявлено, но не парсилось и не инициализировалось | Исправлено (дефолт 100 + find_tag + constrain 0..5000) |  
+| 39 | CAR-сегмент уходил с марка на чистый узел | snap применялся к CAR (ntones==1) — узел в ±245 Гц утаскивал несущую | Исправлено (`allow_snap` в vfo_prepare_grid, false для CAR/RSID) |  
+| 40 | CAR/RSID могли попасть на кэш-хит snap'нутой сетки | `allow_snap` не входил в ключ кэша pdds_eng_prepare_grid | Исправлено (`c_snap` в ключе) |  
+| 41 | Stale `dmask` на кэш-хите сетки | `dmask` не пересчитывался при повторном использовании сетки | Исправлено (`set_tone_instant(0)` на кэш-хите) |  
+| 42 | RSID не декодировался fldigi | таблица `Squares` в rsid.cpp — квадраты элементов GF(16) вместо таблицы умножения из fldigi rsid_defs.cxx | Исправлено (таблица заменена по референсу RP2040_beacon) |  
+| 43 | Инверсия RTTY терялась в SEQ-задачах | `rtty_load_message(buf, false)` — захардкоженный invert | Исправлено (`rtty_is_inverted()`) |  
