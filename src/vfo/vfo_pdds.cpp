@@ -727,13 +727,13 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
     // Snap на чистый узел — ДО fallback n_arbit==0: на ВЧ gate-фильтр  
     // обнуляет арбитражную сетку, и ранний return обрезал бы snap  
     // if (allow_clean_snap && clean_found && clean_err <= PDDS_CLEAN_SNAP_HZ) {  
-    /*
+    
     const uint64_t snap_range =  
         (uint64_t)constrain((int)hw_cfg.pdds_snap_range_hz, 0, 5000);
     if (allow_clean_snap && clean_found &&  
         clean_err <= hw_cfg.pdds_snap_range_hz) {
-    */
-    if (allow_clean_snap && clean_found && clean_err <= 100ULL) {
+    
+    // if (allow_clean_snap && clean_found && clean_err <= 100ULL) {
 
         if (hw_cfg.debug_flag)  
             Serial.printf("[PDDS] clean-snap: clk=%llu -> f=%llu err=%llu Hz\n",  
