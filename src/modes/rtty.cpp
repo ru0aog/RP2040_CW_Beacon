@@ -20,10 +20,14 @@ extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);
 // ----------------------------------------------------------------------------  
 // Параметры мода  
 // ----------------------------------------------------------------------------  
-#define RTTY_NTONES      2
-#define RTTY_SHIFT_MHZ   170000ULL   // 170 Гц
-#define RTTY_HALF_US     11000UL     // полубит = 11 мс (бит 22 мс ≈ 45.45 бод)
-#define RTTY_SYMBOL_US   (2 * RTTY_HALF_US)   // номинал символа для ModeDesc
+#define RTTY_NTONES      2  
+#define RTTY_DEF_BAUD_X100  4545u    // дефолт 45.45 бод  
+#define RTTY_DEF_SHIFT_HZ   170      // дефолт разнос, Гц  
+  
+// Текущие параметры (rtty_set_params); дефолты = классика 45.45/170  
+static uint32_t s_half_us   = 11000; // полубит, мкс  
+static uint32_t s_shift_mHz = 170000;// разнос, мГц (по модулю)
+
 #define RTTY_MAX_MSG     128        // сообщение маяка — десятки символов  
 // 15 полубит на код; на символ до 3 кодов (FIGS+LTRS+символ) + DIDLE + LTRS    
 #define RTTY_MAX_SYMS  (RTTY_MAX_MSG * 3 * 15 + 30)   // 5790 слотов
@@ -85,15 +89,33 @@ static uint16_t s_sym_idx;                // номер текущего код�
 static uint8_t  s_slot_in_sym;            // слот внутри кода 0..14 
 
 // ----------------------------------------------------------------------------  
-static const ModeDesc s_desc = {  
-  .id              = MODE_RTTY,  
-  .ntones          = RTTY_NTONES,  
-  .step_mHz        = RTTY_SHIFT_MHZ,  
-  .symbol_us       = RTTY_SYMBOL_US,  
-  .narrowband      = true,  
-  .max_msg_len     = RTTY_MAX_MSG,  
-  .base_offset_mHz = -(int64_t)(RTTY_SHIFT_MHZ / 2),  // тон0 = -85 Гц от центра  
-};  
+static ModeDesc s_desc = {    
+  .id              = MODE_RTTY,    
+  .ntones          = RTTY_NTONES,    
+  .step_mHz        = 170000,    
+  .symbol_us       = 22000,    
+  .narrowband      = true,    
+  .max_msg_len     = RTTY_MAX_MSG,    
+  .base_offset_mHz = -85000,  // тон0 = -shift/2 от центра    
+};    
+  
+// Применение параметров задачи. Вызывать ДО vfo_prepare_grid —    
+// desc->step_mHz/base_offset_mHz должны быть актуальны при построении сетки.  
+void rtty_set_params(uint16_t baud_x100, int16_t shift_hz) {  
+  if (baud_x100 == 0) baud_x100 = RTTY_DEF_BAUD_X100;  
+  if (shift_hz  == 0) shift_hz  = RTTY_DEF_SHIFT_HZ;  
+  baud_x100 = (uint16_t)constrain(baud_x100, 1000, 30000);   // 10..300 бод  
+  int16_t sh = (int16_t)constrain(shift_hz < 0 ? -(int32_t)shift_hz : shift_hz,  
+                                  50, 2000);                 // |shift| 50..2000  
+  s_invert    = (shift_hz < 0);  
+  s_half_us   = 50000000UL / baud_x100;   // полубит = 0.5/бод, мкс  
+  s_shift_mHz = (uint32_t)sh * 1000;  
+  s_desc.step_mHz        = s_shift_mHz;  
+  s_desc.symbol_us       = 2 * s_half_us;  
+  s_desc.base_offset_mHz = -(int64_t)(s_shift_mHz / 2);  
+}  
+  
+bool rtty_is_inverted(void) { return s_invert; }
   
 static const ModeDesc* rtty_desc(void) { return &s_desc; }  
   
@@ -202,7 +224,7 @@ static bool rtty_service(void) {
   
   // Пропуск просроченных слотов  
   while (s_pos < s_total) {  
-    uint64_t dur = (uint64_t)s_dur[s_pos] * RTTY_HALF_US;  
+    uint64_t dur = (uint64_t)s_dur[s_pos] * s_half_us; 
     if (now < s_t_next + dur / 2) break;  
     s_t_next += dur;  
     s_pos++;
@@ -212,7 +234,7 @@ static bool rtty_service(void) {
   if (s_pos >= s_total) { s_finished = true; led_tx(false); return true; }
   if (now < s_t_next) return true;  
   
-  uint64_t dur = (uint64_t)s_dur[s_pos] * RTTY_HALF_US;  
+    uint64_t dur = (uint64_t)s_dur[s_pos] * s_half_us; 
   if (vfo_active_backend() == VFO_BACKEND_SI5351) {  
     vfo_si5351_set_deadline(s_t_next + dur);  
   }  
@@ -254,8 +276,8 @@ static void rtty_abort(void) {
 static bool rtty_is_finished(void) { return s_finished; }  
   
 // ----------------------------------------------------------------------------  
-bool rtty_load_message(const char* msg, bool invert) {    
-  s_invert = invert;    
+bool rtty_load_message(const char* msg, bool invert) {      
+  (void)invert;   // инверсия задаётся rtty_set_params (знак shift)
   s_total  = rtty_encode(msg, s_tones, sizeof(s_tones));  
   if (Serial) Serial.printf("[RTTY] msg='%s' len=%u total=%u\n",  
                           msg, (unsigned)strlen(msg), (unsigned)s_total);  

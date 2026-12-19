@@ -177,9 +177,11 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
   
 // ----------------------------------------------------------------------------  
 // Парсер TX.TXT  
-// Формат задачи: [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ,ЧАСТОТА[,ПАРАМ]    
-//   МОДА      — JTTY | RTTY | RSID    
-//   ПАРАМ     — опционально: для RSID — код моды (напр. 39 = RTTY-45)    
+// Формат задачи: [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ,ЧАСТОТА[,ПАРАМ[,БОД[,РАЗНОС]]]      
+//   МОДА      — CW | JTTY | RTTY | RSID      
+//   ПАРАМ     — опционально: CW — WPM; RSID — код моды (напр. 39 = RTTY-45)      
+//   БОД       — только RTTY: скорость в бодах (45, 45.45, 50); 0/пропуск = 45.45  
+//   РАЗНОС    — только RTTY: Гц со знаком; <0 = инверсия; 0/пропуск = 170
 //   ДНИ       — 1,3,5 или DAILY  
 //   СТАРТ/СТОП— ЧЧ:ММ (окно включительно)  
 //   ИНТЕРВАЛ  — минуты по сетке от СТАРТ (0 = разовая);  
@@ -200,15 +202,15 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     char tag[16]; snprintf(tag, sizeof(tag), "TASK_%02d", i);  
     if (!find_tag(t, len, tag, &s)) continue;  
   
-    // Разбор полей через запятую (6 обязательных + 1 опциональный)    
-    String f[7]; int nf = 0, from = 0;    
-    while (from <= (int)s.length() && nf < 7) {    
-      int c = s.indexOf(',', from);    
-      f[nf++] = (c < 0) ? s.substring(from) : s.substring(from, c);    
-      if (c < 0) break;    
-      from = c + 1;    
-    }    
-    if (nf < 6) continue;    
+    // Разбор полей через запятую (6 обязательных + до 3 опциональных)      
+    String f[9]; int nf = 0, from = 0;      
+    while (from <= (int)s.length() && nf < 9) {      
+      int c = s.indexOf(',', from);      
+      f[nf++] = (c < 0) ? s.substring(from) : s.substring(from, c);      
+      if (c < 0) break;      
+      from = c + 1;      
+    }      
+    if (nf < 6) continue; 
     
     TaskItem* it = &tx->tasks[i];      
       
@@ -234,9 +236,32 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     }  
     it->freq_hz      = (uint32_t)f[5].toInt();  
     if (it->freq_hz == 0) { it->active = false; continue; }  // задача без частоты — не активируем  
-    it->param        = (nf > 6) ? (uint16_t)f[6].toInt() : 0;  // код RSID и пр.
-  }  
-  return true;  
+    it->param        = (nf > 6) ? (uint16_t)f[6].toInt() : 0;  // код RSID и пр.  
+  
+    // RTTY-параметры (только для MODE_RTTY; 0 = дефолт):  
+    //   f[7] — скорость, бод (целое или дробное: 45, 45.45, 50)  
+    //   f[8] — разнос, Гц со знаком; <0 = инверсия  
+    if (it->mode == MODE_RTTY) {  
+      if (nf > 7 && f[7].length()) {  
+        // бод x100 без float: целая часть + до 2 знаков после точки  
+        int dot = f[7].indexOf('.');  
+        long whole = (dot < 0) ? f[7].toInt() : f[7].substring(0, dot).toInt();  
+        long frac100 = 0;  
+        if (dot >= 0) {  
+          String fr = f[7].substring(dot + 1);  
+          while (fr.length() < 2) fr += '0';  
+          frac100 = fr.substring(0, 2).toInt();  
+        }  
+        it->rtty_baud_x100 = (uint16_t)constrain(whole * 100 + frac100, 1000, 30000);  
+      }  
+      if (nf > 8 && f[8].length()) {  
+        int sh = f[8].toInt();  
+        if (sh != 0)  
+          it->rtty_shift_hz = (int16_t)constrain(sh, -2000, 2000);  
+      }  
+    }  
+  }    
+  return true;    
 }  
   
 // ----------------------------------------------------------------------------  
@@ -287,8 +312,10 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
     "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | OFF\r\n"  
     "; ИНТЕРВАЛ: минуты — сетка от СТАРТ (ленивый маяк);\r\n"  
     ";           Sxx — пауза xx сек от конца предыдущей TX (активный маяк)\r\n"  
-    "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"  
-    ";          [TASK_01]=JTTY,DAILY,00:00,23:59,S300,3600000\r\n"  
+    "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"    
+    ";          [TASK_01]=JTTY,DAILY,00:00,23:59,S300,3600000\r\n"    
+    "; RTTY: +БОД,РАЗНОС — [TASK_02]=RTTY,DAILY,00:00,23:59,S300,14080000,0,45.45,-170\r\n"  
+    ";   БОД: 45, 45.45, 50... (0 = 45.45); РАЗНОС: Гц, <0 = инверсия (0 = 170)\r\n"
     "; OFF в поле МОДА — задача выключена (парсер пропускает)\r\n"    
     "; [MSG] — шаблон текста передачи, макросы:\r\n"      
     ";   {CALL} {LOC} {FREQ} {MODE} {WPM} {SEQ} {TIME} {DATE} {UP} {TEMP}\r\n"      

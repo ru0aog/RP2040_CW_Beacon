@@ -52,14 +52,19 @@ static char     s_text[SEQ_MAX_TEXT];  // копия шаблона (encode кл
 static uint32_t s_freq_hz   = 0;  
 static uint8_t  s_wpm       = 20;  
 static uint8_t  s_param     = 0;       // fallback кода RSID (param задачи)  
-static uint8_t  s_text_mode = MODE_CW; // мода текстовых сегментов = мода задачи  
-  
-void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_id) {  
-  s_freq_hz   = freq_hz;  
-  s_wpm       = wpm;  
-  s_param     = param;  
-  s_text_mode = mode_id;  
-}  
+static uint8_t  s_text_mode = MODE_CW; // мода текстовых сегментов = мода задачи    
+static uint16_t s_rtty_baud_x100 = 0;  // RTTY baud x100 из задачи (0 = дефолт)  
+static int16_t  s_rtty_shift_hz  = 0;  // RTTY shift, Гц; <0 = инверсия  
+    
+void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_id,  
+                    uint16_t rtty_baud_x100, int16_t rtty_shift_hz) {    
+  s_freq_hz   = freq_hz;    
+  s_wpm       = wpm;    
+  s_param     = param;    
+  s_text_mode = mode_id;    
+  s_rtty_baud_x100 = rtty_baud_x100;  
+  s_rtty_shift_hz  = rtty_shift_hz;  
+}
   
 // ----------------------------------------------------------------------------  
 // Код RSID по умолчанию для моды задачи.  
@@ -233,13 +238,18 @@ static bool seg_begin(uint8_t i) {
       if (n >= sizeof(buf)) n = sizeof(buf) - 1;  
       memcpy(buf, s_text + sg->text_off, n); buf[n] = 0;  
   
-      bool ok = false;  
-      switch (s_text_mode) {  
-        case MODE_CW:   ok = cw_load_message(buf, s_wpm);   break;  
-        case MODE_RTTY: ok = rtty_load_message(buf, false); break;  
-        case MODE_JTTY: ok = jtty_load_message(buf);        break;  
-        default: break;  
-      }  
+      bool ok = false;    
+      switch (s_text_mode) {    
+        case MODE_CW:   ok = cw_load_message(buf, s_wpm);   break;    
+        case MODE_RTTY:  
+          // Параметры задачи до load_message: desc (step/base_offset) и    
+          // инверсия должны быть актуальны к моменту vfo_prepare_grid ниже.    
+          rtty_set_params(s_rtty_baud_x100, s_rtty_shift_hz);  
+          ok = rtty_load_message(buf, rtty_is_inverted());  
+          break;    
+        case MODE_JTTY: ok = jtty_load_message(buf);        break;    
+        default: break;    
+      }
       if (!ok) {  
         if (Serial)  
           Serial.printf("[SEQ] загрузка текста (мода %u) не удалась\n", s_text_mode);

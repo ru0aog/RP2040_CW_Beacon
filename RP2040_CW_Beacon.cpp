@@ -120,10 +120,11 @@ static void st_log_flush() {
   beacon_set_state(ST_IDLE);    
 }    
   
-static void st_config_update() {    
-  // Применение новой конфигурации: парсинг + коммит Flash    
-  cfg_parse_set(fm_file_data(FM_SET), fm_file_size(FM_SET), &hw_cfg);  
-  cfg_parse_tx(fm_file_data(FM_TX),  fm_file_size(FM_TX),  &tx_cfg);  
+static void st_config_update() {      
+  // Применение новой конфигурации: парсинг + коммит Flash      
+  cfg_defaults(&hw_cfg, &tx_cfg);   // ДО парсинга: удалённые теги = дефолт, не stale  
+  cfg_parse_set(fm_file_data(FM_SET), fm_file_size(FM_SET), &hw_cfg);    
+  cfg_parse_tx(fm_file_data(FM_TX),  fm_file_size(FM_TX),  &tx_cfg);
   memcpy(scheduler_tasks(), tx_cfg.tasks, sizeof(tx_cfg.tasks));  
   debug_flag = hw_cfg.debug_flag;
   led_tx_init((uint8_t)hw_cfg.pin_led);   // [PIN_LED] применяется без ребута  
@@ -184,15 +185,21 @@ static void st_tx_prepare() {
   // Мода: override из CLI (RTTYTX/RSIDTX) > задача расписания > JTTY
   uint8_t mode_id = (g_tx_mode_override != 0xFF) ? g_tx_mode_override    
                   : (t->active ? t->mode : MODE_JTTY);    
-  s_mode = mode_by_id(mode_id);    
-  if (!s_mode) {    
+  s_mode = mode_by_id(mode_id);      
+  if (!s_mode) {
     msg_printf("[TX] FAIL: unknown mode %u\n", (unsigned)mode_id);    
     diag_event(EV_TX_ABORT, 0xE3);    
     s_tx_task = -1;    
     beacon_set_state(ST_IDLE);    
     return;    
   }    
-    
+
+  // RTTY-параметры задачи ДО desc(): baud/shift/invert меняют сетку.  
+  // Для не-RTTY задач поля = 0 → дефолты 45.45/170, безопасно.  
+  if (mode_id == MODE_RTTY || mode_id == MODE_SEQ)  
+    rtty_set_params(t->active ? t->rtty_baud_x100 : 0,  
+                    t->active ? t->rtty_shift_hz  : 0);
+
   // Сетка тонов: база = freq_hz + смещение мода        
   const ModeDesc* md = s_mode->desc();        
   uint64_t base_mHz = (uint64_t)freq_hz * 1000ULL + md->base_offset_mHz;      
@@ -239,19 +246,22 @@ static void st_tx_prepare() {
     // Мода текстовых сегментов = мода задачи (mode_id), param свободен.  
     // Контекст ДО encode — freq/wpm/мода нужны парсеру сегментов.  
     s_mode = mode_seq();  
-    tx_seq_set_ctx(freq_hz,  
-                   (mode_id == MODE_CW)  
-                     ? ((t->active && t->param) ? (uint8_t)t->param : g_cw_wpm)  
-                     : g_cw_wpm,          // wpm для CW-сегментов  
-                   g_rsid_code,           // RSID по умолчанию — из конфига  
-                   mode_id);              // мода текстовых сегментов  
+    tx_seq_set_ctx(freq_hz,    
+                   (mode_id == MODE_CW)    
+                     ? ((t->active && t->param) ? (uint8_t)t->param : g_cw_wpm)    
+                     : g_cw_wpm,          // wpm для CW-сегментов    
+                   g_rsid_code,           // RSID по умолчанию — из конфига    
+                   mode_id,               // мода текстовых сегментов    
+                   t->active ? t->rtty_baud_x100 : 0,   // RTTY baud x100    
+                   t->active ? t->rtty_shift_hz  : 0);  // RTTY shift, <0=inv
     load_ok = s_mode->encode(msg, nullptr, 0) > 0;  
   } else {  
     switch (mode_id) {  
       case MODE_CW:   load_ok = cw_load_message(msg,  
                           (t->active && t->param) ? (uint8_t)t->param : g_cw_wpm);  
                       break;
-      case MODE_RTTY: load_ok = rtty_load_message(msg, g_rtty_invert); break;  
+      case MODE_RTTY: load_ok = rtty_load_message(msg,  
+                          g_rtty_invert || rtty_is_inverted()); break;
       // Код RSID: из задачи (t->param) или из RSIDTX <код> (g_rsid_code)  
       case MODE_RSID: load_ok = rsid_load_code(t->active ? t->param : g_rsid_code); break;
       case MODE_JTTY:  
