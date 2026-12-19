@@ -84,6 +84,8 @@ static void cmd_help() {
   Serial.println(F("CWLOOP <freq_hz> [WPM] <текст> — CW по кольцу до TXSTOP"));
   Serial.println(F("HELLTX <freq_hz> <текст> — Feld Hell посылка (122.5 бод)"));    
   Serial.println(F("HELLLOOP <freq_hz> <текст> — Feld Hell по кольцу до TXSTOP"));
+  Serial.println(F("WHELLTX <freq_hz> <текст> — текст на водопаде (~30 с/симв.)"));    
+  Serial.println(F("WHELLLOOP <freq_hz> <текст> — WHELL по кольцу до TXSTOP"));
   Serial.println(F("CARRIER <clk> <freq_hz> | CARRIER OFF — тестовая несущая (Si5351)"));  
 }  
   
@@ -205,6 +207,7 @@ static const char* sched_mode_name(uint8_t m) {
     case MODE_RSID: return "RSID";    
     case MODE_CW:   return "CW";
     case MODE_HELL: return "HELL";
+    case MODE_WHELL: return "WHELL";
     default:        return "?";    
   }    
 }    
@@ -563,9 +566,66 @@ static void cmd_hellloop(const char* args) {
   beacon_set_state(ST_TX_PREPARE);      
 }      
   
+// WHELLTX <freq_hz> <текст> — текст на водопаде: 14 тонов x 200 Гц,  
+// пиксель 300 мс, ~30 с/символ. Только латиница/цифры, текст <= 64.  
+// Пример: WHELLTX 7065000 RU0AOG  
+static void cmd_whelltx(const char* args) {      
+  if (rt.state != ST_IDLE) {      
+    Serial.println(F("WHELLTX: автомат занят"));      
+    return;      
+  }      
+  unsigned long f = 0;      
+  int n = sscanf(args, "%lu", &f);      
+  if (n != 1 || f < 8000UL || f > 256000000UL) {      
+    Serial.println(F("Формат: WHELLTX <freq_hz> <текст>"));      
+    return;      
+  }      
+  while (*args && *args != ' ') args++;      
+  while (*args == ' ') args++;      
+  if (!*args) {      
+    Serial.println(F("WHELLTX: пустой текст"));      
+    return;      
+  }      
+  strncpy(g_tx_text, args, sizeof(g_tx_text) - 1);      
+  g_tx_text[sizeof(g_tx_text) - 1] = 0;      
+  g_tx_freq_override = (uint32_t)f;      
+  g_tx_mode_override = MODE_WHELL;      
+  Serial.printf("TX: WHELL -> ST_TX_PREPARE f=%lu Hz text='%s'\n",      
+                f, g_tx_text);      
+  beacon_set_state(ST_TX_PREPARE);      
+}      
+  
+// WHELLLOOP <freq_hz> <текст> — WHELL по кольцу до TXSTOP      
+static void cmd_whellloop(const char* args) {      
+  if (rt.state != ST_IDLE) {      
+    Serial.println(F("WHELLLOOP: автомат занят"));      
+    return;      
+  }      
+  unsigned long f = 0;      
+  int n = sscanf(args, "%lu", &f);      
+  if (n != 1 || f < 8000UL || f > 256000000UL) {      
+    Serial.println(F("Формат: WHELLLOOP <freq_hz> <текст>"));      
+    return;      
+  }      
+  while (*args && *args != ' ') args++;      
+  while (*args == ' ') args++;      
+  if (!*args) {      
+    Serial.println(F("WHELLLOOP: пустой текст"));      
+    return;      
+  }      
+  strncpy(g_tx_text, args, sizeof(g_tx_text) - 1);      
+  g_tx_text[sizeof(g_tx_text) - 1] = 0;      
+  g_tx_freq_override = (uint32_t)f;      
+  g_tx_mode_override = MODE_WHELL;      
+  txloop_set(true);      
+  Serial.printf("TX: WHELL loop -> ST_TX_PREPARE f=%lu Hz text='%s' (TXSTOP для остановки)\n",      
+                f, g_tx_text);      
+  beacon_set_state(ST_TX_PREPARE);      
+}      
+  
 // ----------------------------------------------------------------------------    
 // Диспетчер    
-// ----------------------------------------------------------------------------    
+// ----------------------------------------------------------------------------       
 
 static void cmd_logtest(const char* arg);   // определена ниже   
   
@@ -818,7 +878,15 @@ static void serial_cmd_exec(char* cmd) {
             const char* a = cmd + 6;      
             while (*a == ' ') a++;      
             cmd_helltx(a); }      
-  else if (!strcmp(cmd, "TXSTOP"))  cmd_txstop();
+  else if (!strncmp(cmd, "WHELLLOOP", 9)) {      
+            const char* a = cmd + 9;      
+            while (*a == ' ') a++;      
+            cmd_whellloop(a); }      
+  else if (!strncmp(cmd, "WHELLTX", 7)) {      
+            const char* a = cmd + 7;      
+            while (*a == ' ') a++;      
+            cmd_whelltx(a); }      
+  else if (!strcmp(cmd, "TXSTOP"))  cmd_txstop();        
   else if (!strncmp(cmd, "SETTIME", 7)) {      
             // пропускаем "SETTIME" и пробелы перед аргументами      
             const char* a = cmd + 7;      

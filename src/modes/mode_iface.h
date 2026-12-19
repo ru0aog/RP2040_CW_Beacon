@@ -18,6 +18,7 @@ enum ModeId : uint8_t {
   MODE_CW,          // CW: 1 тон, on-off keying через vfo_key()
   MODE_SEQ,         // секвенсор сегментов {RSID}{CAR}{PAUSE}{REP}
   MODE_HELL,        // Feld Hell: растровый OOK, 7x14, 122.5 бод
+  MODE_WHELL,       // waterfall text: 14 тонов, глиф по частоте
   MODE_COUNT  
 };   
   
@@ -67,6 +68,7 @@ const Mode* mode_rsid(void);
 const Mode* mode_cw(void);
 const Mode* mode_seq(void);      // секвенсор сегментов (trx/tx_seq.cpp)
 const Mode* mode_hell(void);     // Feld Hell (modes/hell.cpp)
+const Mode* mode_whell(void);    // waterfall text (modes/whell.cpp)
   
 // Доступ к мода по id (для scheduler: task->mode)  
 const Mode* mode_by_id(uint8_t id);  

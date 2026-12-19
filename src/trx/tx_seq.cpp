@@ -13,6 +13,7 @@
 #include "../modes/jtty.h"
 #include "../modes/rsid.h"
 #include "../modes/hell.h"         // hell_load_message — Feld Hell
+#include "../modes/whell.h"        // whell_load_message — waterfall text
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
 
 // ----------------------------------------------------------------------------  
@@ -251,6 +252,7 @@ static bool seg_begin(uint8_t i) {
           break;    
         case MODE_JTTY: ok = jtty_load_message(buf);        break;
         case MODE_HELL: ok = hell_load_message(buf);        break;
+        case MODE_WHELL: ok = whell_load_message(buf);      break;
         default: break;    
       }
       if (!ok) {  
