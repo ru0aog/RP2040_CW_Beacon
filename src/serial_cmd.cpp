@@ -57,6 +57,7 @@ static void cmd_help() {
   Serial.println(F("--- Команды (? = HELP) ---"));
   Serial.println(F("-- Система --"));
   Serial.println(F("STATS   — состояние: state/usb/rtc/vfo/tx, clk_sys, vsel, паспорт"));
+  Serial.println(F("PING    — heartbeat: ответ PONG (для GUI-панели)"));
   Serial.println(F("SCAN    — полный рескан I2C + пересборка DEVICES.TBL"));
   Serial.println(F("DEVICES — дамп DEVICES.TBL, DEVTABLE — таблица устройств"));
   Serial.println(F("REBOOT  — перезагрузка, WIPEDEV — стереть DEVICES.TBL"));
@@ -827,8 +828,9 @@ static void serial_cmd_exec(char* cmd) {
     }  
   }  
   
-  if      (!strcmp(cmd, "HELP") || !strcmp(cmd, "?"))  cmd_help();
-  else if (!strcmp(cmd, "STATS"))  cmd_status();
+  if      (!strcmp(cmd, "HELP") || !strcmp(cmd, "?"))  cmd_help();  
+  else if (!strcmp(cmd, "PING"))   Serial.println(F("PONG"));  // heartbeat панели  
+  else if (!strcmp(cmd, "STATS"))  cmd_status();  
   else if (!strncmp(cmd, "GTX", 3) && (cmd[3] == ' ' || cmd[3] == 0)) {  
             const char* a = cmd + 3;  
             while (*a == ' ') a++;  

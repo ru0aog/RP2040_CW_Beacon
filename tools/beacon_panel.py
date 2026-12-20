@@ -24,12 +24,15 @@ except ImportError:
 # ----------------------------------------------------------------------------  
 BAUD          = 115200          # USB CDC — baud формальный, но pyserial требует  
 READ_TIMEOUT  = 0.1             # с, таймаут чтения в reader-потоке  
-RECONNECT_S   = 2.0             # пауза между попытками переподключения  
-LOG_FILE      = "beacon_panel_log.jsonl"  
+RECONNECT_S   = 2.0             # пауза между попытками переподключения    
+HB_PERIOD_MS  = 1000            # период PING    
+HB_TIMEOUT_S  = 3.0             # нет PONG дольше — NO LINK    
+HB_FLASH_MS   = 120             # длительность вспышки лампы на PONG    
+LOG_FILE      = "beacon_panel_log.jsonl"   # TODO: JSONL-лог сессии (пока не используется)    
   
 MODES = ["CW", "JTTY", "RTTY", "HELL", "WHELL", "RSID"]  
-# подсказка параметра по моде: CW=WPM, RTTY=INV(0/1), RSID=код 0..255  
-PARAM_HINT = {"CW": "WPM", "RTTY": "INV", "RSID": "код",  
+# подсказка параметра по моде: CW=WPM, RTTY=бод (фикс. 45.45), RSID=код 0..255    
+PARAM_HINT = {"CW": "WPM", "RTTY": "бод", "RSID": "код",      
               "JTTY": "", "HELL": "", "WHELL": ""}  
   
 ST_RE = re.compile(    
@@ -62,10 +65,17 @@ class SerialWorker(threading.Thread):
         self._ser = None  
         self._lock = threading.Lock()  
   
-    def set_port(self, name):  
-        with self._lock:  
-            self.port_name = name  
-        self._close()  
+    def set_port(self, name):    
+        with self._lock:    
+            self.port_name = name    
+        self._close()    
+    
+    def disconnect(self):      
+        """Отключить и не переподключаться — сбросить имя порта."""      
+        with self._lock:      
+            self.port_name = None      
+        self._close()      
+        self.ui_q.put(("disc", ""))   # GUI: кнопка «Подключить», OFFLINE, стоп heartbeat    
   
     def stop(self):  
         self._stop.set()  
@@ -151,8 +161,18 @@ class BeaconPanel(tk.Tk):
         self.worker = SerialWorker(self.ui_q, self.tx_q)  
         self.worker.start()  
   
-        self._build_ui()  
-        self.after(50, self._drain_queue)  
+        self._build_ui()    
+        self._last_pong = None   # время последнего PONG (None — порт закрыт)    
+        self._hb_job = None      # after-идентификатор heartbeat-цикла    
+        self._flash_job = None   # after-идентификатор вспышки лампы    
+        self._lamp_color = "gray"  # текущий «базовый» цвет лампы      
+        self._st_state = None      # последнее state из [ST] — для цвета вспышки        
+        self._prog_job = None      # after-идентификатор интерполяции бара    
+        self._prog_frac = 0.0      # дробная часть позиции бара (символы)    
+        self._prog_idx = 0         # последний подтверждённый [ST] индекс    
+        self._prog_total = 0    
+        self._prog_sym_ms = 0.0    # длительность символа, мс (RTTY)    
+        self.after(50, self._drain_queue)      
         self.protocol("WM_DELETE_WINDOW", self._on_close)  
   
     # --- виджеты -----------------------------------------------------------  
@@ -164,16 +184,20 @@ class BeaconPanel(tk.Tk):
         self.port_var = tk.StringVar()  
         self.port_box = ttk.Combobox(top, textvariable=self.port_var, width=12)  
         self.port_box.pack(side="left", padx=4)  
-        ttk.Button(top, text="Подключить", command=self._connect).pack(side="left", padx=4)    
+        self.conn_btn = ttk.Button(top, text="Подключить", command=self._connect)  
+        self.conn_btn.pack(side="left", padx=4)  
         ttk.Button(top, text="Обновить", command=self._refresh_ports).pack(side="left")    
         ttk.Button(top, text="Очистить", command=self._log_clear).pack(side="left", padx=4)  
         ttk.Button(top, text="Копировать", command=self._log_copy_all).pack(side="left", padx=4)  
-        self._refresh_ports()    
+        self._refresh_ports()  
+        # автоподключение: если порт один — берём его; если несколько — первый  
+        self.after(500, self._auto_connect)  
   
         # статус-бар — pack ДО лога: при сжатии окна лог ужимается первым    
-        self.status_var = tk.StringVar(value="нет соединения")    
-        ttk.Label(self, textvariable=self.status_var, relief="sunken",    
-                  anchor="w", font=("Consolas", 10)).pack(fill="x", side="bottom")    
+        self.status_var = tk.StringVar(value=" нет соединения")
+        ttk.Label(self, textvariable=self.status_var, relief="sunken",      
+                  anchor="w", font=("Consolas", 10),  
+                  padding=(6, 0)).pack(fill="x", side="bottom")      
   
         # лог-чат — создаём здесь, pack — в конце _build_ui (последним)      
         self.log = scrolledtext.ScrolledText(self, state="disabled", wrap="word",      
@@ -181,9 +205,13 @@ class BeaconPanel(tk.Tk):
         self.log.tag_config("sys", foreground="gray")  
         self.log.tag_config("tx", foreground="blue")  
         self.log.tag_config("st", foreground="darkgreen")  
-        # Ctrl+A — выделить всё; Ctrl+C работает и в disabled-виджете  
-        self.log.bind("<Control-a>", self._log_select_all)  
-        self.log.bind("<Control-A>", self._log_select_all)  
+        # Ctrl+A — выделить всё; по keycode (A=65) — работает в любой раскладке    
+        self.log.bind("<Control-a>", self._log_select_all)    
+        self.log.bind("<Control-A>", self._log_select_all)    
+        def _log_ctrl_key(e):    
+            if (e.state & 0x4) and e.keycode == 65:   # Ctrl + физическая A    
+                return self._log_select_all()    
+        self.log.bind("<KeyPress>", _log_ctrl_key, add="+")    
         # ПКМ — контекстное меню  
         menu = tk.Menu(self.log, tearoff=0)  
         menu.add_command(label="Копировать всё", command=self._log_copy_all)  
@@ -191,17 +219,44 @@ class BeaconPanel(tk.Tk):
         self.log.bind("<Button-3>",  
                       lambda e: menu.tk_popup(e.x_root, e.y_root))  
   
-        # окно передаваемого текста — накапливает ch=U+XXXX из [ST]  
-        txf = ttk.LabelFrame(self, text="Передаётся")  
+        # рамка состояния: лампа + mode/freq/sym + прогресс + кнопки команд  
+        st = ttk.LabelFrame(self, text="Состояние")  
+        st.pack(fill="x", padx=6, pady=2)  
+  
+        row1 = ttk.Frame(st)  
+        row1.pack(fill="x", padx=4, pady=2)  
+        self.lamp = tk.Canvas(row1, width=20, height=20, highlightthickness=0)    
+        self.lamp.pack(side="left", padx=(2, 6))    
+        self._lamp_id = self.lamp.create_oval(2, 2, 18, 18, fill="gray", outline="")    
+        self.lamp_var = tk.StringVar(value="OFFLINE")  
+        ttk.Label(row1, textvariable=self.lamp_var,  
+                  font=("Segoe UI", 10, "bold")).pack(side="left")  
+        self.st_info_var = tk.StringVar(value="")  
+        ttk.Label(row1, textvariable=self.st_info_var,  
+                  font=("Consolas", 10)).pack(side="left", padx=12)  
+  
+        self.prog = ttk.Progressbar(st, mode="determinate", maximum=100)  
+        self.prog.pack(fill="x", padx=4, pady=2)  
+  
+        row3 = ttk.Frame(st)  
+        row3.pack(fill="x", padx=4, pady=2)  
+        for label, cmd in (("SCHED", "SCHED"), ("STATS", "STATS"),  
+                           ("STMON", "STMON"), ("TIME", "TIME"), ("DIAG", "DIAG")):  
+            ttk.Button(row3, text=label, width=7,  
+                       command=lambda c=cmd: self._send(c)).pack(side="left", padx=2)  
+        ttk.Button(row3, text="HELP", width=7,  
+                   command=lambda: self._send("HELP")).pack(side="right", padx=2)  
+  
+        # окно передаваемого текста — накапливает ch=U+XXXX из [ST]    
+        txf = ttk.LabelFrame(self, text="Передаётся")    
         txf.pack(fill="x", padx=6, pady=2)  
         self.tx_text_var = tk.StringVar(value="")  
         ttk.Label(txf, textvariable=self.tx_text_var,  
                   font=("Consolas", 14), anchor="w").pack(fill="x", padx=4)  
-        self._tx_chars = []          # накопленные символы текущей посылки    
-        self._last_idx = None        # последний обработанный sym-индекс    
-
-
-        # панель передачи    
+        self._tx_chars = []          # накопленные символы текущей посылки      
+        self._last_idx = None        # последний обработанный sym-индекс      
+    
+        # панель передачи      
         tx = ttk.LabelFrame(self, text="Передача (GTX)")    
         tx.pack(fill="x", padx=6, pady=4)  
   
@@ -221,8 +276,9 @@ class BeaconPanel(tk.Tk):
         self.param_lbl = ttk.Label(tx, text="WPM:")    
         self.param_lbl.grid(row=0, column=4, sticky="w")    
         self.param_var = tk.StringVar(value="20")    
-        self.param_ent = ttk.Entry(tx, textvariable=self.param_var, width=6)    
-        self.param_ent.grid(row=0, column=5, padx=4)    
+        # Combobox: для RTTY — пресеты бод, для остальных мод работает как Entry  
+        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=6)    
+        self.param_ent.grid(row=0, column=5, padx=2)    
         self._entry_menu(self.param_ent)    
   
         # доп. параметр RTTY: разнос, Гц (отрицательный = инверсия, -170 = INV)    
@@ -263,33 +319,50 @@ class BeaconPanel(tk.Tk):
         if ports and not self.port_var.get():  
             self.port_var.set(ports[0])  
   
-    def _connect(self):  
-        self.worker.set_port(self.port_var.get())  
-  
+    def _connect(self):    
+        if self.conn_btn["text"] == "Подключить":    
+            self.worker.set_port(self.port_var.get())    
+        else:    
+            self.worker.disconnect()    
+
+    def _auto_connect(self):  
+        if self.conn_btn["text"] == "Отключить":  
+            return                      # уже подключены  
+        ports = self.port_box["values"]  
+        if not ports:  
+            self._log("автоподключение: COM-порты не найдены", "err")  
+            return  
+        if not self.port_var.get():  
+            self.port_var.set(ports[0])  
+        self._connect()  
+
     def _on_mode(self, _=None):    
         mode = self.mode_var.get()  
         hint = PARAM_HINT.get(mode, "")    
         self.param_lbl.config(text=(hint + ":") if hint else "Парам:")    
         self.param_ent.config(state="normal" if hint else "disabled")    
-        # RTTY: бод фиксирован в прошивке (45.45), разнос редактируемый,    
-        # отрицательное значение = инверсия (-170 = INV)    
-        if mode == "RTTY":      
-            self.param_lbl.config(text="Бод:")      
-            self.param_var.set("45")      
-            self.param_ent.config(state="disabled")   # прошивка: фикс. 45.45      
-            self.rtty_shift_lbl.grid(row=0, column=6, sticky="w")      
-            self.rtty_shift_ent.grid(row=0, column=7, padx=2)      
-        else:    
-            self.rtty_shift_lbl.grid_remove()    
-            self.rtty_shift_ent.grid_remove()    
+        # RTTY: бод и разнос редактируемые — уходят в RTTYTX <freq> <baud_x100> <shift>;  
+        # отрицательный разнос = инверсия (-170 = INV)      
+        if mode == "RTTY":  
+            self.param_lbl.config(text="Бод:")  
+            self.param_var.set("45.45")  
+            self.param_ent.config(state="normal",  
+                                  values=("45.45", "50", "75", "100", "110", "150", "300"))    
+            self.rtty_shift_lbl.grid(row=0, column=6, sticky="w")        
+            self.rtty_shift_ent.grid(row=0, column=7, padx=2)        
+        else:      
+            self.param_ent.config(values=())   # убрать RTTY-пресеты    
+            self.rtty_shift_lbl.grid_remove()      
+            self.rtty_shift_ent.grid_remove()      
   
     def _send(self, cmd):  
         cmd = (cmd or "").strip()  
         if not cmd:  
             return  
-        self.tx_q.put(cmd)  
-        self._log(">> " + cmd, "tx")  
-        self.cmd_var.set("")  
+        self.tx_q.put(cmd)    
+        if cmd != "PING":                   # heartbeat — не засорять лог    
+            self._log(">> " + cmd, "tx")    
+        self.cmd_var.set("")    
   
     def _send_gtx(self):  
         mode = self.mode_var.get()  
@@ -321,24 +394,108 @@ class BeaconPanel(tk.Tk):
         try:  
             while True:  
                 kind, text = self.ui_q.get_nowait()  
-                if kind == "rx":    
-                    m = ST_RE.search(text)   # [ST] может быть склеен с эхом: "T[ST] ..."    
-                    if m:  
-                        self._update_status(m)  
-                        self._log(text, "st")  
-                    else:  
-                        self._log(text)  
-                elif kind == "conn":  
-                    self.status_var.set(f"подключено: {text}")  
-                    self.tx_q.put("STMON 1")   # телеметрия — автоматически  
+                if kind == "rx":  
+                    ms = list(ST_RE.finditer(text))  # в строке может быть >1 [ST]  
+                    if ms:  
+                        for m in ms:  
+                            self._update_status(m)  
+                        self._log(text, "st")        # [ST]-строки — в лог зелёным  
+                        continue  
+                    if text.strip() == "PONG":      # ответ на heartbeat — не в лог  
+                        self._on_pong()  
+                        continue  
+                    if re.search(r">>\s*PING\s*$", text):  
+                        continue  
+                    mver = re.search(r"RP2040_CW_Beacon\s+(\S+)\s+\((\d{4}-\d{2}-\d{2})\)", text)  
+                    if mver:  
+                        self.title(f"RP2040 Beacon Panel — v{mver.group(1)} ({mver.group(2)})")  
+                    self._log(text)  
+                elif kind == "conn":            
+                    self.status_var.set(f" подключено: {text}")            
+                    self.conn_btn.config(text="Отключить")      
+                    self._port = text  
+                    # дренируем накопленные PING — после реконнекта не уйдут пачкой  
+                    while not self.tx_q.empty():  
+                        try: self.tx_q.get_nowait()  
+                        except queue.Empty: break  
+                    self.tx_q.put("STMON 1")   # телеметрия — автоматически          
+                    self._set_lamp("#00dd00", "READY")    
+                    self.st_info_var.set("IDLE")        
+                    # heartbeat: grace-период до первого PONG, запуск цикла    
+                    self._last_pong = time.monotonic()    
+                    if self._hb_job is None:    
+                        self._hb_job = self.after(HB_PERIOD_MS, self._heartbeat)    
                 elif kind == "disc":  
-                    self.status_var.set("нет соединения")  
+                    self.status_var.set(" нет соединения")  
+                    self.title("RP2040 Beacon Panel")  
+                    self.conn_btn.config(text="Подключить")    
+                    self._set_lamp("#808080", "OFFLINE")    
+                    self.st_info_var.set("")      
+                    self.prog["value"] = 0      
+                    self._last_idx = None   # новая посылка после реконнекта — с чистого индекса    
+                    self._last_pong = None  # остановить heartbeat        
+                    self._st_state = None      
+                    if self._flash_job:     # вспышка не должна вернуть цвет поверх OFFLINE    
+                        self.after_cancel(self._flash_job)    
+                        self._flash_job = None    
+                    self._prog_stop()    
                 else:  
                     self._log(text, "sys")  
         except queue.Empty:  
             pass  
         self.after(50, self._drain_queue)  
-  
+
+    def _set_lamp(self, color, name):    
+        """Базовый цвет лампы + подпись (вспышка вернётся к color)."""    
+        self._lamp_color = color    
+        self.lamp.itemconfig(self._lamp_id, fill=color)    
+        self.lamp_var.set(name)    
+    
+    def _heartbeat(self):    
+        """Раз в секунду: PING + проверка таймаута PONG."""    
+        self._hb_job = None    
+        if self._last_pong is None:    
+            return                          # порт закрыт — цикл остановлен    
+        self.tx_q.put("PING")               # эхо >>PING фильтруется в _drain_queue    
+        if time.monotonic() - self._last_pong > HB_TIMEOUT_S:      
+            self._set_lamp("#808080", "NO LINK")      
+            self.status_var.set(" нет ответа от маяка")      
+            self._st_state = None   # вспышки после восстановления — зелёные      
+        self._hb_job = self.after(HB_PERIOD_MS, self._heartbeat)    
+    
+    def _on_pong(self):    
+        """PONG: метка времени + короткая вспышка лампы."""    
+        self._last_pong = time.monotonic()    
+        if self._lamp_color == "#808080":   # был NO LINK/OFFLINE — восстановить      
+            self._set_lamp("#00dd00", "READY")      
+            self.status_var.set(f" подключено: {getattr(self, '_port', '')}")      
+        # вспышка: ярко-красная на передаче, ярко-зелёная в остальных    
+        flash = "#a51313" if self._st_state == 7 else "#7fff7f"    
+        self.lamp.itemconfig(self._lamp_id, fill=flash)    
+        if self._flash_job:    
+            self.after_cancel(self._flash_job)    
+        self._flash_job = self.after(HB_FLASH_MS,    
+            lambda: self.lamp.itemconfig(self._lamp_id, fill=self._lamp_color))    
+
+    def _prog_tick(self):    
+        """Плавный прогресс для RTTY: +50 мс / sym_ms символа за тик."""    
+        self._prog_job = None    
+        if self._st_state != 7 or self._prog_sym_ms <= 0:    
+            return    
+        self._prog_frac += 50.0 / self._prog_sym_ms    
+        pos = self._prog_idx + self._prog_frac    
+        if pos >= self._prog_total:    
+            pos = self._prog_total          # не перепрыгиваем конец — ждём [ST]    
+            self.prog["value"] = pos    
+            return                          # стоп: дальше только [ST]    
+        self.prog["value"] = pos    
+        self._prog_job = self.after(50, self._prog_tick)    
+    
+    def _prog_stop(self):    
+        if self._prog_job:    
+            self.after_cancel(self._prog_job)    
+            self._prog_job = None    
+
     def _update_status(self, m):  
         st = int(m.group(1))  
         name = STATE_NAMES.get(st, f"ST{st}")  
@@ -350,8 +507,37 @@ class BeaconPanel(tk.Tk):
         if ch:  
             cp = int(ch, 16)  
             sym = f" '{chr(cp)}'" if 0x20 <= cp < 0x7F or 0x400 <= cp <= 0x4FF else ""  
-        prog = f" sym={idx}/{total}" if idx else ""      
-        self.status_var.set(f"{name}  mode={mode}  freq={freq}{prog}{sym}")      
+        prog = f" sym={idx}/{total}" if idx else ""        
+        self.status_var.set(f" {name}  mode={mode}  freq={freq}{prog}{sym}")  
+        # лампа + строка состояния + прогресс-бар  
+        lamp = {2: ("#00dd00", "READY"), 6: ("#ffd977", "PREPARE"),    
+                7: ("#ff3131", "ON AIR"), 8: ("#ffd977", "STOPPING")}    
+        color, lname = lamp.get(st, ("gray", name))    
+        self._set_lamp(color, lname)    
+        self._st_state = st          # для цвета вспышки PONG    
+        freq_s = f"{int(freq):,}".replace(",", " ") if freq.isdigit() else freq    
+        self.st_info_var.set(f"{mode}  {freq_s} Гц{prog}{sym}"    
+                             if mode != "-" else name)    
+        if idx and total and int(total) > 0:    
+            self.prog.config(maximum=int(total))    
+            self.prog["value"] = int(idx)    
+            self._prog_idx = int(idx)    
+            self._prog_total = int(total)    
+            self._prog_frac = 0.0    
+            if st == 7 and mode == "RTTY":    
+                # длительность символа Baudot: ~7.42 бит-периода (1 старт + 5 + 1.42 стоп)    
+                try:    
+                    baud = float(self.param_var.get().strip())    
+                except ValueError:    
+                    baud = 45.45    
+                self._prog_sym_ms = 7420.0 / baud if baud > 0 else 0    
+                if self._prog_job is None and self._prog_sym_ms > 0:    
+                    self._prog_job = self.after(50, self._prog_tick)    
+            else:    
+                self._prog_stop()    
+        else:    
+            self.prog["value"] = 0    
+            self._prog_stop()    
         # окно «Передаётся»: сброс на TX_PREPARE, накопление по смене idx    
         if st == 6:                              # TX_PREPARE — новая посылка    
             self._tx_chars = []    

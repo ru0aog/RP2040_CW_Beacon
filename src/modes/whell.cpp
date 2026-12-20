@@ -21,15 +21,14 @@
 // Параметры мода  
 // ----------------------------------------------------------------------------  
 #define WHELL_ROWS        14     // строк глифа = тонов сетки  
-#define WHELL_COLS         9     // столбцов глифа (латиница 7 + 2 пустых справа;  
-                                 // кириллица 9 — своя база бита в encode)  
+#define WHELL_COLS         7     // столбцов в глифе
 #define WHELL_STEP_HZ     50     // шаг между строками, Гц (полоса глифа ~1.6 кГц;    
                                  // подбирается под масштаб водопада)    
 #define WHELL_PIXEL_MS    50     // длительность пикселя, мс (столбец = 0.7 с,    
                                  // глиф ~5.6 с; точки плотные, наклон минимальный)    
 #define WHELL_MAX_MSG    128     // байт; кириллица = 2 байта/символ → ~64 рус. буквы
 #define WHELL_PIX_GLYPH  (WHELL_ROWS * WHELL_COLS)   // 98 пикселей на глиф  
-#define WHELL_GAP_PIX     7      // пустой столбец между глифами  
+#define WHELL_GAP_PIX     3      // пустой столбец между глифами  
 #define WHELL_LEAD_PIX   14      // стартовая пауза ~4 с    
 #define WHELL_TAIL_PIX   14      // хвост ~4 с    
 #define WHELL_MAX_PIXELS (WHELL_MAX_MSG * (WHELL_PIX_GLYPH + WHELL_GAP_PIX) \

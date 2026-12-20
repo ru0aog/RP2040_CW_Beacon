@@ -22,8 +22,8 @@
 // ----------------------------------------------------------------------------  
 #define HELL_NTONES     1  
 #define HELL_MAX_MSG    256  
-#define HELL_COLS       7          // столбцов в глифе  
-#define HELL_ROWS       14         // пикселей в столбце  
+#define HELL_COLS       7          // столбцов в глифе
+#define HELL_ROWS       14         // пикселей в столбце
 #define HELL_PIX_GLYPH  (HELL_COLS * HELL_ROWS)          // 98  
 #define HELL_GAP_PIX    0          // межсимвольный зазор: полстолбца тишины между глифами (было 14)
 #define HELL_LEAD_PIX   (2 * HELL_PIX_GLYPH)  // стартовая тишина ~2 глифа  
