@@ -295,7 +295,7 @@ class BeaconPanel(tk.Tk):
         self.mode_box.bind("<<ComboboxSelected>>", self._on_mode)    
     
         ttk.Label(tx, text="Частота, Гц:").grid(row=0, column=2, sticky="w")    
-        self.freq_var = tk.StringVar(value="14076000")    
+        self.freq_var = tk.StringVar(value="14065000")    
         self.freq_ent = ttk.Entry(tx, textvariable=self.freq_var, width=12)    
         self.freq_ent.grid(row=0, column=3, padx=(2, 8), sticky="w")    
         self._entry_menu(self.freq_ent)    
