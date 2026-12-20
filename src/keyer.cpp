@@ -43,6 +43,7 @@ static bool     s_dit_mem, s_dah_mem;     // element memory (фронт внут
 // Дебаунс — в poll: уровень принимается после 3 мс стабильности.  
 static volatile bool     s_dit_isr_raw, s_dah_isr_raw;  
 static volatile uint32_t s_dit_isr_t, s_dah_isr_t;  
+static int8_t            s_dit_pin = -1, s_dah_pin = -1;   // привязанные пины  
 static bool     s_squeeze_mem;            // squeeze memory для Iambic B  
 static bool     s_last_dash;              // чередование в squeeze  
 static bool     s_last_paddle_dash;       // plain: последняя нажатая педаль  
@@ -196,20 +197,25 @@ void keyer_init(void) {
   s_tone_pin = hw_cfg.pin_key_tone;  
   s_tone_hz  = hw_cfg.key_tone_hz;  
   
-  // педали на прерываниях: фронты защёлкиваются в ISR, опрос loop их не теряет  
+  // педали на прерываниях: фронты защёлкиваются в ISR, опрос loop их не теряет.  
+  // Сначала отцепляем СТАРЫЕ пины — иначе при смене/отключении пина в конфиге  
+  // чужой ISR продолжит писать в s_*_isr_raw и даст фантомные нажатия.  
+  if (s_dit_pin >= 0) { detachInterrupt(digitalPinToInterrupt(s_dit_pin)); s_dit_pin = -1; }  
+  if (s_dah_pin >= 0) { detachInterrupt(digitalPinToInterrupt(s_dah_pin)); s_dah_pin = -1; }  
+  s_dit_isr_raw = s_dah_isr_raw = false;  
+  s_dit_isr_t = s_dah_isr_t = 0;  
+  
   if (hw_cfg.pin_key_dit >= 0) {  
-    detachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dit));   // повторный init  
     pinMode(hw_cfg.pin_key_dit, INPUT_PULLUP);  
     s_dit_isr_raw = (digitalRead(hw_cfg.pin_key_dit) == LOW);  
-    s_dit_isr_t   = 0;  
-    attachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dit), dit_isr, CHANGE);  
+    s_dit_pin = hw_cfg.pin_key_dit;  
+    attachInterrupt(digitalPinToInterrupt(s_dit_pin), dit_isr, CHANGE);  
   }  
   if (hw_cfg.pin_key_dah >= 0) {  
-    detachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dah));  
     pinMode(hw_cfg.pin_key_dah, INPUT_PULLUP);  
     s_dah_isr_raw = (digitalRead(hw_cfg.pin_key_dah) == LOW);  
-    s_dah_isr_t   = 0;  
-    attachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dah), dah_isr, CHANGE);  
+    s_dah_pin = hw_cfg.pin_key_dah;  
+    attachInterrupt(digitalPinToInterrupt(s_dah_pin), dah_isr, CHANGE);  
   }  
   if (s_mode && hw_cfg.pin_key_dit >= 0)    
     Serial.printf("[KEY] mode=%u wpm=%u\n", s_mode, s_wpm);    
@@ -264,6 +270,8 @@ void keyer_poll(void) {
   dit_raw = s_dit_isr_raw; dit_t = s_dit_isr_t;  
   dah_raw = s_dah_isr_raw; dah_t = s_dah_isr_t;  
   interrupts();  
+  if (s_dit_pin < 0) dit_raw = false;         // педаль отключена в конфиге  
+  if (s_dah_pin < 0) dah_raw = false;  
   if (dit_raw != s_dit_lvl && (uint32_t)(now - dit_t) >= 3) {  
     s_dit_lvl = dit_raw; dit_edge = true;  
   }  
