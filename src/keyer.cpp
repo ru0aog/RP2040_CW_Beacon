@@ -39,9 +39,9 @@ static bool     s_key_down;       // физическое состояние в�
 static bool     s_dit_lvl, s_dah_lvl;  
 static bool     s_dit_mem, s_dah_mem;     // element memory (фронт внутри элемента)  
   
-// ISR: защёлкнутые уровни и флаги фронтов (антидребезг 3 мс по фронтам)  
-static volatile bool     s_dit_isr_lvl, s_dah_isr_lvl;  
-static volatile bool     s_dit_isr_edge, s_dah_isr_edge;  
+// ISR: последний сырой уровень и время последнего перехода.  
+// Дебаунс — в poll: уровень принимается после 3 мс стабильности.  
+static volatile bool     s_dit_isr_raw, s_dah_isr_raw;  
 static volatile uint32_t s_dit_isr_t, s_dah_isr_t;  
 static bool     s_squeeze_mem;            // squeeze memory для Iambic B  
 static bool     s_last_dash;              // чередование в squeeze  
@@ -89,23 +89,15 @@ static void key_hw(bool on) {
   if (on) tone_on(); else tone_off();  
 }  
   
-// ISR педалей: фронт фиксируется мгновенно, антидребезг — по времени между  
-// фронтами (3 мс). Работает при любом периоде loop(): короткое нажатие  
-// защёлкивается и не теряется, даже если keyer_poll() вызовется поздно.  
-static void key_isr(int8_t pin, volatile bool* lvl, volatile bool* edge,  
-                    volatile uint32_t* t) {  
-  bool raw = (digitalRead(pin) == LOW);  
-  uint32_t now = millis();  
-  if (raw != *lvl && (uint32_t)(now - *t) >= 3) {  
-    *lvl = raw; *edge = true; *t = now;  
-  }  
+// ISR педалей: фиксируем КАЖДЫЙ переход (уровень + время).  
+// Фильтрации здесь нет — отклонённый фронт терял бы конечное состояние  
+// и залипал педаль. Дебаунс по стабильности — в keyer_poll().  
+static void key_isr(int8_t pin, volatile bool* raw, volatile uint32_t* t) {  
+  *raw = (digitalRead(pin) == LOW);  
+  *t   = millis();  
 }  
-static void dit_isr(void) {  
-  key_isr(hw_cfg.pin_key_dit, &s_dit_isr_lvl, &s_dit_isr_edge, &s_dit_isr_t);  
-}  
-static void dah_isr(void) {  
-  key_isr(hw_cfg.pin_key_dah, &s_dah_isr_lvl, &s_dah_isr_edge, &s_dah_isr_t);  
-}  
+static void dit_isr(void) { key_isr(hw_cfg.pin_key_dit, &s_dit_isr_raw, &s_dit_isr_t); }  
+static void dah_isr(void) { key_isr(hw_cfg.pin_key_dah, &s_dah_isr_raw, &s_dah_isr_t); }  
   
 // ----------------------------------------------------------------------------  
 // Сессия TX: захват/освобождение тракта  
@@ -208,17 +200,15 @@ void keyer_init(void) {
   if (hw_cfg.pin_key_dit >= 0) {  
     detachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dit));   // повторный init  
     pinMode(hw_cfg.pin_key_dit, INPUT_PULLUP);  
-    s_dit_isr_lvl  = (digitalRead(hw_cfg.pin_key_dit) == LOW);  
-    s_dit_isr_edge = false;  
-    s_dit_isr_t    = 0;  
+    s_dit_isr_raw = (digitalRead(hw_cfg.pin_key_dit) == LOW);  
+    s_dit_isr_t   = 0;  
     attachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dit), dit_isr, CHANGE);  
   }  
   if (hw_cfg.pin_key_dah >= 0) {  
     detachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dah));  
     pinMode(hw_cfg.pin_key_dah, INPUT_PULLUP);  
-    s_dah_isr_lvl  = (digitalRead(hw_cfg.pin_key_dah) == LOW);  
-    s_dah_isr_edge = false;  
-    s_dah_isr_t    = 0;  
+    s_dah_isr_raw = (digitalRead(hw_cfg.pin_key_dah) == LOW);  
+    s_dah_isr_t   = 0;  
     attachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dah), dah_isr, CHANGE);  
   }  
   if (s_mode && hw_cfg.pin_key_dit >= 0)    
@@ -265,12 +255,21 @@ void keyer_poll(void) {
     }  
   }  
   
-  // забор фронтов из ISR: уровень и факт фронта уже отфильтрованы по времени  
+  // забор уровней из ISR: фронт засчитывается, когда новый уровень  
+  // стабилен >= 3 мс. Дребезг просто сдвигает момент принятия,  
+  // конечное состояние не теряется никогда.  
   bool dit_edge = false, dah_edge = false;  
+  bool dit_raw, dah_raw; uint32_t dit_t, dah_t;  
   noInterrupts();  
-  if (s_dit_isr_edge) { s_dit_isr_edge = false; s_dit_lvl = s_dit_isr_lvl; dit_edge = true; }  
-  if (s_dah_isr_edge) { s_dah_isr_edge = false; s_dah_lvl = s_dah_isr_lvl; dah_edge = true; }  
+  dit_raw = s_dit_isr_raw; dit_t = s_dit_isr_t;  
+  dah_raw = s_dah_isr_raw; dah_t = s_dah_isr_t;  
   interrupts();  
+  if (dit_raw != s_dit_lvl && (uint32_t)(now - dit_t) >= 3) {  
+    s_dit_lvl = dit_raw; dit_edge = true;  
+  }  
+  if (dah_raw != s_dah_lvl && (uint32_t)(now - dah_t) >= 3) {  
+    s_dah_lvl = dah_raw; dah_edge = true;  
+  }  
   
   // plain/ultimatic: запоминаем последнюю нажатую  
   if (dit_edge && s_dit_lvl) s_last_paddle_dash = false;  
