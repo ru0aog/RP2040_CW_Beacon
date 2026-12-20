@@ -19,5 +19,7 @@ git commit -m "Update"
 git push origin main
 
 
+tools\build.bat
+
 сетка чистых узлов
 PDDSNODES 28300000 28500000
