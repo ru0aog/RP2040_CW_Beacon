@@ -60,9 +60,9 @@ static uint16_t s_tone_hz;
   
 // последняя CW-частота (для работы при активном расписании)  
 static uint32_t s_last_cw_freq = 0;  
-// частота, на которую сейчас настроена сетка VFO (0 — сетка не наша/протухла).  
-// Пока сетка жива, нажатия ключа не переinit VFO — фаза и clk_sys не дёргаются,  
-// тон идентичен CW-задаче.  
+// последняя частота, на которую МЫ настраивали сетку (0 — не настраивали).  
+// Только информационная: решение о переinit принимает внутренний кэш  
+// pdds_eng_prepare_grid, а не эта переменная.  
 static uint32_t s_grid_freq = 0;  
 void keyer_note_cw_freq(uint32_t hz) {  
   s_last_cw_freq = hz;  
@@ -127,15 +127,19 @@ static void tx_begin(void) {
     s_st = KS_IDLE;  
     return;  
   }  
-  if (f != s_grid_freq) {                     // сетка уже на этой частоте — не трогаем  
-    if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {  
-      diag_count_vfo_error(vfo_active_backend());  
-      beacon_tx_release(TX_OWNER_KEY);  
-      s_st = KS_IDLE;  
-      return;  
-    }  
-    s_grid_freq = f;  
+  // Свой кэш не держим: внутренний кэш pdds_eng_prepare_grid сам  
+  // отслеживает base/step/ntones/clk_sys/snap — на повторном вызове с теми  
+  // же параметрами будет кэш-хит без переinit. А если между нажатиями  
+  // кто-то снял clk-boost или перестроил сетку — здесь честный переinit,  
+  // а не выход на протухшей тон-таблице (это и была «посадка» на каждом  
+  // символе: boost снимался, а наш кэш пропускал переinit).  
+  if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {  
+    diag_count_vfo_error(vfo_active_backend());  
+    beacon_tx_release(TX_OWNER_KEY);  
+    s_st = KS_IDLE;  
+    return;  
   }  
+  s_grid_freq = f;  
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);    
   led_tx(true);                       // индикация TX — как st_tx_prepare для CW    
   rt.is_transmitting = true;          // планировщик видит тракт занятым    
@@ -266,7 +270,7 @@ void keyer_poll(void) {
   if ((int32_t)(now - s_next_ms) < 0) return;  
   s_next_ms = now + 1;  
   
-  // чужой передатчик (расписание) перестроил сетку — кэш частоты невалиден  
+  // s_grid_freq — информационная метка; чужой передатчик её обнуляет  
   if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) s_grid_freq = 0;  
   
   if (s_tx_own) wd_report(WD_CH_TX);        // сессия ключа жива — канал TX обслуживаем  
