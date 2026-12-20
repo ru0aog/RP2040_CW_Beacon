@@ -100,14 +100,15 @@ static void tx_begin(void) {
   if (!beacon_tx_acquire(TX_OWNER_KEY)) { s_st = KS_ACQUIRE; return; }  
   // частота: расписание заглушено → из SET.TXT; иначе последняя CW  
   uint32_t f = (hw_cfg.key_freq_hz) ? hw_cfg.key_freq_hz : s_last_cw_freq;    
-  if (f) {  
-    if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1)) {  
-      diag_count_vfo_error(vfo_active_backend());  
-      beacon_tx_release(TX_OWNER_KEY);  
-      s_st = KS_IDLE;  
-      return;  
-    }  
-  }  
+  if (f) {    
+    // allow_snap=true — притяжка несущей к чистому узлу PDDS, как в CW-задаче    
+    if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {    
+      diag_count_vfo_error(vfo_active_backend());    
+      beacon_tx_release(TX_OWNER_KEY);    
+      s_st = KS_IDLE;    
+      return;    
+    }    
+  }    
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);  
   rt.is_transmitting = true;          // планировщик видит тракт занятым  
   s_tx_own = true;  
