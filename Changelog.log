@@ -19,3 +19,14 @@
 - fix: TXSTOP в ST_TX_PREPARE — посылка отменяется до старта.  
 - добавлена команда JTTYTX.
 
+2026-12-20 (релиз 7fc15c2):  
+- tools/beacon_panel.py — графическая панель управления (Tkinter):  
+  подключение по COM-порту, ручной запуск передач всех мод,  
+  параметры RTTY (бод/разнос/инверсия), кнопки SCHED/STATS/SETTIME/  
+  DIAG/DEVICES, переключатель телеметрии STMON, журнал с подсветкой TX.  
+- tools/build.bat — сборка панели в Windows exe (PyInstaller).  
+- serial_cmd: добавлена команда DIAG (журнал событий, причина сброса,  
+  счётчики ошибок I2C/DDS/SI/FLASH).  
+- serial_cmd: STATS выводит человекочитаемую таблицу вместо key=value.  
+- serial_cmd: RTTYTX принимает baud и shift параметрами  
+  (RTTYTX <freq> <baud_x100> <shift> <text>; shift<0 = инверсия).  
