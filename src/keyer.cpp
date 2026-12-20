@@ -66,14 +66,12 @@ static uint16_t elem_ms(bool dash) {
   return (uint16_t)(e * hw_cfg.key_weight / 100);   // weight: удлиняем/укорачиваем элемент  
 }  
 static uint16_t space_ms(void) {  
-  // стандарт: элемент+пауза = 2*dot (точка) / 4*dot (тире).  
-  // При весе w элемент = e*w/100 → пауза = e*(200-w)/100, но не меньше dot/2.  
+  // элемент+пауза = 2*dot (точка) / 4*dot (тире).  
+  // При весе w элемент = e*w/100 → пауза = d + e*(100-w)/100, но не короче dot/2.  
   uint32_t d = dot_ms();  
   uint32_t e = s_dash ? 3*d : d;  
-  int32_t  sp = (int32_t)e * (200 - hw_cfg.key_weight) / 100 - (int32_t)e + (int32_t)d;  
-  // упрощённо: sp = d + e*(100-w)/100  
-  sp = (int32_t)d + (int32_t)e * (100 - (int32_t)hw_cfg.key_weight) / 100;  
-  if (sp < (int32_t)d / 2) sp = d / 2;        // пауза не короче полуточки  
+  int32_t  sp = (int32_t)d + (int32_t)e * (100 - (int32_t)hw_cfg.key_weight) / 100;  
+  if (sp < (int32_t)d / 2) sp = d / 2;  
   return (uint16_t)sp;  
 }  
   
@@ -298,6 +296,8 @@ void keyer_poll(void) {
         key_hw(true);  
         s_phase_end = now + elem_ms(s_dash);  
         s_st = KS_ELEMENT;  
+      } else if (s_tx_own) {  
+        tx_end();                             // педали отпущены, а тракт наш — отпустить  
       }  
       break;  
   
@@ -311,7 +311,7 @@ void keyer_poll(void) {
   
     case KS_ELEMENT:  
       if ((int32_t)(now - s_phase_end) >= 0) {  
-        key_hw(false);  
+        if (!(s_mode == KM_BUG && s_dah_lvl)) key_hw(false);  // рука держит тире — не рвём  
         s_phase_end = now + space_ms();  
         s_st = KS_SPACE;  
       }  
