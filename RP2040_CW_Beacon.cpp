@@ -336,23 +336,29 @@ static void st_tx_stop() {
   log_ring_flush_deferred();   // сбросить очередь TX-событий ДО записи FINISH —  
                              // иначе TX_START уйдёт в кольцо позже TX_FINISH  
     
-  if (rt.last_tx_stop_reason == TX_STOP_OK) {
-    diag_event(EV_TX_FINISH, (uint8_t)s_tx_task);
-    g_tx_seq++;                     // {SEQ} — только успешные передачи
-    // Отметка конца TX — точка отсчёта паузы для S-задач (interval_sec).    
-    // Только при штатном финишe: после ABORT задача перезапустится    
-    // на следующей минуте — повтор после сбоя, а не молчание до паузы.    
-    uint16_t y; uint8_t mo, d, h, mi, sec, wd;    
-    if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {    
-      scheduler_note_tx_end((uint32_t)h * 3600UL +    
-                            (uint32_t)mi * 60UL + sec);    
-    }    
-  } else {    
-    diag_event(EV_TX_ABORT, rt.last_tx_stop_reason);    
-    diag_count_tx_abort();    
-    // Потерянный бэкенд → попытка отката на резервный    
-    if (rt.last_tx_stop_reason == TX_STOP_VFO_ERROR) vfo_fallback();    
-  }
+  uint8_t reason = rt.last_tx_stop_reason;  
+  if (reason == TX_STOP_OK) {  
+    diag_event(EV_TX_FINISH, (uint8_t)s_tx_task);  
+    g_tx_seq++;                     // {SEQ} — только успешные передачи  
+  } else {  
+    diag_event(EV_TX_ABORT, reason);  
+    diag_count_tx_abort();  
+    // Потерянный бэкенд → попытка отката на резервный  
+    if (reason == TX_STOP_VFO_ERROR) vfo_fallback();  
+  }  
+  
+  // Отметка конца TX — точка отсчёта паузы для S-задач (interval_sec).  
+  // Ставим при штатном финише И при остановке оператором/конце окна:  
+  // TXSTOP = «задача выполнена», следующая взводится по расписанию,  
+  // а не перезапускается немедленно. При сбоях (VFO/I2C/CONFIG) отметка  
+  // не ставится — сохраняется retry-семантика «повтор после сбоя».  
+  if (reason == TX_STOP_OK || reason == TX_STOP_CMD || reason == TX_STOP_SCHED_END) {  
+    uint16_t y; uint8_t mo, d, h, mi, sec, wd;  
+    if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {  
+      scheduler_note_tx_end((uint32_t)h * 3600UL +  
+                            (uint32_t)mi * 60UL + sec);  
+    }  
+  }  
   s_tx_task = -1;        
   s_tx_loop = false;                 // одноразовый режим: стоп снимает loop        
   g_tx_freq_override = 0;            // и принудительная частота        
