@@ -32,8 +32,8 @@ MODES = ["CW", "JTTY", "RTTY", "HELL", "WHELL", "RSID"]
 PARAM_HINT = {"CW": "WPM", "RTTY": "INV", "RSID": "код",  
               "JTTY": "", "HELL": "", "WHELL": ""}  
   
-ST_RE = re.compile(  
-    r"^\[ST\]\s+state=(\d+)"  
+ST_RE = re.compile(    
+    r"\[ST\]\s+state=(\d+)"    
     r"(?:\s+mode=(\S+))?"  
     r"(?:\s+freq=(\d+))?"  
     r"(?:\s+sym=(\d+)/(\d+))?"  
@@ -143,7 +143,8 @@ class BeaconPanel(tk.Tk):
     def __init__(self):  
         super().__init__()  
         self.title("RP2040 Beacon Panel")  
-        self.geometry("860x560")  
+        self.geometry("600x380")  
+        self.minsize(600, 380)   # ниже — панели начнут обрезаться  
   
         self.ui_q = queue.Queue()  
         self.tx_q = queue.Queue()  
@@ -163,17 +164,20 @@ class BeaconPanel(tk.Tk):
         self.port_var = tk.StringVar()  
         self.port_box = ttk.Combobox(top, textvariable=self.port_var, width=12)  
         self.port_box.pack(side="left", padx=4)  
-        ttk.Button(top, text="Обновить", command=self._refresh_ports).pack(side="left")  
-        ttk.Button(top, text="Подключить", command=self._connect).pack(side="left", padx=4)  
-        ttk.Button(top, text="STMON 1", command=lambda: self._send("STMON 1")).pack(side="left", padx=4)  
+        ttk.Button(top, text="Подключить", command=self._connect).pack(side="left", padx=4)    
+        ttk.Button(top, text="Обновить", command=self._refresh_ports).pack(side="left")    
         ttk.Button(top, text="Очистить", command=self._log_clear).pack(side="left", padx=4)  
         ttk.Button(top, text="Копировать", command=self._log_copy_all).pack(side="left", padx=4)  
-        self._refresh_ports()  
+        self._refresh_ports()    
   
-        # лог-чат  
-        self.log = scrolledtext.ScrolledText(self, state="disabled", wrap="word",  
-                                           font=("Consolas", 10))  
-        self.log.pack(fill="both", expand=True, padx=6, pady=4)  
+        # статус-бар — pack ДО лога: при сжатии окна лог ужимается первым    
+        self.status_var = tk.StringVar(value="нет соединения")    
+        ttk.Label(self, textvariable=self.status_var, relief="sunken",    
+                  anchor="w", font=("Consolas", 10)).pack(fill="x", side="bottom")    
+  
+        # лог-чат — создаём здесь, pack — в конце _build_ui (последним)      
+        self.log = scrolledtext.ScrolledText(self, state="disabled", wrap="word",      
+                                           font=("Consolas", 10))      
         self.log.tag_config("sys", foreground="gray")  
         self.log.tag_config("tx", foreground="blue")  
         self.log.tag_config("st", foreground="darkgreen")  
@@ -187,8 +191,18 @@ class BeaconPanel(tk.Tk):
         self.log.bind("<Button-3>",  
                       lambda e: menu.tk_popup(e.x_root, e.y_root))  
   
-        # панель передачи  
-        tx = ttk.LabelFrame(self, text="Передача (GTX)")  
+        # окно передаваемого текста — накапливает ch=U+XXXX из [ST]  
+        txf = ttk.LabelFrame(self, text="Передаётся")  
+        txf.pack(fill="x", padx=6, pady=2)  
+        self.tx_text_var = tk.StringVar(value="")  
+        ttk.Label(txf, textvariable=self.tx_text_var,  
+                  font=("Consolas", 14), anchor="w").pack(fill="x", padx=4)  
+        self._tx_chars = []          # накопленные символы текущей посылки    
+        self._last_idx = None        # последний обработанный sym-индекс    
+
+
+        # панель передачи    
+        tx = ttk.LabelFrame(self, text="Передача (GTX)")    
         tx.pack(fill="x", padx=6, pady=4)  
   
         ttk.Label(tx, text="Мода:").grid(row=0, column=0, sticky="w")  
@@ -204,12 +218,18 @@ class BeaconPanel(tk.Tk):
         self.freq_ent.grid(row=0, column=3, padx=4)  
         self._entry_menu(self.freq_ent)  
   
-        self.param_lbl = ttk.Label(tx, text="WPM:")  
-        self.param_lbl.grid(row=0, column=4, sticky="w")  
-        self.param_var = tk.StringVar(value="20")  
-        self.param_ent = ttk.Entry(tx, textvariable=self.param_var, width=6)  
-        self.param_ent.grid(row=0, column=5, padx=4)  
-        self._entry_menu(self.param_ent)  
+        self.param_lbl = ttk.Label(tx, text="WPM:")    
+        self.param_lbl.grid(row=0, column=4, sticky="w")    
+        self.param_var = tk.StringVar(value="20")    
+        self.param_ent = ttk.Entry(tx, textvariable=self.param_var, width=6)    
+        self.param_ent.grid(row=0, column=5, padx=4)    
+        self._entry_menu(self.param_ent)    
+  
+        # доп. параметр RTTY: разнос, Гц (отрицательный = инверсия, -170 = INV)    
+        self.rtty_shift_lbl = ttk.Label(tx, text="Разнос, Гц:")    
+        self.rtty_shift_var = tk.StringVar(value="170")    
+        self.rtty_shift_ent = ttk.Entry(tx, textvariable=self.rtty_shift_var, width=6)    
+        self._entry_menu(self.rtty_shift_ent)    
   
         ttk.Label(tx, text="Текст:").grid(row=1, column=0, sticky="w")  
         self.text_var = tk.StringVar(value="TEST RU0AOG")  
@@ -230,13 +250,11 @@ class BeaconPanel(tk.Tk):
         ent.pack(side="left", fill="x", expand=True, padx=4)  
         ent.bind("<Return>", lambda e: self._send(self.cmd_var.get()))  
         self._entry_menu(ent)  
-        ttk.Button(cmd, text="Отправить",  
-                   command=lambda: self._send(self.cmd_var.get())).pack(side="left")  
-  
-        # статус-бар  
-        self.status_var = tk.StringVar(value="нет соединения")  
-        ttk.Label(self, textvariable=self.status_var, relief="sunken",  
-                  anchor="w", font=("Consolas", 10)).pack(fill="x", side="bottom")  
+        ttk.Button(cmd, text="Отправить",    
+                   command=lambda: self._send(self.cmd_var.get())).pack(side="left")    
+    
+        # лог упаковываем ПОСЛЕДНИМ — при нехватке места сжимается первым    
+        self.log.pack(fill="both", expand=True, padx=6, pady=4)    
   
     # --- логика ------------------------------------------------------------  
     def _refresh_ports(self):  
@@ -248,10 +266,22 @@ class BeaconPanel(tk.Tk):
     def _connect(self):  
         self.worker.set_port(self.port_var.get())  
   
-    def _on_mode(self, _=None):  
-        hint = PARAM_HINT.get(self.mode_var.get(), "")  
-        self.param_lbl.config(text=(hint + ":") if hint else "Парам:")  
-        self.param_ent.config(state="normal" if hint else "disabled")  
+    def _on_mode(self, _=None):    
+        mode = self.mode_var.get()  
+        hint = PARAM_HINT.get(mode, "")    
+        self.param_lbl.config(text=(hint + ":") if hint else "Парам:")    
+        self.param_ent.config(state="normal" if hint else "disabled")    
+        # RTTY: бод фиксирован в прошивке (45.45), разнос редактируемый,    
+        # отрицательное значение = инверсия (-170 = INV)    
+        if mode == "RTTY":      
+            self.param_lbl.config(text="Бод:")      
+            self.param_var.set("45")      
+            self.param_ent.config(state="disabled")   # прошивка: фикс. 45.45      
+            self.rtty_shift_lbl.grid(row=0, column=6, sticky="w")      
+            self.rtty_shift_ent.grid(row=0, column=7, padx=2)      
+        else:    
+            self.rtty_shift_lbl.grid_remove()    
+            self.rtty_shift_ent.grid_remove()    
   
     def _send(self, cmd):  
         cmd = (cmd or "").strip()  
@@ -269,18 +299,30 @@ class BeaconPanel(tk.Tk):
         if not freq.isdigit():  
             self._log("!! частота должна быть в Гц", "sys")  
             return  
-        parts = ["GTX", mode, freq]  
-        if PARAM_HINT.get(mode) and param:  
-            parts.append(param)  
-        parts.append(text)  
-        self._send(" ".join(parts))  
+        if mode == "RTTY":  
+            try:  
+                baud = int(float(self.rtty_baud_var.get().strip()) * 100)  
+            except ValueError:  
+                baud = 4545  
+            try:  
+                shift = int(self.rtty_shift_var.get().strip())  
+            except ValueError:  
+                shift = 170  
+            # RTTYTX <freq> <baud_x100> <shift> <text>; shift<0 = INV  
+            self._send(f"RTTYTX {freq} {baud} {shift} {text}")  
+            return  
+        parts = ["GTX", mode, freq]    
+        if PARAM_HINT.get(mode) and param:    
+            parts.append(param)    
+        parts.append(text)    
+        self._send(" ".join(parts))    
   
     def _drain_queue(self):  
         try:  
             while True:  
                 kind, text = self.ui_q.get_nowait()  
-                if kind == "rx":  
-                    m = ST_RE.match(text)  
+                if kind == "rx":    
+                    m = ST_RE.search(text)   # [ST] может быть склеен с эхом: "T[ST] ..."    
                     if m:  
                         self._update_status(m)  
                         self._log(text, "st")  
@@ -308,8 +350,23 @@ class BeaconPanel(tk.Tk):
         if ch:  
             cp = int(ch, 16)  
             sym = f" '{chr(cp)}'" if 0x20 <= cp < 0x7F or 0x400 <= cp <= 0x4FF else ""  
-        prog = f" sym={idx}/{total}" if idx else ""  
-        self.status_var.set(f"{name}  mode={mode}  freq={freq}{prog}{sym}")  
+        prog = f" sym={idx}/{total}" if idx else ""      
+        self.status_var.set(f"{name}  mode={mode}  freq={freq}{prog}{sym}")      
+        # окно «Передаётся»: сброс на TX_PREPARE, накопление по смене idx    
+        if st == 6:                              # TX_PREPARE — новая посылка    
+            self._tx_chars = []    
+            self._last_idx = None    
+            self.tx_text_var.set("")    
+        elif st == 7 and ch and idx is not None and idx != self._last_idx:  
+            cp = int(ch, 16)  
+            if cp == 0:  
+                return                       # ch=U+0000 — символ ещё не назначен,  
+                                             # idx НЕ запоминаем: реальный символ  
+                                             # придёт с тем же idx  
+            c = chr(cp) if 0x20 <= cp < 0x7F or 0x400 <= cp <= 0x4FF else "·"  
+            self._tx_chars.append(c)  
+            self.tx_text_var.set("".join(self._tx_chars))  
+            self._last_idx = idx  
 
     def _log_select_all(self, _=None):  
         self.log.tag_add("sel", "1.0", "end")  
@@ -323,6 +380,9 @@ class BeaconPanel(tk.Tk):
         self.log.config(state="normal")  
         self.log.delete("1.0", "end")  
         self.log.config(state="disabled")  
+        self._tx_chars = []  
+        self._last_idx = None  
+        self.tx_text_var.set("")  
 
     def _entry_menu(self, w):  
         """ПКМ-меню Вырезать/Копировать/Вставить + Ctrl+V/C/X в любой раскладке."""  

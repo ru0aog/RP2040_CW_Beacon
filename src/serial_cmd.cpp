@@ -39,6 +39,8 @@ extern bool     g_rtty_invert;      // инверсия mark/space для RTTY (
 extern char     g_tx_text[1024];    // текст посылки (главный файл, = CW_MAX_MSG)
 extern uint8_t  g_rsid_code;        // код RSID для RSIDTX (главный файл)    
 extern uint8_t  g_cw_wpm;           // скорость CW, WPM (главный файл)
+extern uint16_t g_rtty_baud_x100; // RTTYTX baud x100 (главный файл)  
+extern int16_t  g_rtty_shift_hz;  // RTTYTX разнос, <0 = INV (главный файл)  
 
 static void cmd_fmap(void);         // определение в конце файла    
 
@@ -79,7 +81,7 @@ static void cmd_help() {
   Serial.println(F("-- Передача (все DDS-команды блокируются при TX) --"));
   Serial.println(F("TXTEST [freq_hz] — одна посылка (по умолч. 14.097 МГц)"));
   Serial.println(F("TXLOOP [freq_hz] — непрерывная JTTY-посылка, TXSTOP — стоп"));
-  Serial.println(F("RTTYTX <freq_hz> [INV] <текст> — RTTY-45 посылка"));
+  Serial.println(F("RTTYTX <freq_hz> [baud_x100 shift] [INV] <текст> — RTTY (shift<0=INV)"));
   Serial.println(F("RTTYLOOP <freq_hz> [INV] <текст> — RTTY-45 по кольцу до TXSTOP"));  
   Serial.println(F("RSIDTX <freq_hz> <код> — RSID-маркер (RTTY-45 = 39)"));  
   Serial.println(F("CWTX <freq_hz> [WPM] <текст> — CW-посылка (A1A)"));  
@@ -368,11 +370,24 @@ static void cmd_rttytx(const char* args) {
     Serial.println(F("Формат: RTTYTX <freq_hz> [INV] <текст>"));  
     return;  
   }  
-  // пропускаем число и пробелы  
-  while (*args && *args != ' ') args++;  
-  while (*args == ' ') args++;  
-  bool inv = false;  
-  if (!strncasecmp(args, "INV ", 4)) { inv = true; args += 4; }  
+  // пропускаем число и пробелы    
+  while (*args && *args != ' ') args++;    
+  while (*args == ' ') args++;    
+  // опциональные baud_x100 и shift_hz (shift<0 = INV); старый "INV" тоже принимаем  
+  unsigned baud = 0; int shift = 0;  
+  if (sscanf(args, "%u", &baud) == 1 && baud >= 1000 && baud <= 30000) {  
+    while (*args && *args != ' ') args++;  
+    while (*args == ' ') args++;  
+    if (sscanf(args, "%d", &shift) == 1 && shift >= -2000 && shift <= 2000 && shift) {  
+      while (*args && *args != ' ') args++;  
+      while (*args == ' ') args++;  
+    } else shift = 0;  
+  } else baud = 0;  
+  bool inv = false;    
+  if (!strncasecmp(args, "INV ", 4)) { inv = true; args += 4; }    
+  if (shift < 0) inv = true;              // -170 = INV — конвенция панели  
+  g_rtty_baud_x100 = (uint16_t)baud;    
+  g_rtty_shift_hz  = (int16_t)(shift ? shift : (inv ? -170 : 0));    
   if (!*args) {  
     Serial.println(F("RTTYTX: пустой текст"));  
     return;  

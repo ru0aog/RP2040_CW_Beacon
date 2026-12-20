@@ -165,7 +165,9 @@ static void st_config_update() {
 uint32_t g_tx_freq_override = 0;    // 0 = из задачи; >0 = принудительная частота
 uint8_t  g_tx_mode_override = 0xFF; // 0xFF = из задачи; иначе ModeId (RTTYTX/RSIDTX)
 char     g_tx_text[1024] = {0};     // текст из RTTYTX <текст>; "" = build_tx_message
-bool     g_rtty_invert = false;     // RTTYTX INV — инверсия mark/space
+bool     g_rtty_invert = false;     // RTTYTX INV — инверсия mark/space  
+uint16_t g_rtty_baud_x100 = 0;      // RTTYTX baud x100; 0 = из задачи/дефолт 45.45  
+int16_t  g_rtty_shift_hz  = 0;      // RTTYTX разнос, Гц; <0 = INV; 0 = дефолт 170  
 uint8_t  g_rsid_code = 39;          // код из RSIDTX <код>; 39 = RTTY-45 по умолчанию
 uint8_t  g_cw_wpm = 20;             // скорость CW по умолчанию
 uint32_t g_tx_seq = 0;              // счётчик успешных TX — макрос {SEQ}
@@ -199,9 +201,14 @@ static void st_tx_prepare() {
 
   // RTTY-параметры задачи ДО desc(): baud/shift/invert меняют сетку.  
   // Для не-RTTY задач поля = 0 → дефолты 45.45/170, безопасно.  
-  if (mode_id == MODE_RTTY || mode_id == MODE_SEQ)  
-    rtty_set_params(t->active ? t->rtty_baud_x100 : 0,  
-                    t->active ? t->rtty_shift_hz  : 0);
+  if (mode_id == MODE_RTTY || mode_id == MODE_SEQ) {  
+    // Ручная команда (RTTYTX/GTX) — параметры из глобалов; иначе — из задачи  
+    bool manual = (g_tx_mode_override != 0xFF);  
+    rtty_set_params(manual ? g_rtty_baud_x100  
+                           : (t->active ? t->rtty_baud_x100 : 0),  
+                    manual ? g_rtty_shift_hz  
+                           : (t->active ? t->rtty_shift_hz  : 0));  
+  }  
 
   // Сетка тонов: база = freq_hz + смещение мода        
   const ModeDesc* md = s_mode->desc();        

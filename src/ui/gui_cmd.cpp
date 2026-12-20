@@ -18,8 +18,10 @@ extern char     g_tx_text[256];   // размер обязателен для si
 extern uint32_t g_tx_freq_override;  
 extern uint8_t  g_tx_mode_override;  
 extern uint8_t  g_cw_wpm;  
-extern bool     g_rtty_invert;  
-extern uint8_t  g_rsid_code;  
+extern bool     g_rtty_invert;    
+extern uint16_t g_rtty_baud_x100;   // RTTY: бод x100 (RTTYTX/GTX)    
+extern int16_t  g_rtty_shift_hz;    // RTTY: разнос, <0 = INV    
+extern uint8_t  g_rsid_code;    
 extern BeaconRuntime rt;   // rt.state — если не виден через beacon_state.h  
   
 // --- STMON ------------------------------------------------------------------  
@@ -99,9 +101,16 @@ void gui_cmd_gtx(char* arg) {
             g_cw_wpm = (uint8_t)param;  
         }  
         break;  
-    case MODE_RTTY:  
-        g_rtty_invert = (param > 0);  
-        break;  
+    case MODE_RTTY:    
+        // param = baud_x100 (опционально); разнос/INV — через g_rtty_shift_hz,    
+        // который ставит RTTYTX. Без парама — текущие g_rtty_* не трогаем.    
+        if (param >= 0) {    
+            if (param < 1000 || param > 30000) {    
+                printf("ERR GTX: rtty baud_x100 1000..30000\n"); return;    
+            }    
+            g_rtty_baud_x100 = (uint16_t)param;    
+        }    
+        break;    
     case MODE_RSID:  
         if (param < 0 || param > 255) { printf("ERR GTX: rsid code 0..255\n"); return; }  
         g_rsid_code = (uint8_t)param;  
