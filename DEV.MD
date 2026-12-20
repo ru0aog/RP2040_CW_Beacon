@@ -104,7 +104,10 @@
   Фильтр STATE_CHANGE в `log_ring` применён — кольцо растёт медленнее.    
 - `NA,NA` в дате у TX_START — RTC-чтение в момент TX неуспешно (I2C-наводки);    
   открыто: кэшировать последний валидный epoch из `rtc_poll`.    
-    
+- gui_status репортит работу ключа: [ST] state=7 mode=KEY на захват  
+  тракта, state=2 mode=KEY на освобождение (по фронту  
+  rt.tx_owner == TX_OWNER_KEY). Панель показывает ON AIR.  
+
 ## Секвенсор сегментов TX (src/trx/tx_seq.cpp, этап 2 шаблонизатора)    
     
 - Активируется автоматически: `tx_seq_present()` ищет макросы этапа 2    
@@ -145,6 +148,11 @@
   (+shift/2); для CW/JTTY — на freq. Snap для CAR/RSID отключён.  
 - `tx_seq_set_ctx` расширен rtty_baud_x100/rtty_shift_hz — параметры  
   RTTY задачи применяются в seg_begin перед rtty_load_message.  
+- WPM ручных посылок: CWTX/GTX пишут g_tx_wpm_override (не g_cw_wpm);  
+  st_tx_prepare берёт eff_wpm = t->param ? t->param :  
+  (override ? override : g_cw_wpm); сброс в st_tx_stop на всех путях  
+  завершения TX (BUGS #55). CWLOOP держит override все итерации —  
+  st_tx_stop между ними не вызывается.  
 
 ## Кириллица UTF-8 в сообщениях    
     
@@ -202,6 +210,40 @@
   просроченные слоты пропускаются, накопления ошибки нет.  
 - `s_key_state = true` в start() — учитывает поднятый вызывающим  
   ключ ({CAR}-сегмент секвенсора).  
+
+## Телеграфный ключ (src/keyer.cpp)  
+  
+- Неблокирующий FSM (KS_IDLE/KS_ACQUIRE/KS_ELEMENT/KS_SPACE), шаг 1 мс.  
+  Режимы KEY_MODE: 0=off 1=iambicA 2=iambicB 3=straight 4=bug  
+  5=ultimatic 6=plain.  
+- Педали: GPIO-прерывания защёлкивают фронты (s_*_isr_raw/t), дебаунс  
+  по стабильности 3 мс в poll — короткие нажатия не теряются,  
+  залипаний нет (BUGS #49, #50).  
+- Фронты несущей ставит аппаратный таймер add_repeating_timer_ms(-1)  
+  (key_timer_cb): vfo_key() → pio_sm_set_consecutive_pindirs —  
+  ISR-безопасно. Джиттер poll-фронтов давал фазовый шум и рваные  
+  края элементов (BUGS #53). В IRQ нельзя: tone/led/beacon_tx_release —  
+  tx_end() отложен через s_tx_end_req → poll.  
+- Переменные, читаемые из IRQ, объявлены volatile: s_st, s_phase_end,  
+  s_dash, s_key_down, s_dit/dah_lvl, s_dit/dah_mem, s_squeeze_mem,  
+  s_last_dash, s_wpm, s_tx_end_req.  
+- Сессия TX: tx_begin() захватывает TX_OWNER_KEY, поднимает  
+  rt.is_transmitting и pin_amp_act; tx_end() отпускает. Сетка VFO  
+  НЕ разбирается между нажатиями — vfo_prepare_grid() вызывается  
+  всегда, внутренний кэш pdds_eng_prepare_grid решает сам (наш  
+  s_grid_freq — только для settle-логики).  
+- s_settle_until = millis()+30 после переinit сетки — первый фронт  
+  ждёт захвата PLL/clk_sys, иначе тон «садится с размаху» (BUGS #54).  
+  На кэш-хите задержки нет.  
+- st_idle() в loop() заглушен при rt.is_transmitting — активность  
+  idle-ветки грязнила тон во время манипуляции (BUGS #52).  
+- Сторож нажатия: key_wd_s (10..300 с, 0=off — парсер пока клампит  
+  в 10, см. TODO); при срабатывании — tx_end + защёлка до отпускания  
+  обеих педалей.  
+- Чужой кадр расписания инвалидирует сетку: rt.is_transmitting &&  
+  tx_owner != TX_OWNER_KEY → s_grid_freq = 0.  
+- keyer_note_cw_freq() вызывается из CW-задач — KEY_FREQ=0 означает  
+  «последняя CW-частота».  
 
 ## DDS-бэкенды    
     
