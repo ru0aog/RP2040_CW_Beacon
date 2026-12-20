@@ -250,22 +250,27 @@ static void st_tx_prepare() {
       return;  
     }  
   }  
-  bool load_ok;  
-  if (tx_seq_present(msg)) {  
-    // Секвенсор этапа 2: в тексте есть {RSID}/{CAR=s}/{PAUSE=s}/{REP=n}.  
-    // Мода текстовых сегментов = мода задачи (mode_id), param свободен.  
-    // Контекст ДО encode — freq/wpm/мода нужны парсеру сегментов.  
-    s_mode = mode_seq();  
-    tx_seq_set_ctx(freq_hz,    
-                   (mode_id == MODE_CW)    
-                     ? ((t->active && t->param) ? (uint8_t)t->param : g_cw_wpm)    
-                     : g_cw_wpm,          // wpm для CW-сегментов    
-                   g_rsid_code,           // RSID по умолчанию — из конфига    
-                   mode_id,               // мода текстовых сегментов    
-                   t->active ? t->rtty_baud_x100 : 0,   // RTTY baud x100    
-                   t->active ? t->rtty_shift_hz  : 0);  // RTTY shift, <0=inv
-    load_ok = s_mode->encode(msg, nullptr, 0) > 0;  
-  } else {  
+  // Контекст телеметрии/секвенсора — всегда, не только при макросах:  
+  // gui_status читает freq/mode отсюда, иначе [ST] показывает mode=CW freq=0.  
+  bool manual = (g_tx_mode_override != 0xFF);   // как в rtty_set_params выше  
+  tx_seq_set_ctx(freq_hz,    
+                 (mode_id == MODE_CW)    
+                   ? ((t->active && t->param) ? (uint8_t)t->param : g_cw_wpm)    
+                   : g_cw_wpm,          // wpm для CW-сегментов    
+                 g_rsid_code,           // RSID по умолчанию — из конфига    
+                 mode_id,               // мода текстовых сегментов    
+                 manual ? g_rtty_baud_x100    
+                        : (t->active ? t->rtty_baud_x100 : 0),  // RTTY baud x100    
+                 manual ? g_rtty_shift_hz    
+                        : (t->active ? t->rtty_shift_hz  : 0)); // RTTY shift, <0=inv    
+  
+  bool load_ok;    
+  if (tx_seq_present(msg)) {    
+    // Секвенсор этапа 2: в тексте есть {RSID}/{CAR=s}/{PAUSE=s}/{REP=n}.    
+    // Мода текстовых сегментов = мода задачи (mode_id), param свободен.    
+    s_mode = mode_seq();    
+    load_ok = s_mode->encode(msg, nullptr, 0) > 0;    
+  } else {    
     switch (mode_id) {  
       case MODE_CW:   load_ok = cw_load_message(msg,  
                           (t->active && t->param) ? (uint8_t)t->param : g_cw_wpm);  

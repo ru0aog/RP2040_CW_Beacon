@@ -260,42 +260,53 @@ class BeaconPanel(tk.Tk):
         tx = ttk.LabelFrame(self, text="Передача (GTX)")    
         tx.pack(fill="x", padx=6, pady=4)  
   
-        ttk.Label(tx, text="Мода:").grid(row=0, column=0, sticky="w")  
-        self.mode_var = tk.StringVar(value="CW")  
-        self.mode_box = ttk.Combobox(tx, textvariable=self.mode_var,  
-                                     values=MODES, width=7, state="readonly")  
-        self.mode_box.grid(row=0, column=1, padx=4)  
-        self.mode_box.bind("<<ComboboxSelected>>", self._on_mode)  
+        ttk.Label(tx, text="Мода:").grid(row=0, column=0, sticky="w")    
+        self.mode_var = tk.StringVar(value="CW")    
+        self.mode_box = ttk.Combobox(tx, textvariable=self.mode_var,    
+                                     values=MODES, width=7, state="readonly")    
+        self.mode_box.grid(row=0, column=1, padx=(2, 8), sticky="w")    
+        self.mode_box.bind("<<ComboboxSelected>>", self._on_mode)    
+    
+        ttk.Label(tx, text="Частота, Гц:").grid(row=0, column=2, sticky="w")    
+        self.freq_var = tk.StringVar(value="14076000")    
+        self.freq_ent = ttk.Entry(tx, textvariable=self.freq_var, width=12)    
+        self.freq_ent.grid(row=0, column=3, padx=(2, 8), sticky="w")    
+        self._entry_menu(self.freq_ent)    
+    
+        self.param_lbl = ttk.Label(tx, text="WPM:")      
+        self.param_lbl.grid(row=0, column=4, sticky="w")      
+        self.param_var = tk.StringVar(value="20")      
+        # Combobox: для RTTY — пресеты бод, для остальных мод работает как Entry    
+        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=6)      
+        self.param_ent.grid(row=0, column=5, padx=(2, 8), sticky="w")      
+        self._entry_menu(self.param_ent)      
   
-        ttk.Label(tx, text="Частота, Гц:").grid(row=0, column=2, sticky="w")  
-        self.freq_var = tk.StringVar(value="14097000")  
-        self.freq_ent = ttk.Entry(tx, textvariable=self.freq_var, width=12)  
-        self.freq_ent.grid(row=0, column=3, padx=4)  
-        self._entry_menu(self.freq_ent)  
-  
-        self.param_lbl = ttk.Label(tx, text="WPM:")    
-        self.param_lbl.grid(row=0, column=4, sticky="w")    
-        self.param_var = tk.StringVar(value="20")    
-        # Combobox: для RTTY — пресеты бод, для остальных мод работает как Entry  
-        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=6)    
-        self.param_ent.grid(row=0, column=5, padx=2)    
-        self._entry_menu(self.param_ent)    
-  
-        # доп. параметр RTTY: разнос, Гц (отрицательный = инверсия, -170 = INV)    
-        self.rtty_shift_lbl = ttk.Label(tx, text="Разнос, Гц:")    
+        # доп. параметры RTTY: разнос, Гц + чекбокс инверсии mark/space      
+        self.rtty_shift_lbl = ttk.Label(tx, text="Разнос, Гц:")      
         self.rtty_shift_var = tk.StringVar(value="170")    
-        self.rtty_shift_ent = ttk.Entry(tx, textvariable=self.rtty_shift_var, width=6)    
-        self._entry_menu(self.rtty_shift_ent)    
+        self.rtty_inv_var   = tk.BooleanVar(value=False)   # инверсия mark/space    
+        self.rtty_shift_ent = ttk.Entry(tx, textvariable=self.rtty_shift_var, width=6)      
+        self._entry_menu(self.rtty_shift_ent)      
+        self.rtty_inv_chk = ttk.Checkbutton(tx, text="Инверсия",    
+                                          variable=self.rtty_inv_var)    
   
         ttk.Label(tx, text="Текст:").grid(row=1, column=0, sticky="w")  
-        self.text_var = tk.StringVar(value="TEST RU0AOG")  
-        self.text_ent = ttk.Entry(tx, textvariable=self.text_var, width=60)  
-        self.text_ent.grid(row=1, column=1, columnspan=5, sticky="we", padx=4)  
-        self._entry_menu(self.text_ent)  
-  
-        ttk.Button(tx, text="Передать", command=self._send_gtx).grid(row=1, column=6, padx=4)  
-        self.stop_btn = ttk.Button(tx, text="СТОП", command=lambda: self._send("TXSTOP"))  
-        self.stop_btn.grid(row=1, column=7, padx=4)  
+        self.text_var = tk.StringVar(value="--- TEST RU0AOG/В ----")
+        self.text_ent = ttk.Entry(tx, textvariable=self.text_var, width=30)      
+        self.text_ent.grid(row=1, column=1, columnspan=5, sticky="w", padx=4)        
+        self._entry_menu(self.text_ent)    
+    
+        # кнопки — в свободных колонках строки «Текст» (6–8 заняты RTTY    
+        # только в строке 0), прижаты вправо    
+        ttk.Button(tx, text="Передать", command=self._send_gtx).grid(row=1, column=6, columnspan=2, padx=4, sticky="e")          
+        self.stop_btn = ttk.Button(tx, text="СТОП", command=lambda: self._send("TXSTOP"))          
+        self.stop_btn.grid(row=1, column=8, padx=4, sticky="e")          
+      
+        # лишняя ширина уходит в пустую колонку 9 (после «Инверсия») —    
+        # параметры прижаты влево к «Моде»    
+        for c in range(0, 10):    
+            tx.columnconfigure(c, weight=0)    
+        tx.columnconfigure(9, weight=1)    
   
         # строка ручных команд  
         cmd = ttk.Frame(self)  
@@ -341,19 +352,23 @@ class BeaconPanel(tk.Tk):
         hint = PARAM_HINT.get(mode, "")    
         self.param_lbl.config(text=(hint + ":") if hint else "Парам:")    
         self.param_ent.config(state="normal" if hint else "disabled")    
-        # RTTY: бод и разнос редактируемые — уходят в RTTYTX <freq> <baud_x100> <shift>;  
-        # отрицательный разнос = инверсия (-170 = INV)      
-        if mode == "RTTY":  
-            self.param_lbl.config(text="Бод:")  
-            self.param_var.set("45.45")  
-            self.param_ent.config(state="normal",  
-                                  values=("45.45", "50", "75", "100", "110", "150", "300"))    
+        # RTTY: бод и разнос редактируемые — уходят в RTTYTX <freq> <baud_x100> <shift>;    
+        # чекбокс «Инверсия» делает разнос отрицательным (-170 = INV)        
+        if mode == "RTTY":      
+            self.param_lbl.config(text="Бод:")      
+            self.param_var.set("45.45")      
+            self.param_ent.config(state="normal",      
+                                  values=("45.45", "50", "75", "100", "110", "150", "300"))        
             self.rtty_shift_lbl.grid(row=0, column=6, sticky="w")        
-            self.rtty_shift_ent.grid(row=0, column=7, padx=2)        
-        else:      
-            self.param_ent.config(values=())   # убрать RTTY-пресеты    
-            self.rtty_shift_lbl.grid_remove()      
-            self.rtty_shift_ent.grid_remove()      
+            self.rtty_shift_ent.grid(row=0, column=7, padx=(2, 8), sticky="w")        
+            self.rtty_inv_chk.grid(row=0, column=8, padx=(2, 0), sticky="w")        
+        else:          
+            self.param_ent.config(values=())   # убрать RTTY-пресеты        
+            # дефолт параметра по моде — иначе в WPM остаётся "45.45" от RTTY      
+            self.param_var.set({"CW": "20", "RSID": ""}.get(mode, ""))      
+            self.rtty_shift_lbl.grid_remove()          
+            self.rtty_shift_ent.grid_remove()          
+            self.rtty_inv_chk.grid_remove()    
   
     def _send(self, cmd):  
         cmd = (cmd or "").strip()  
@@ -377,16 +392,23 @@ class BeaconPanel(tk.Tk):
                 baud = int(float(self.param_var.get().strip()) * 100)  
             except ValueError:  
                 baud = 4545  
-            try:  
-                shift = int(self.rtty_shift_var.get().strip())  
-            except ValueError:  
-                shift = 170  
-            # RTTYTX <freq> <baud_x100> <shift> <text>; shift<0 = INV  
-            self._send(f"RTTYTX {freq} {baud} {shift} {text}")  
+            try:    
+                shift = abs(int(self.rtty_shift_var.get().strip()))    
+            except ValueError:    
+                shift = 170    
+            if self.rtty_inv_var.get():    
+                shift = -shift    
+            # RTTYTX <freq> <baud_x100> <shift> <text>; shift<0 = INV    
+            self._send(f"RTTYTX {freq} {baud} {shift} {text}")    
             return  
-        parts = ["GTX", mode, freq]    
-        if PARAM_HINT.get(mode) and param:    
-            parts.append(param)    
+        parts = ["GTX", mode, freq]      
+        if PARAM_HINT.get(mode) and param:      
+            try:    
+                param = str(int(float(param)))   # "45.45" → "45", мусор → пропуск    
+            except ValueError:    
+                param = ""    
+            if param:    
+                parts.append(param)      
         parts.append(text)    
         self._send(" ".join(parts))    
   

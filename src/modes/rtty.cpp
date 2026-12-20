@@ -1,5 +1,5 @@
 // ============================================================================  
-// src/modes/rtty.cpp — мода RTTY 45.45 бод / 170 Гц, ITA-2, контракт Mode  
+// src/modes/rtty.cpp — мода RTTY (дефолт 45.45 бод / 170 Гц), ITA-2/МТК-2    
 // Посылка на символ: start(space,1бит) + 5 бит LSB-first + stop(mark,1.5бита).  
 // Между посылками — mark (idle). Частота задачи = середина mark/space:  
 // тон 0 = space (-85 Гц), тон 1 = mark (+85 Гц); invert меняет местами.  
@@ -84,10 +84,11 @@ static bool     s_invert;
 // Эхо: символ посылки = 15 полубитовых слотов (start2 + 5×2 + stop3).  
 // s_sym_echo[i] = печатный символ для i-го кода; 0 = служебный  
 // (DIDLE-преамбула, сдвиги регистра, хвост mark — без эха).  
-#define RTTY_SYM_SLOTS  15  
-static char     s_sym_echo[RTTY_MAX_MSG]; // по символу на код, хватает с запасом  
-static uint16_t s_sym_idx;                // номер текущего кода в посылке  
-static uint8_t  s_slot_in_sym;            // слот внутри кода 0..14 
+#define RTTY_SYM_SLOTS  7    // записей на код: start + 5 бит + stop  
+static char     s_sym_echo[RTTY_MAX_MSG]; // по символу на код, хватает с запасом    
+static uint16_t s_sym_idx;                // номер текущего кода в посылке    
+static uint16_t s_sym_total;              // фактическое число кодов — для [ST] total    
+static uint8_t  s_slot_in_sym;            // слот внутри кода 0..6
 
 // ----------------------------------------------------------------------------  
 static ModeDesc s_desc = {    
@@ -129,9 +130,9 @@ static uint16_t rtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   uint16_t sym = 0;                       // номер кода (для эхо-таблицы) 
   uint8_t reg = 0;                        // 0=LTRS, 1=FIGS, 2=RUS    
   
-  // DIDLE: 15 слотов mark (= один код по длине) — даёт декодеру захват    
-  // и сохраняет выравнивание эхо-счётчика по RTTY_SYM_SLOTS.    
-  for (int i = 0; i < 15 && n < buf_size; i++) { tones[n] = RTTY_MARK; s_dur[n] = 2; n++; }    
+  // DIDLE: 7 записей mark = 15 полубит (6×2 + 1×3) — ровно один код по длине,  
+  // сохраняет выравнивание эхо-счётчика по RTTY_SYM_SLOTS.  
+  for (int i = 0; i < 7 && n < buf_size; i++) { tones[n] = RTTY_MARK; s_dur[n] = (i == 6) ? 3 : 2; n++; }      
   if (sym < RTTY_MAX_MSG) s_sym_echo[sym] = 0;           // преамбула — без эха    
   sym++;
   
@@ -146,16 +147,17 @@ static uint16_t rtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
     sym++;
   }  
   
-  for (const char* p = msg; *p && n + 15 < buf_size; p++) {
-    uint8_t c = (uint8_t)*p;    
-    uint8_t code; uint8_t need_reg = 0;   // 0=LTRS, 1=FIGS, 2=RUS    
+  for (const char* p = msg; *p && n + 15 < buf_size; p++) {  
+    uint8_t c = (uint8_t)*p;      
+    uint8_t code; uint8_t need_reg = 0;   // 0=LTRS, 1=FIGS, 2=RUS      
+    uint16_t u = 0;                       // пара МТК-2 (для эхо кириллицы)  
     
     // Кириллица UTF-8: пары 0xD0/0xD1 + второй байт
     if (c == 0xD0 || c == 0xD1) {
       uint8_t c2 = (uint8_t)p[1];
       if (!c2) break;
       p++;                                // съели второй байт
-      uint16_t u = ((uint16_t)c2 << 8) | c;
+      u = ((uint16_t)c2 << 8) | c;  
       // строчные -> заглавные: а..п (D0 B0..BF) -> А..П (D0 90..9F),
       // р..я (D1 80..8F) -> Р..Я (D0 A0..AF); Ё/ё -> Е
       if (c == 0xD0 && c2 >= 0xB0 && c2 <= 0xBF) u = ((uint16_t)(c2 - 0x20) << 8) | 0xD0;
@@ -194,13 +196,19 @@ static uint16_t rtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
     tones[n] = RTTY_SPACE; s_dur[n] = 2; n++;  
     for (int b = 0; b < 5; b++) { tones[n] = (code >> b) & 1; s_dur[n] = 2; n++; }  
     tones[n] = RTTY_MARK; s_dur[n] = 3; n++;
-    if (sym < RTTY_MAX_MSG) s_sym_echo[sym] = *p;          // печатный символ  
+    if (sym < RTTY_MAX_MSG) {    
+      if (need_reg == 2)    
+        s_sym_echo[sym] = (char)(u >> 8);     // второй байт UTF-8 (уже заглавная)    
+      else    
+        s_sym_echo[sym] = (char)c;            // ASCII (c уже приведён к верхнему)    
+    }    
     sym++;
   }  
   
-  // Хвост: mark для чистого завершения  
-  for (int i = 0; i < 4 && n < buf_size; i++) { tones[n] = RTTY_MARK; s_dur[n] = 2; n++; }  
-  return n;  
+  // Хвост: mark для чистого завершения    
+  for (int i = 0; i < 4 && n < buf_size; i++) { tones[n] = RTTY_MARK; s_dur[n] = 2; n++; }    
+  s_sym_total = sym;   // фактическое число кодов — для [ST] total    
+  return n;    
 }  
   
 // ----------------------------------------------------------------------------  
@@ -215,47 +223,47 @@ static void rtty_start(uint64_t t0_us) {
 }  
   
 // ----------------------------------------------------------------------------  
-// Сервис: слоты переменной длины (стоп = 1.5 бита).  
-// Просроченные слоты пропускаем — как в jtty_service.  
+// Сервис: слоты переменной длины (стоп = 1.5 бита).    
+// Просроченный слот — пропуск не более одного за вызов (см. ниже).    
 // ----------------------------------------------------------------------------  
 static bool rtty_service(void) {  
   if (s_finished) return true;  
   
   uint64_t now = time_us_64();  
   
-  // Пропуск просроченных слотов  
-  while (s_pos < s_total) {  
-    uint64_t dur = (uint64_t)s_dur[s_pos] * s_half_us; 
-    if (now < s_t_next + dur / 2) break;  
-    s_t_next += dur;  
-    s_pos++;
-    if (++s_slot_in_sym >= RTTY_SYM_SLOTS) { s_slot_in_sym = 0; s_sym_idx++; }
-  }  
+  // Просроченный слот — пропускаем не более ОДНОГО за вызов.  
+  // Массовый skip (while) при блокировке выше по стеку съедал посылку  
+  // целиком: TX_FINISH через ~2 с вместо полного текста.  
+  if (s_pos < s_total) {    
+    uint64_t dur = (uint64_t)s_dur[s_pos] * s_half_us;   
+    if (now >= s_t_next + dur / 2) {    
+      s_t_next += dur;    
+      s_pos++;  
+      if (++s_slot_in_sym >= RTTY_SYM_SLOTS) { s_slot_in_sym = 0; s_sym_idx++; }  
+    }  
+  }    
   
   if (s_pos >= s_total) { s_finished = true; led_tx(false); return true; }
-  if (now < s_t_next) return true;  
-  
-    uint64_t dur = (uint64_t)s_dur[s_pos] * s_half_us; 
+  if (now < s_t_next) return true;    
+    
+  uint64_t dur = (uint64_t)s_dur[s_pos] * s_half_us;   
   if (vfo_active_backend() == VFO_BACKEND_SI5351) {  
     vfo_si5351_set_deadline(s_t_next + dur);  
   }  
 
   // Граница кода: печатный символ — в эхо (Serial + OLED)    
   if (s_slot_in_sym == 0 && s_sym_idx < RTTY_MAX_MSG) {    
-    char ec = s_sym_echo[s_sym_idx];    
-    if (ec) {    
-      if (Serial) Serial.print(ec);    
-      disp_putc(ec);    
-      // Телеметрия [ST]: ec для кириллицы = второй байт UTF-8 пары    
-      // (первый 0xD0/0xD1 съеден в encode) — восстанавливаем CP.    
-      uint8_t b = (uint8_t)ec;    
-      uint16_t cp;    
-      if (b >= 0x80)    
-          cp = (b >= 0xB0) ? (uint16_t)(0x0400 + b - 0x80)   // D0 xx    
-                           : (uint16_t)(0x0400 + b - 0x80 + 0x40); // D1 xx    
-      else    
-          cp = b;    
-      gui_status_set_char(cp, s_sym_idx, RTTY_MAX_MSG);    
+    char ec = s_sym_echo[s_sym_idx];      
+    if (ec) {      
+      if (Serial) Serial.print(ec);      
+      // disp_putc убран: OLED по I2C блокирует service на ~мс на символ,  
+      // что провоцировало skip-цикл и преждевременный финиш посылки  
+      // Телеметрия [ST]: ec для кириллицы = второй байт пары 0xD0    
+      // (нормализован до заглавной в encode) — восстанавливаем CP.    
+      uint8_t b = (uint8_t)ec;      
+      // кириллица: хранится второй байт пары 0xD0 (0x90..0xBF = А..п)    
+      uint16_t cp = (b >= 0x80) ? (uint16_t)(0x0400 + b - 0x80) : b;    
+      gui_status_set_char(cp, s_sym_idx, s_sym_total);        
     }    
   }   
 
