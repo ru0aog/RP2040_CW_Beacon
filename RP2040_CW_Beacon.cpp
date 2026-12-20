@@ -131,9 +131,10 @@ static void st_config_update() {
   cfg_parse_tx(fm_file_data(FM_TX),  fm_file_size(FM_TX),  &tx_cfg);
   memcpy(scheduler_tasks(), tx_cfg.tasks, sizeof(tx_cfg.tasks));  
   debug_flag = hw_cfg.debug_flag;
-  led_tx_init((uint8_t)hw_cfg.pin_led);   // [PIN_LED] применяется без ребута  
-  led_set_enabled(hw_cfg.led_enable);     // [LED_ENABLE] применяется без ребута
-  if (!flash_store_commit()) {
+  led_tx_init((uint8_t)hw_cfg.pin_led);   // [PIN_LED] применяется без ребута    
+  led_set_enabled(hw_cfg.led_enable);     // [LED_ENABLE] применяется без ребута  
+  keyer_init();                           // пины/режим/WPM/сидетон ключа — без ребута  
+  if (!flash_store_commit()) {  
     diag_event(EV_FLASH_ERROR, 0xFD);   // коммит не удался — pending остаётся,
     return;                             // повторная попытка на следующем IDLE
   }

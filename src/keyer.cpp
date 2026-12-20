@@ -158,20 +158,32 @@ static uint8_t next_element(void) {
 // ----------------------------------------------------------------------------  
 // API  
 // ----------------------------------------------------------------------------  
-void keyer_init(void) {  
-  s_mode = hw_cfg.key_mode;  
-  s_wpm  = hw_cfg.key_wpm;  
-  s_tone_pin = hw_cfg.pin_key_tone;  
-  s_tone_hz  = hw_cfg.key_tone_hz;  
-  if (hw_cfg.pin_key_dit >= 0) pinMode(hw_cfg.pin_key_dit, INPUT_PULLUP);  
-  if (hw_cfg.pin_key_dah >= 0) pinMode(hw_cfg.pin_key_dah, INPUT_PULLUP);  
-  if (s_mode && hw_cfg.pin_key_dit >= 0)  
-    Serial.printf("[KEY] mode=%u wpm=%u\n", s_mode, s_wpm);  
-}  
+void keyer_init(void) {    
+  // повторный вызов из st_config_update: активную сессию закрываем корректно    
+  if (s_tx_own) tx_end();    
+  tone_off();                              // сидетон не должен залипать    
+  s_st = KS_IDLE;    
+  s_key_down = false;    
+  s_dit_lvl = s_dah_lvl = false;    
+  s_dit_db = s_dah_db = 0;    
+  s_dit_mem = s_dah_mem = s_squeeze_mem = false;    
+  s_down_since = 0;    
+  s_wd_latch = false;    
+    
+  s_mode = hw_cfg.key_mode;    
+  s_wpm  = hw_cfg.key_wpm;    
+  s_tone_pin = hw_cfg.pin_key_tone;    
+  s_tone_hz  = hw_cfg.key_tone_hz;    
+  if (hw_cfg.pin_key_dit >= 0) pinMode(hw_cfg.pin_key_dit, INPUT_PULLUP);    
+  if (hw_cfg.pin_key_dah >= 0) pinMode(hw_cfg.pin_key_dah, INPUT_PULLUP);    
+  if (s_mode && hw_cfg.pin_key_dit >= 0)    
+    Serial.printf("[KEY] mode=%u wpm=%u\n", s_mode, s_wpm);    
+}    
   
-void keyer_set_mode(uint8_t m) {  
-  if (m > 6) return;  
-  if (s_tx_own) tx_end();  
+void keyer_set_mode(uint8_t m) {    
+  if (m > 6) return;    
+  if (s_tx_own) tx_end();    
+  tone_off();    
   s_mode = m;  
   s_dit_mem = s_dah_mem = s_squeeze_mem = false;  
   s_dit_lvl = s_dah_lvl = s_wd_latch = false;  
@@ -189,8 +201,11 @@ bool keyer_tx(void)      { return s_tx_own; }
 // ----------------------------------------------------------------------------  
 // Главный опрос — шаг 1 мс  
 // ----------------------------------------------------------------------------  
-void keyer_poll(void) {  
-  if (s_mode == KM_OFF) return;  
+void keyer_poll(void) {    
+  if (s_mode == KM_OFF) {    
+    if (s_key_down) { key_hw(false); }     // страховка: тон/несущая не висят    
+    return;    
+  }    
   uint32_t now = millis();  
   if ((int32_t)(now - s_next_ms) < 0) return;  
   s_next_ms = now + 1;  

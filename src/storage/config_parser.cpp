@@ -367,12 +367,12 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[PIN_KEY_DAH]=-1\r\n"  
     "[PIN_KEY_SPEED]=-1\r\n"  
     "[PIN_KEY_TONE]=-1\r\n"  
-    "[KEY_MODE]=0\r\n"  
+    "[KEY_MODE]=1\r\n"  
     "[KEY_WPM]=20\r\n"  
     "[KEY_WEIGHT]=100\r\n"  
     "[KEY_TONE_HZ]=700\r\n"  
     "[KEY_WD_S]=60\r\n"  
-    "[KEY_FREQ]=0\r\n"  
+    "[KEY_FREQ]=14065000\r\n"  
   );
 }  
   
