@@ -89,6 +89,21 @@ void beacon_request_error(uint8_t source) {
   if (s_error_req == 0) s_error_req = source;  
 }  
   
+// ----------------------------------------------------------------------------  
+// Арбитраж передатчика  
+// ----------------------------------------------------------------------------  
+bool beacon_tx_acquire(uint8_t owner) {  
+  if (rt.tx_owner != TX_OWNER_NONE && rt.tx_owner != owner) return false;  
+  rt.tx_owner = owner;  
+  return true;  
+}  
+  
+void beacon_tx_release(uint8_t owner) {  
+  if (rt.tx_owner == owner) rt.tx_owner = TX_OWNER_NONE;  
+}  
+  
+uint8_t beacon_tx_owner(void) { return rt.tx_owner; }  
+  
 const char* beacon_state_name(BeaconState s) {  
   return (s < ST_COUNT) ? s_state_names[s] : "UNKNOWN";  
 }  
@@ -129,10 +144,11 @@ void beacon_process_requests() {
   if (s_tx_stop_req != 0 && rt.state == ST_TX_PREPARE) {      
     rt.last_tx_stop_reason = s_tx_stop_req;      
     s_tx_stop_req = 0;      
-    rt.is_transmitting = false;      
-    vfo_key(false);                // гасим ключ, если prepare его поднял      
-    Serial.println(F("TX aborted in PREPARE"));      
-    beacon_set_state(ST_IDLE);      
+    rt.is_transmitting = false;        
+    vfo_key(false);                // гасим ключ, если prepare его поднял        
+    beacon_tx_release(TX_OWNER_SCHED);    
+    Serial.println(F("TX aborted in PREPARE"));        
+    beacon_set_state(ST_IDLE);        
     return;      
   }      
   s_tx_stop_req = 0;   // запрос вне TX не актуален    

@@ -35,7 +35,8 @@
 #include "src/storage/log_ring.h"      // кольцевой лог LOG.TXT  
 #include "src/trx/core_sync.h"
 #include "src/trx/template.h"     // tx_tpl_expand — шаблон [MSG]
-#include "src/trx/tx_seq.h"       // mode_seq + tx_seq_set_ctx — секвенсор этапа 2
+#include "src/trx/tx_seq.h"       // mode_seq + tx_seq_set_ctx — секвенсор этапа 2  
+#include "src/keyer.h"            // внешний телеграфный ключ (keyer_init/poll)  
 #include "src/vfo/vfo_iface.h"    
 #include "src/vfo/vfo.h"
 #include "src/vfo/vfo_dds.h"      // vfo_dds_poll — дизер clk_gpout.div, Core 1
@@ -172,10 +173,16 @@ uint8_t  g_rsid_code = 39;          // код из RSIDTX <код>; 39 = RTTY-45
 uint8_t  g_cw_wpm = 20;             // скорость CW по умолчанию
 uint32_t g_tx_seq = 0;              // счётчик успешных TX — макрос {SEQ}
 
-static void st_tx_prepare() {      
-  if (s_tx_task < 0 || s_tx_task >= MAX_SCHEDULE_TASKS) {    
-    s_tx_task = 0;    
-  }    
+static void st_tx_prepare() {        
+  if (!beacon_tx_acquire(TX_OWNER_SCHED)) {   // тракт занят ключом — отказ  
+    Serial.println(F("[TX] тракт занят внешним ключом"));  
+    s_tx_task = -1;  
+    beacon_set_state(ST_IDLE);  
+    return;  
+  }  
+  if (s_tx_task < 0 || s_tx_task >= MAX_SCHEDULE_TASKS) {      
+    s_tx_task = 0;      
+  }      
   TaskItem* t = &scheduler_tasks()[s_tx_task];          
   // Частота — локально, задачу расписания не трогаем:      
   // иначе TXLOOP <freq> навсегда переписывал бы freq_hz задачи      
@@ -191,13 +198,14 @@ static void st_tx_prepare() {
   uint8_t mode_id = (g_tx_mode_override != 0xFF) ? g_tx_mode_override    
                   : (t->active ? t->mode : MODE_JTTY);    
   s_mode = mode_by_id(mode_id);      
-  if (!s_mode) {
-    msg_printf("[TX] FAIL: unknown mode %u\n", (unsigned)mode_id);    
-    diag_event(EV_TX_ABORT, 0xE3);    
-    s_tx_task = -1;    
-    beacon_set_state(ST_IDLE);    
-    return;    
-  }    
+  if (!s_mode) {  
+    msg_printf("[TX] FAIL: unknown mode %u\n", (unsigned)mode_id);      
+    diag_event(EV_TX_ABORT, 0xE3);      
+    s_tx_task = -1;      
+    beacon_tx_release(TX_OWNER_SCHED);   // отказ до поднятия ВЧ — тракт свободен  
+    beacon_set_state(ST_IDLE);      
+    return;      
+  }      
 
   // RTTY-параметры задачи ДО desc(): baud/shift/invert меняют сетку.  
   // Для не-RTTY задач поля = 0 → дефолты 45.45/170, безопасно.  
@@ -218,12 +226,15 @@ static void st_tx_prepare() {
                 (unsigned long)freq_hz, (unsigned long long)base_mHz,  
                 (unsigned long long)md->step_mHz, (unsigned)md->ntones);  
     
-  if (!vfo_prepare_grid(base_mHz, md->step_mHz, md->ntones)) {    
-    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);  
-    s_tx_task = -1;  
-    beacon_set_state(ST_IDLE);  
-    return;  
-  }  
+  if (!vfo_prepare_grid(base_mHz, md->step_mHz, md->ntones)) {        
+    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);      
+    s_tx_task = -1;      
+    beacon_tx_release(TX_OWNER_SCHED);   // отказ до поднятия ВЧ — тракт свободен      
+    beacon_set_state(ST_IDLE);      
+    return;      
+  }      
+  // «Последняя CW частота» для внешнего ключа при [KEY_FREQ]=0    
+  if (mode_id == MODE_CW) keyer_note_cw_freq(freq_hz);    
   
   // Сообщение грузим ДО поднятия ВЧ — отказ без эфира.  
   // Источник текста: g_tx_text (RTTYTX/CWTX) или шаблон [MSG] из TX.TXT.  
@@ -241,14 +252,15 @@ static void st_tx_prepare() {
     ctx.mode_id = mode_id;   // уже вычислен выше с учётом g_tx_mode_override
     ctx.wpm     = wpm;  
     uint16_t need = tx_tpl_expand(tpl, msg, sizeof(msg), &ctx);
-    if (need >= sizeof(msg)) {  
-      msg_printf("[TX] template overflow: need=%u buf=%u tpl='%s'\n",  
-                 (unsigned)need, (unsigned)sizeof(msg), tpl);  
-      diag_event(EV_TX_ABORT, 0xE4);      // шаблон не влез — отказ без эфира  
-      s_tx_task = -1;  
-      beacon_set_state(ST_IDLE);  
-      return;  
-    }  
+    if (need >= sizeof(msg)) {    
+      msg_printf("[TX] template overflow: need=%u buf=%u tpl='%s'\n",    
+                 (unsigned)need, (unsigned)sizeof(msg), tpl);    
+      diag_event(EV_TX_ABORT, 0xE4);      // шаблон не влез — отказ без эфира    
+      s_tx_task = -1;    
+      beacon_tx_release(TX_OWNER_SCHED);    
+      beacon_set_state(ST_IDLE);    
+      return;    
+    }    
   }  
   // Контекст телеметрии/секвенсора — всегда, не только при макросах:  
   // gui_status читает freq/mode отсюда, иначе [ST] показывает mode=CW freq=0.  
@@ -285,24 +297,26 @@ static void st_tx_prepare() {
       default:        load_ok = jtty_load_message(msg); break;  
     }  
   }
-  if (!load_ok) {
-    msg_printf("[TX] encode FAIL mode=%u len=%u msg='%s'\n",
-                  (unsigned)mode_id, (unsigned)strlen(msg), msg);
-    diag_event(EV_TX_ABORT, 0xE1);        // encode fail — битый позывной/сообщение
-    s_tx_task = -1;
-    beacon_set_state(ST_IDLE);
-    return;
-  }
+  if (!load_ok) {  
+    msg_printf("[TX] encode FAIL mode=%u len=%u msg='%s'\n",  
+                  (unsigned)mode_id, (unsigned)strlen(msg), msg);  
+    diag_event(EV_TX_ABORT, 0xE1);        // encode fail — битый позывной/сообщение  
+    s_tx_task = -1;  
+    beacon_tx_release(TX_OWNER_SCHED);  
+    beacon_set_state(ST_IDLE);  
+    return;  
+  }  
 
   // Поднимаем тракт: AMP → несущая → старт мода
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);
-  if (!vfo_key(true)) {
-    diag_event(EV_TX_ABORT, 0xE2);        // vfo_key/start fail
-    if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);
-    s_tx_task = -1;
-    beacon_set_state(ST_IDLE);
-    return;
-  }
+  if (!vfo_key(true)) {  
+    diag_event(EV_TX_ABORT, 0xE2);        // vfo_key/start fail  
+    if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
+    s_tx_task = -1;  
+    beacon_tx_release(TX_OWNER_SCHED);  
+    beacon_set_state(ST_IDLE);  
+    return;  
+  }  
   
   rt.is_transmitting = true;
   wd_resume(WD_CH_TX);
@@ -357,7 +371,10 @@ static void st_tx_stop() {
   // TXSTOP = «задача выполнена», следующая взводится по расписанию,  
   // а не перезапускается немедленно. При сбоях (VFO/I2C/CONFIG) отметка  
   // не ставится — сохраняется retry-семантика «повтор после сбоя».  
-  if (reason == TX_STOP_OK || reason == TX_STOP_CMD || reason == TX_STOP_SCHED_END) {  
+  // TX_STOP_KEY — внешний ключ прервал передачу: задача считается    
+  // выполненной и не перезапускается (спека п.4).    
+  if (reason == TX_STOP_OK || reason == TX_STOP_CMD ||    
+      reason == TX_STOP_SCHED_END || reason == TX_STOP_KEY) {    
     uint16_t y; uint8_t mo, d, h, mi, sec, wd;  
     if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {  
       scheduler_note_tx_end((uint32_t)h * 3600UL +  
@@ -369,10 +386,11 @@ static void st_tx_stop() {
   g_tx_freq_override = 0;            // и принудительная частота        
   g_tx_mode_override = 0xFF;         // и мода      
   g_tx_text[0] = 0;                  // и текст      
-  g_rtty_invert = false;      
-  g_rsid_code = 39;                  // и код RSID — к умолчанию      
-  beacon_set_state(ST_IDLE);    
-}  
+  g_rtty_invert = false;        
+  g_rsid_code = 39;                  // и код RSID — к умолчанию        
+  beacon_tx_release(TX_OWNER_SCHED); // тракт свободен — ключ может работать  
+  beacon_set_state(ST_IDLE);      
+}    
   
 static void st_sleep() {  
   power_enter_sleep();   // блокируется до пробуждения или отказа  
@@ -487,7 +505,8 @@ void setup() {
   rtc_dev_init(&Wire);          // после board_init — шина жива  
   led_set(0, 100, 100);
 
-  vfo_init();                   // после cfg_parse — hw_cfg.vfo_backend известен  
+  vfo_init();                   // после cfg_parse — hw_cfg.vfo_backend известен    
+  keyer_init();                 // внешний ключ: пины/режим из hw_cfg (no-op при KEY_MODE=0)  
 
   led_set(0, 100, 0);
 
@@ -510,9 +529,10 @@ void loop() {
   fm_update();    
   serial_cmd_poll();
   gui_status_poll();            // репортер [ST] — Core 0, рядом с serial_cmd
-  rtc_poll();    
-  vfo_poll();    
-  led_poll();    
+  rtc_poll();      
+  vfo_poll();      
+  keyer_poll();   // опрос педалей 1 мс; внутри — конфликт с расписанием и сторож  
+  led_poll();      
   disp_poll();                  // статус-строка + перерисовка по dirty
 
   switch (rt.state) {    

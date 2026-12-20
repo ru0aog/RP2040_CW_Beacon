@@ -1,0 +1,308 @@
+// ============================================================================  
+// src/keyer.cpp — автомат кейера  
+// Неблокирующий FSM, шаг 1 мс. Выход: vfo_key + pin_amp_act + PWM-сидетон.  
+// Память педалей: dit/dah memory защёлкиваются по фронту внутри элемента;  
+// squeeze memory — отдельно (для Iambic B финальный элемент).  
+// ============================================================================  
+  
+#include "keyer.h"  
+#include "config.h"  
+#include "beacon_state.h"  
+#include "diagnostics.h"  
+#include "storage/config_parser.h"   // hw_cfg  
+#include "vfo/vfo.h"  
+  
+// --- режимы -----------------------------------------------------------------  
+enum { KM_OFF=0, KM_IAMBIC_A, KM_IAMBIC_B, KM_STRAIGHT, KM_BUG, KM_ULTIMATIC, KM_PLAIN };  
+  
+// --- состояние автомата -----------------------------------------------------  
+enum KState : uint8_t {  
+  KS_IDLE = 0,        // нет сессии  
+  KS_ACQUIRE,         // ждём освобождения тракта (стоп задачи расписания)  
+  KS_ELEMENT,         // отыгрываем элемент (key down)  
+  KS_SPACE,           // межэлементная пауза (key up)  
+  KS_WORD_SPACE       // межзнаковая пауза — окно для памяти педалей  
+};  
+  
+static uint8_t  s_mode;  
+static uint8_t  s_wpm;  
+static KState   s_st = KS_IDLE;  
+static uint32_t s_next_ms;        // момент следующего шага FSM  
+static uint32_t s_phase_end;      // конец текущего элемента/паузы  
+static bool     s_dash;           // текущий элемент — тире?  
+static bool     s_key_down;       // физическое состояние выхода  
+  
+// педали: уровни после антидребезга + память  
+static bool     s_dit_lvl, s_dah_lvl;  
+static uint8_t  s_dit_db, s_dah_db;       // счётчики антидребезга, мс  
+static bool     s_dit_mem, s_dah_mem;     // element memory (фронт внутри элемента)  
+static bool     s_squeeze_mem;            // squeeze memory для Iambic B  
+static bool     s_last_dash;              // чередование в squeeze  
+static bool     s_last_paddle_dash;       // plain: последняя нажатая педаль  
+  
+// сессия TX  
+static bool     s_tx_own;         // мы держим TX_OWNER_KEY  
+static uint32_t s_down_since;     // начало непрерывного нажатия (сторож)  
+static bool     s_wd_latch;       // сторож сработал — ждём отпускания обеих  
+  
+// сидетон  
+static int      s_tone_pin = -1;  
+static uint16_t s_tone_hz;  
+  
+// последняя CW-частота (для работы при активном расписании)  
+static uint32_t s_last_cw_freq = 0;  
+void keyer_note_cw_freq(uint32_t hz) { s_last_cw_freq = hz; }  // вызывать из CW-задач  
+  
+// ----------------------------------------------------------------------------  
+// Утилиты  
+// ----------------------------------------------------------------------------  
+static uint16_t dot_ms(void)  { return 1200 / s_wpm; }  
+static uint16_t elem_ms(bool dash) {  
+  uint32_t d = dot_ms();  
+  uint32_t e = dash ? 3*d : d;  
+  return (uint16_t)(e * hw_cfg.key_weight / 100);   // weight: удлиняем/укорачиваем элемент  
+}  
+static uint16_t space_ms(void) {  
+  // компенсация веса: пауза = 3*dot - (elem+space веса), упрощённо dot  
+  return dot_ms();  
+}  
+  
+static void tone_on(void)  { if (s_tone_pin >= 0) tone(s_tone_pin, s_tone_hz); }  
+static void tone_off(void) { if (s_tone_pin >= 0) noTone(s_tone_pin); }  
+  
+static void key_hw(bool on) {  
+  if (on == s_key_down) return;  
+  s_key_down = on;  
+  vfo_key(on);  
+  if (on) tone_on(); else tone_off();  
+}  
+  
+// чтение педали с антидребезгом 4 мс; active LOW (INPUT_PULLUP)  
+static bool paddle_read(uint8_t pin, uint8_t* db, bool* lvl) {  
+  bool raw = (digitalRead(pin) == LOW);  
+  if (raw != *lvl) {  
+    if (++*db >= 4) { *lvl = raw; *db = 0; return true; }   // фронт  
+  } else *db = 0;  
+  return false;  
+}  
+  
+// ----------------------------------------------------------------------------  
+// Сессия TX: захват/освобождение тракта  
+// ----------------------------------------------------------------------------  
+static void tx_begin(void) {  
+  if (s_tx_own) return;  
+  if (rt.is_transmitting) {  
+    // конфликт с расписанием: снимаем задачу, ждём release в KS_ACQUIRE  
+    beacon_request_tx_stop(TX_STOP_KEY);  
+    s_st = KS_ACQUIRE;  
+    return;  
+  }  
+  if (!beacon_tx_acquire(TX_OWNER_KEY)) { s_st = KS_ACQUIRE; return; }  
+  // частота: расписание заглушено → из SET.TXT; иначе последняя CW  
+  uint32_t f = (hw_cfg.key_freq_hz) ? hw_cfg.key_freq_hz : s_last_cw_freq;    
+  if (f) {  
+    if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1)) {  
+      diag_count_vfo_error(vfo_active_backend());  
+      beacon_tx_release(TX_OWNER_KEY);  
+      s_st = KS_IDLE;  
+      return;  
+    }  
+  }  
+  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);  
+  rt.is_transmitting = true;          // планировщик видит тракт занятым  
+  s_tx_own = true;  
+}  
+  
+static void tx_end(void) {  
+  if (!s_tx_own) return;  
+  key_hw(false);  
+  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
+  rt.is_transmitting = false;  
+  beacon_tx_release(TX_OWNER_KEY);  
+  s_tx_own = false;  
+  s_st = KS_IDLE;  
+}  
+  
+// ----------------------------------------------------------------------------  
+// Выбор следующего элемента по режиму  
+// ----------------------------------------------------------------------------  
+// возвращает: 0=нет элемента, 1=точка, 2=тире  
+static uint8_t next_element(void) {  
+  bool dit = s_dit_lvl || s_dit_mem;  
+  bool dah = s_dah_lvl || s_dah_mem;  
+  s_dit_mem = s_dah_mem = false;  
+  
+  switch (s_mode) {  
+    case KM_STRAIGHT: return 0;                       // обрабатывается отдельно  
+    case KM_BUG:  
+      if (dit) return 1;                              // точки автоматом  
+      return 0;                                       // тире — рукой (straight-ветка)  
+    case KM_ULTIMATIC:  
+      if (dit && dah) return s_last_paddle_dash ? 2 : 1;  // последняя нажатая  
+      if (dit) return 1;  
+      if (dah) return 2;  
+      return 0;  
+    case KM_PLAIN:  
+      if (dit && dah) return s_last_paddle_dash ? 2 : 1;  // приоритет последней  
+      if (dit) return 1;  
+      if (dah) return 2;  
+      return 0;  
+    default:  // iambic A/B  
+      if (dit && dah) { s_last_dash = !s_last_dash; return s_last_dash ? 2 : 1; }  
+      if (dit) { s_last_dash = false; return 1; }  
+      if (dah) { s_last_dash = true;  return 2; }  
+      return 0;  
+  }  
+}  
+  
+// ----------------------------------------------------------------------------  
+// API  
+// ----------------------------------------------------------------------------  
+void keyer_init(void) {  
+  s_mode = hw_cfg.key_mode;  
+  s_wpm  = hw_cfg.key_wpm;  
+  s_tone_pin = hw_cfg.pin_key_tone;  
+  s_tone_hz  = hw_cfg.key_tone_hz;  
+  if (hw_cfg.pin_key_dit >= 0) pinMode(hw_cfg.pin_key_dit, INPUT_PULLUP);  
+  if (hw_cfg.pin_key_dah >= 0) pinMode(hw_cfg.pin_key_dah, INPUT_PULLUP);  
+  if (s_mode && hw_cfg.pin_key_dit >= 0)  
+    Serial.printf("[KEY] mode=%u wpm=%u\n", s_mode, s_wpm);  
+}  
+  
+void keyer_set_mode(uint8_t m) {  
+  if (m > 6) return;  
+  if (s_tx_own) tx_end();  
+  s_mode = m;  
+  s_dit_mem = s_dah_mem = s_squeeze_mem = false;  
+  s_dit_lvl = s_dah_lvl = s_wd_latch = false;  
+  Serial.printf("[KEY] mode=%u\n", m);  
+}  
+  
+void keyer_set_wpm(uint8_t wpm) {  
+  s_wpm = constrain(wpm, 5, 60);  
+}  
+uint8_t keyer_mode(void) { return s_mode; }  
+uint8_t keyer_wpm(void)  { return s_wpm; }  
+bool keyer_paddle(void)  { return s_dit_lvl || s_dah_lvl; }  
+bool keyer_tx(void)      { return s_tx_own; }  
+  
+// ----------------------------------------------------------------------------  
+// Главный опрос — шаг 1 мс  
+// ----------------------------------------------------------------------------  
+void keyer_poll(void) {  
+  if (s_mode == KM_OFF) return;  
+  uint32_t now = millis();  
+  if ((int32_t)(now - s_next_ms) < 0) return;  
+  s_next_ms = now + 1;  
+  
+  // потенциометр скорости (ADC 26..28), гистерезис ±1 WPM  
+  if (hw_cfg.pin_key_speed >= 26) {  
+    static uint32_t adc_next = 0;  
+    if ((int32_t)(now - adc_next) >= 0) {  
+      adc_next = now + 100;  
+      uint8_t w = 5 + (uint16_t)analogRead(hw_cfg.pin_key_speed) * 55 / 4095;  
+      if (w != s_wpm) s_wpm = w;  
+    }  
+  }  
+  
+  // антидребезг педалей  
+  bool dit_edge = false, dah_edge = false;  
+  if (hw_cfg.pin_key_dit >= 0) dit_edge = paddle_read(hw_cfg.pin_key_dit, &s_dit_db, &s_dit_lvl);  
+  if (hw_cfg.pin_key_dah >= 0) dah_edge = paddle_read(hw_cfg.pin_key_dah, &s_dah_db, &s_dah_lvl);  
+  
+  // plain/ultimatic: запоминаем последнюю нажатую  
+  if (dit_edge && s_dit_lvl) s_last_paddle_dash = false;  
+  if (dah_edge && s_dah_lvl) s_last_paddle_dash = true;  
+  
+  // element memory: фронт педали внутри чужого элемента/паузы  
+  if (s_st == KS_ELEMENT || s_st == KS_SPACE) {  
+    if (dit_edge && s_dit_lvl) s_dit_mem = true;  
+    if (dah_edge && s_dah_lvl) s_dah_mem = true;  
+    if (s_mode == KM_IAMBIC_B && s_dit_lvl && s_dah_lvl) s_squeeze_mem = true;  
+  }  
+  
+  // сторож: непрерывное нажатие > KEY_WD_S  
+  if (s_dit_lvl || s_dah_lvl) {  
+    if (!s_down_since) s_down_since = now;  
+    if (!s_wd_latch && now - s_down_since > (uint32_t)hw_cfg.key_wd_s * 1000UL) {  
+      s_wd_latch = true;  
+      diag_event(EV_TX_ABORT, TX_STOP_KEY);   // маркер в журнал  
+      tx_end();  
+      Serial.println(F("[KEY] watchdog — key-up"));  
+    }  
+  } else { s_down_since = 0; s_wd_latch = false; }  
+  if (s_wd_latch) return;                     // до отпускания обеих педалей  
+  
+  // --- straight / bug-тире: прямое следование за педалью --------------------  
+  if (s_mode == KM_STRAIGHT || s_mode == KM_BUG) {  
+    bool straight_pin = (s_mode == KM_STRAIGHT) ? s_dit_lvl : s_dah_lvl;  
+    if (straight_pin) {  
+      if (!s_tx_own) tx_begin();  
+      if (s_tx_own) key_hw(true);  
+      if (s_mode == KM_STRAIGHT) return;      // bug продолжает к точкам ниже  
+    } else if (s_mode == KM_STRAIGHT) {  
+      if (s_tx_own) { key_hw(false); tx_end(); }  
+      return;  
+    } else if (s_key_down && !s_dit_lvl) {  
+      key_hw(false);                          // bug: тире отпущено  
+    }  
+  }  
+  
+  // --- автоматические режимы -------------------------------------------------  
+  switch (s_st) {  
+    case KS_IDLE:  
+      if (s_dit_lvl || s_dah_lvl || s_dit_mem || s_dah_mem) {  
+        tx_begin();  
+        if (s_st == KS_ACQUIRE) break;        // ждём release тракта  
+        if (!s_tx_own) break;  
+        uint8_t el = next_element();  
+        if (!el) break;  
+        s_dash = (el == 2);  
+        key_hw(true);  
+        s_phase_end = now + elem_ms(s_dash);  
+        s_st = KS_ELEMENT;  
+      }  
+      break;  
+  
+    case KS_ACQUIRE:  
+      if (!rt.is_transmitting) {              // расписание отпустило  
+        s_st = KS_IDLE;                       // повторный захват на след. шаге  
+      }  
+      break;  
+  
+    case KS_ELEMENT:  
+      if ((int32_t)(now - s_phase_end) >= 0) {  
+        key_hw(false);  
+        s_phase_end = now + space_ms();  
+        s_st = KS_SPACE;  
+      }  
+      break;  
+  
+    case KS_SPACE:  
+      if ((int32_t)(now - s_phase_end) >= 0) {  
+        uint8_t el = next_element();  
+        if (el) {  
+          s_dash = (el == 2);  
+          key_hw(true);  
+          s_phase_end = now + elem_ms(s_dash);  
+          s_st = KS_ELEMENT;  
+        } else if (s_mode == KM_IAMBIC_B && s_squeeze_mem &&  
+                   !s_dit_lvl && !s_dah_lvl) {  
+          // Iambic B: финальный противоположный элемент после отпускания обеих  
+          s_squeeze_mem = false;  
+          s_dash = !s_last_dash;  
+          s_last_dash = s_dash;  
+          key_hw(true);  
+          s_phase_end = now + elem_ms(s_dash);  
+          s_st = KS_ELEMENT;  
+        } else {  
+          s_squeeze_mem = false;  
+          tx_end();                           // конец сессии  
+        }  
+      }  
+      break;  
+  
+    default: s_st = KS_IDLE; break;  
+  }  
+}
+

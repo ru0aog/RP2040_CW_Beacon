@@ -49,8 +49,10 @@ struct HwConfig {
   uint8_t key_mode;           // 0..6                        [KEY_MODE]  
   uint8_t key_wpm;            // скорость, WPM               [KEY_WPM]  
   uint8_t key_weight;         // вес элементов, %            [KEY_WEIGHT]  
-  uint16_t key_tone_hz;       // тон самоконтроля, Гц        [KEY_TONE_HZ]  
-  uint8_t key_wd_s;           // сторож нажатия, с           [KEY_WD_S]  
+  uint16_t key_tone_hz;       // тон самоконтроля, Гц        [KEY_TONE_HZ]    
+  uint16_t key_wd_s;          // сторож нажатия, с           [KEY_WD_S]    
+  uint32_t key_freq_hz;       // частота работы ключом, Гц   [KEY_FREQ]    
+                              // 0 = последняя CW-частота расписания    
 };  
   
 // ----------------------------------------------------------------------------  
@@ -86,4 +88,5 @@ void fm_default_log       (uint8_t* buf, uint32_t* out_len);
 // Глобальные экземпляры конфигурации (заполняются в CONFIG_UPDATE)  
 extern HwConfig hw_cfg;  
 extern TxConfig tx_cfg;  
-const uint8_t* fm_readme_data(uint32_t* len);  
+const uint8_t* fm_readme_data(uint32_t* len);
+

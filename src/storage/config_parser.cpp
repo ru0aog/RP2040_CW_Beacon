@@ -113,7 +113,8 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->key_wpm        = DEF_KEY_WPM;  
   hw->key_weight     = DEF_KEY_WEIGHT;  
   hw->key_tone_hz    = DEF_KEY_TONE_HZ;  
-  hw->key_wd_s       = DEF_KEY_WD_S;  
+  hw->key_wd_s       = DEF_KEY_WD_S;    
+  hw->key_freq_hz    = DEF_KEY_FREQ_HZ;    
 
   tx->callsign     = "NOCALL";    
   tx->qth          = "XX00XX";    
@@ -189,8 +190,10 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
     hw->key_weight = (uint8_t)constrain(s.toInt(), 50, 150);  
   if (find_tag(t, len, "KEY_TONE_HZ", &s))  
     hw->key_tone_hz = (uint16_t)constrain(s.toInt(), 200, 2000);  
-  if (find_tag(t, len, "KEY_WD_S", &s))    
-    hw->key_wd_s = (uint16_t)constrain(s.toInt(), 10, 300);    
+  if (find_tag(t, len, "KEY_WD_S", &s))      
+    hw->key_wd_s = (uint16_t)constrain(s.toInt(), 10, 300);      
+  if (find_tag(t, len, "KEY_FREQ", &s))    
+    hw->key_freq_hz = (uint32_t)constrain(s.toInt(), 0, 500000000);    
   
   // Валидация пинов ключа: dit==dah бессмысленно; ADC только 26..28  
   if (hw->pin_key_dit >= 0 && hw->pin_key_dit == hw->pin_key_dah) {  
@@ -358,7 +361,8 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     ";[PIN_KEY_TONE] — PWM-пин пищалки самоконтроля (-1 = нет)\r\n"  
     ";[KEY_MODE] 0=off 1=iambicA 2=iambicB 3=straight 4=bug 5=ultimatic 6=plain\r\n"  
     ";[KEY_WPM] скорость 5..60; [KEY_WEIGHT] вес 50..150%\r\n"  
-    ";[KEY_TONE_HZ] тон 200..2000; [KEY_WD_S] сторож нажатия 10..300 с\r\n"  
+    ";[KEY_TONE_HZ] тон 200..2000; [KEY_WD_S] сторож нажатия 10..300 с\r\n"    
+    ";[KEY_FREQ] частота работы ключом, Гц (0 = последняя CW-частота)\r\n"    
     "[PIN_KEY_DIT]=-1\r\n"  
     "[PIN_KEY_DAH]=-1\r\n"  
     "[PIN_KEY_SPEED]=-1\r\n"  
@@ -367,7 +371,8 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[KEY_WPM]=20\r\n"  
     "[KEY_WEIGHT]=100\r\n"  
     "[KEY_TONE_HZ]=700\r\n"  
-    "[KEY_WD_S]=60\r\n"
+    "[KEY_WD_S]=60\r\n"  
+    "[KEY_FREQ]=0\r\n"  
   );
 }  
   
