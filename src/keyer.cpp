@@ -59,7 +59,14 @@ static uint16_t s_tone_hz;
   
 // последняя CW-частота (для работы при активном расписании)  
 static uint32_t s_last_cw_freq = 0;  
-void keyer_note_cw_freq(uint32_t hz) { s_last_cw_freq = hz; }  // вызывать из CW-задач  
+// частота, на которую сейчас настроена сетка VFO (0 — сетка не наша/протухла).  
+// Пока сетка жива, нажатия ключа не переinit VFO — фаза и clk_sys не дёргаются,  
+// тон идентичен CW-задаче.  
+static uint32_t s_grid_freq = 0;  
+void keyer_note_cw_freq(uint32_t hz) {  
+  s_last_cw_freq = hz;  
+  s_grid_freq = 0;              // CW-задача перестроила VFO — кэш невалиден  
+}  
   
 // ----------------------------------------------------------------------------  
 // Утилиты  
@@ -119,11 +126,14 @@ static void tx_begin(void) {
     s_st = KS_IDLE;  
     return;  
   }  
-  if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {  
-    diag_count_vfo_error(vfo_active_backend());  
-    beacon_tx_release(TX_OWNER_KEY);  
-    s_st = KS_IDLE;  
-    return;  
+  if (f != s_grid_freq) {                     // сетка уже на этой частоте — не трогаем  
+    if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {  
+      diag_count_vfo_error(vfo_active_backend());  
+      beacon_tx_release(TX_OWNER_KEY);  
+      s_st = KS_IDLE;  
+      return;  
+    }  
+    s_grid_freq = f;  
   }  
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);    
   led_tx(true);                       // индикация TX — как st_tx_prepare для CW    
@@ -139,7 +149,10 @@ static void tx_end(void) {
     rt.is_transmitting = false;  
     beacon_tx_release(TX_OWNER_KEY);  
     s_tx_own = false;  
-  }  
+  }
+  // VFO НЕ разбираем: сетка остаётся на s_grid_freq, следующее нажатие  
+  // ключится без переinit — фаза/clk_sys не дёргаются, тон чистый.  
+  // Расписание при своём захвате переинициализирует VFO под себя. 
   s_dit_mem = s_dah_mem = s_squeeze_mem = false;   // баг №9: чистим память  
   s_st = KS_IDLE;                         // баг №1: иначе автомат играет без захвата  
 }  
@@ -191,6 +204,7 @@ void keyer_init(void) {
   s_phase_end = 0;  
   s_down_since = 0;  
   s_wd_latch = false;  
+  s_grid_freq = 0;                        // конфиг мог сменить частоту/бэкенд  
   
   s_mode = hw_cfg.key_mode;  
   s_wpm  = constrain(hw_cfg.key_wpm, 5, 60);   // KEY_WPM=0 → деление на ноль в dot_ms()  
@@ -250,6 +264,9 @@ void keyer_poll(void) {
   uint32_t now = millis();  
   if ((int32_t)(now - s_next_ms) < 0) return;  
   s_next_ms = now + 1;  
+  
+  // чужой передатчик (расписание) перестроил сетку — кэш частоты невалиден  
+  if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) s_grid_freq = 0;  
   
   // потенциометр скорости (ADC 26..28), гистерезис ±1 WPM  
   if (hw_cfg.pin_key_speed >= 26) {  
