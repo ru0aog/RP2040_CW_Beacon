@@ -582,10 +582,24 @@ class BeaconPanel(tk.Tk):
             self.after_cancel(self._prog_job)    
             self._prog_job = None    
 
-    def _update_status(self, m):  
-        st = int(m.group(1))  
-        name = STATE_NAMES.get(st, f"ST{st}")  
-        mode = m.group(2) or "-"  
+    def _update_status(self, m):    
+        st = int(m.group(1))    
+        name = STATE_NAMES.get(st, f"ST{st}")    
+        mode = m.group(2) or "-"    
+        # ключ: репорты mode=KEY без freq/sym/ch — лампа + короткий статус    
+        if mode == "KEY":    
+            if st == 7:    
+                self._st_state = 7    
+                self._set_lamp("#ff3131", "ON AIR")    
+                self.status_var.set(" TX_ACTIVE  mode=KEY (ключ)")    
+                self.st_info_var.set("KEY")    
+            else:    
+                self._st_state = st    
+                self.prog["value"] = 0    
+                self._set_lamp("#00dd00", "READY")    
+                self.status_var.set(f" {name}  mode=KEY")    
+                self.st_info_var.set(name)    
+            return    
         freq = m.group(3) or "-"  
         idx, total = m.group(4), m.group(5)  
         ch = m.group(6)  

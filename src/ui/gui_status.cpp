@@ -34,9 +34,20 @@ void gui_status_set_state(int st) {
         Serial.printf("\n[ST] state=%d\n", st);  
 }      
     
-void gui_status_poll(void) {      
-    if (!s_mon) return;      
-    if (s_state != ST_TX_ACTIVE && s_state != ST_TX_PREPARE) return;      
+void gui_status_poll(void) {        
+    if (!s_mon) return;        
+  
+    // Работа внешним ключом: rt.state остаётся ST_IDLE, но тракт наш.  
+    // Репортим фронты захвата/освобождения — панель покажет "KEY".  
+    static uint8_t s_key_rep = 0;  
+    uint8_t key_tx = (rt.tx_owner == TX_OWNER_KEY);  
+    if (key_tx != s_key_rep) {  
+        s_key_rep = key_tx;  
+        Serial.printf("\n[ST] state=%d mode=KEY\n",  
+                      key_tx ? ST_TX_ACTIVE : ST_IDLE);  
+    }  
+  
+    if (s_state != ST_TX_ACTIVE && s_state != ST_TX_PREPARE) return;           
   
     uint32_t now = to_ms_since_boot(get_absolute_time());      
     // Событийный репорт: s_idx сменился — шлём сразу, иначе быстрые  
