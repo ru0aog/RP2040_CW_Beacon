@@ -19,6 +19,8 @@
 #include "scheduler.h"              // TaskItem, scheduler_tasks, MAX_SCHEDULE_TASKS
 #include "vfo/vfo_dds.h"            // DDS-тонгенератор на PLL_USB + CLOCK_GPOUT
 #include "vfo/vfo_pdds.h"           // PIO-DDS: pll_sys автотюн + MASH на sm.clkdiv
+#include "ui/gui_cmd.h"   // GTX/STMON — машинный интерфейс для панели
+
 #include <hardware/flash.h>    
 #include <pico/platform.h>          // XIP_BASE   
 #include "tusb.h"                   // tud_cdc_available, tud_cdc_read_char
@@ -793,7 +795,7 @@ static void cmd_pdds(const char* arg) {
 static void serial_cmd_exec(char* cmd) {          
   // обрезка пробелов, верхний регистр    
   while (*cmd == ' ') cmd++;    
-  for (char* p = cmd; *p; p++) *p = toupper(*p);    
+  for (char* p = cmd; *p && *p != ' '; p++) *p = toupper(*p);
   if (!*cmd) return;    
   
   // Эхо команды с меткой времени: ЧЧ:ММ:СС>>КОМАНДА  
@@ -811,7 +813,15 @@ static void serial_cmd_exec(char* cmd) {
   }  
   
   if      (!strcmp(cmd, "HELP") || !strcmp(cmd, "?"))  cmd_help();
-  else if (!strcmp(cmd, "STATS"))  cmd_status();  
+  else if (!strcmp(cmd, "STATS"))  cmd_status();
+  else if (!strncmp(cmd, "GTX", 3) && (cmd[3] == ' ' || cmd[3] == 0)) {  
+            const char* a = cmd + 3;  
+            while (*a == ' ') a++;  
+            gui_cmd_gtx((char*)a); }  
+  else if (!strncmp(cmd, "STMON", 5) && (cmd[5] == ' ' || cmd[5] == 0)) {  
+            const char* a = cmd + 5;  
+            while (*a == ' ') a++;  
+            gui_cmd_stmon((char*)a); }  
   else if (!strcmp(cmd, "SCAN"))    { board_init(BI_FULL_SCAN); cmd_devtable(); }    
   else if (!strcmp(cmd, "DEVTABLE")) cmd_devtable();    
   else if (!strcmp(cmd, "DEVICES")) cmd_devices();  

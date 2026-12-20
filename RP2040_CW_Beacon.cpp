@@ -19,7 +19,8 @@
 #include "src/rtc.h"  
 #include "src/scheduler.h"  
 #include "src/serial_cmd.h"
-#include "src/disp/disp.h"      // disp_* менеджер + msg_* диспетчер сообщений  
+#include "src/ui/gui_status.h"   // gui_status_init/poll — телеметрия [ST]
+#include "src/disp/disp.h"       // disp_* менеджер + msg_* диспетчер сообщений  
 #include "src/modes/mode_iface.h"  
 #include "src/modes/cw.h"
 #include "src/modes/jtty_codec.h"
@@ -417,7 +418,8 @@ void setup() {
   }  
   uint32_t t0 = millis();    
   while (!Serial && (millis() - t0) < 2000) { TinyUSBDevice.task(); }    
-  serial_cmd_init();    
+  serial_cmd_init();
+  gui_status_init();            // телеметрия [ST] выключена до STMON 1
     
   Serial.printf("[BOOT] DDS topology: %s (PIN_FREQ_OUT=%d)\n",    
                 active_topology == DDS_TOPO_GPOUT ? "GPOUT (pll_sys=192, pll_usb=RF)" :    
@@ -488,7 +490,8 @@ void loop() {
   core_sync_poll();    
   beacon_process_requests();    // отложенные стоп/ошибки — первым делом    
   fm_update();    
-  serial_cmd_poll();    
+  serial_cmd_poll();
+  gui_status_poll();            // репортер [ST] — Core 0, рядом с serial_cmd
   rtc_poll();    
   vfo_poll();    
   led_poll();    

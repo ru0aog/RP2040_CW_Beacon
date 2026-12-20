@@ -14,7 +14,8 @@
 #include "../diagnostics.h"  
 #include "../beacon_state.h"  
 #include "../disp/disp.h"          // disp_putc — эхо на дисплей  
-#include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]  
+#include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
+#include "../ui/gui_status.h"      // gui_status_set_char — телеметрия [ST]
   
 // ----------------------------------------------------------------------------  
 // Параметры мода  
@@ -37,7 +38,7 @@
 // ----------------------------------------------------------------------------    
 // Шрифт 7x14 — эталонная таблица fldigi feldhell_12 (hell.cxx), row-major.    
 // Глиф = 14 строк по 16 бит; столбец col = бит (15 - col) строки row.    
-// hell.cpp содержит свою копию в col-major — при правке править ОБЕ.    
+// whell.cpp держит свою копию (row-major) — при правке шрифта править ОБЕ.
 // ----------------------------------------------------------------------------    
 struct hell_glyph_t { uint16_t ch; uint16_t row[HELL_ROWS]; };  // ch = Unicode CP (ASCII или 0x0400+)    
   
@@ -351,15 +352,16 @@ static bool hell_service(void) {
                 uint16_t j = i;    
                 uint16_t cp = hell_utf8_next(s_msg, &j);    
                 if (!hell_lookup(cp)) { i = j; continue; }    
-                if (k == glyph) {    
-                    if (s_printed_chr < 0 && Serial) Serial.print(F("[HELL] \""));    
-                    s_printed_chr = (int16_t)glyph;    
-                    for (; i < j; i++) {          // печатаем все байты символа    
-                        if (Serial) Serial.write(s_msg[i]);    
-                        disp_putc(s_msg[i]);    
-                    }    
-                    break;    
-                }    
+                if (k == glyph) {      
+                    if (s_printed_chr < 0 && Serial) Serial.print(F("[HELL] \""));      
+                    s_printed_chr = (int16_t)glyph;      
+                    gui_status_set_char(cp, (uint16_t)glyph, 0);  // [ST] sym    
+                    for (; i < j; i++) {          // печатаем все байты символа      
+                        if (Serial) Serial.write(s_msg[i]);      
+                        disp_putc(s_msg[i]);      
+                    }      
+                    break;      
+                }      
                 i = j;    
                 k++;    
             }    

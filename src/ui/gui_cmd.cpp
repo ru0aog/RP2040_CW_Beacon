@@ -1,0 +1,124 @@
+// ============================================================================  
+// src/ui/gui_cmd.cpp — реализация GTX / STMON (машинный интерфейс для панели)  
+// ============================================================================  
+#include "gui_cmd.h"  
+#include "gui_status.h"  
+#include "../beacon_state.h"  
+#include "../trx/tx_seq.h"  
+#include "../modes/mode_iface.h"  
+#include "pico/stdlib.h"  
+#include <stdio.h>  
+#include <string.h>  
+#include <stdlib.h>  
+#include <ctype.h>  
+  
+// Глобалы ручной передачи — объявлены в serial_cmd.cpp / config.h,  
+// используются st_tx_prepare для выбора моды и текста.  
+extern char     g_tx_text[256];   // размер обязателен для sizeof ниже
+extern uint32_t g_tx_freq_override;  
+extern uint8_t  g_tx_mode_override;  
+extern uint8_t  g_cw_wpm;  
+extern bool     g_rtty_invert;  
+extern uint8_t  g_rsid_code;  
+extern BeaconRuntime rt;   // rt.state — если не виден через beacon_state.h  
+  
+// --- STMON ------------------------------------------------------------------  
+void gui_cmd_stmon(char* arg) {  
+    if (arg && *arg)  
+        gui_status_set_mon(atoi(arg) != 0);  
+    printf("STMON=%d\n", gui_status_mon() ? 1 : 0);  
+}  
+  
+// --- GTX --------------------------------------------------------------------  
+// GTX <мода> <freq_hz> [парам] <текст>  
+//   CW    — парам = WPM (5..40, опционально)  
+//   RTTY  — парам = INV (0/1, опционально)  
+//   RSID  — парам = код 0..255 (обязательно)  
+//   HELL/WHELL/JTTY — без парама  
+// Прямая команда имеет приоритет: при занятом автомате панель шлёт  
+// TXSTOP -> ждёт state=IDLE -> повторяет GTX.  
+void gui_cmd_gtx(char* arg) {  
+    if (!arg) { printf("ERR GTX: args\n"); return; }  
+    while (*arg == ' ') arg++;  
+  
+    // мода  
+    char* mode_s = arg;  
+    while (*arg && *arg != ' ') arg++;  
+    if (!*arg) { printf("ERR GTX: usage GTX <mode> <freq> [param] <text>\n"); return; }  
+    *arg++ = 0;  
+    for (char* p = mode_s; *p; p++) *p = toupper((unsigned char)*p);  
+    while (*arg == ' ') arg++;  
+  
+    // частота  
+    char* freq_s = arg;  
+    while (*arg && *arg != ' ') arg++;  
+    if (*arg) *arg++ = 0;  
+    while (*arg == ' ') arg++;  
+    unsigned long f = strtoul(freq_s, NULL, 10);  
+    if (f < 8000UL || f > 256000000UL) {  
+        printf("ERR GTX: freq '%s'\n", freq_s);  
+        return;  
+    }  
+  
+    // опциональный числовой парам перед текстом  
+    long param = -1;   // -1 = не задан  
+    char* sp = strchr(arg, ' ');  
+    if (sp) {  
+        *sp = 0;  
+        char* end = NULL;  
+        long v = strtol(arg, &end, 10);  
+        if (end && *end == 0 && *arg) { param = v; arg = sp + 1; }  
+        else *sp = ' ';   // не число — это начало текста  
+        while (*arg == ' ') arg++;  
+    }  
+    // текст обязателен для всех мод, кроме RSID (ему нужен только код)  
+    if (!*arg && strcmp(mode_s, "RSID")) {   
+        Serial.printf("ERR GTX: empty text\n"); return;   
+    }  
+  
+    if (rt.state != ST_IDLE) {  
+        printf("ERR GTX: busy (state=%d) — send TXSTOP first\n", rt.state);  
+        return;  
+    }  
+  
+    // маппинг моды  
+    uint8_t mode = 0xFF;  
+    if      (!strcmp(mode_s, "CW"))    mode = MODE_CW;  
+    else if (!strcmp(mode_s, "RTTY"))  mode = MODE_RTTY;  
+    else if (!strcmp(mode_s, "JTTY"))  mode = MODE_JTTY;  
+    else if (!strcmp(mode_s, "HELL"))  mode = MODE_HELL;  
+    else if (!strcmp(mode_s, "WHELL")) mode = MODE_WHELL;  
+    else if (!strcmp(mode_s, "RSID"))  mode = MODE_RSID;  
+    else { printf("ERR GTX: unknown mode '%s'\n", mode_s); return; }  
+  
+    // параметры по моде  
+    switch (mode) {  
+    case MODE_CW:  
+        if (param >= 0) {  
+            if (param < 5 || param > 40) { printf("ERR GTX: wpm 5..40\n"); return; }  
+            g_cw_wpm = (uint8_t)param;  
+        }  
+        break;  
+    case MODE_RTTY:  
+        g_rtty_invert = (param > 0);  
+        break;  
+    case MODE_RSID:  
+        if (param < 0 || param > 255) { printf("ERR GTX: rsid code 0..255\n"); return; }  
+        g_rsid_code = (uint8_t)param;  
+        break;  
+    default:  
+        break;   // HELL/WHELL/JTTY — без параметров  
+    }  
+  
+    strncpy(g_tx_text, arg, sizeof(g_tx_text) - 1);  
+    g_tx_text[sizeof(g_tx_text) - 1] = 0;  
+    g_tx_freq_override = (uint32_t)f;  
+    g_tx_mode_override = mode;  
+  
+    // контекст для телеметрии [ST] (mode/freq в репортере)  
+    tx_seq_set_ctx((uint32_t)f, g_cw_wpm, 0, mode, 0, 0);  
+  
+    printf("OK GTX: %s f=%lu Hz text='%s'\n", mode_s, f, g_tx_text);  
+    beacon_set_state(ST_TX_PREPARE);  
+}
+

@@ -14,6 +14,7 @@
 #include "../beacon_state.h"
 #include "../disp/disp.h"          // disp_putc — эхо на OLED 
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
+#include "../ui/gui_status.h"      // gui_status_set_char — телеметрия [ST]
 
 extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);  
   
@@ -239,14 +240,24 @@ static bool rtty_service(void) {
     vfo_si5351_set_deadline(s_t_next + dur);  
   }  
 
-  // Граница кода: печатный символ — в эхо (Serial + OLED)  
-  if (s_slot_in_sym == 0 && s_sym_idx < RTTY_MAX_MSG) {  
-    char ec = s_sym_echo[s_sym_idx];  
-    if (ec) {  
-      if (Serial) Serial.print(ec);  
-      disp_putc(ec);  
-    }  
-  } 
+  // Граница кода: печатный символ — в эхо (Serial + OLED)    
+  if (s_slot_in_sym == 0 && s_sym_idx < RTTY_MAX_MSG) {    
+    char ec = s_sym_echo[s_sym_idx];    
+    if (ec) {    
+      if (Serial) Serial.print(ec);    
+      disp_putc(ec);    
+      // Телеметрия [ST]: ec для кириллицы = второй байт UTF-8 пары    
+      // (первый 0xD0/0xD1 съеден в encode) — восстанавливаем CP.    
+      uint8_t b = (uint8_t)ec;    
+      uint16_t cp;    
+      if (b >= 0x80)    
+          cp = (b >= 0xB0) ? (uint16_t)(0x0400 + b - 0x80)   // D0 xx    
+                           : (uint16_t)(0x0400 + b - 0x80 + 0x40); // D1 xx    
+      else    
+          cp = b;    
+      gui_status_set_char(cp, s_sym_idx, RTTY_MAX_MSG);    
+    }    
+  }   
 
   uint8_t t = s_tones[s_pos];  
   if (s_invert) t ^= 1;                   // mark<->space  

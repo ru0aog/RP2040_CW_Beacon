@@ -58,15 +58,26 @@ static uint8_t  s_text_mode = MODE_CW; // мода текстовых сегме
 static uint16_t s_rtty_baud_x100 = 0;  // RTTY baud x100 из задачи (0 = дефолт)  
 static int16_t  s_rtty_shift_hz  = 0;  // RTTY shift, Гц; <0 = инверсия  
     
-void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_id,  
-                    uint16_t rtty_baud_x100, int16_t rtty_shift_hz) {    
-  s_freq_hz   = freq_hz;    
-  s_wpm       = wpm;    
-  s_param     = param;    
-  s_text_mode = mode_id;    
-  s_rtty_baud_x100 = rtty_baud_x100;  
-  s_rtty_shift_hz  = rtty_shift_hz;  
-}
+void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_id,    
+                    uint16_t rtty_baud_x100, int16_t rtty_shift_hz) {      
+  s_freq_hz   = freq_hz;      
+  s_wpm       = wpm;      
+  s_param     = param;      
+  s_text_mode = mode_id;      
+  s_rtty_baud_x100 = rtty_baud_x100;    
+  s_rtty_shift_hz  = rtty_shift_hz;    
+}  
+  
+// Геттеры для телеметрии [ST] (gui_status_poll): частота и имя активной моды.  
+uint32_t tx_seq_freq_hz(void) { return s_freq_hz; }  
+  
+const char* tx_seq_mode_name(void) {    
+  // ModeDesc не хранит имя — таблица по ModeId (порядок = enum в mode_iface.h)    
+  static const char* kNames[MODE_COUNT] = {    
+    "JTTY", "RTTY", "RSID", "CW", "SEQ", "HELL", "WHELL"    
+  };    
+  return (s_text_mode < MODE_COUNT) ? kNames[s_text_mode] : "?";    
+}    
   
 // ----------------------------------------------------------------------------  
 // Код RSID по умолчанию для моды задачи.  

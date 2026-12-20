@@ -31,3 +31,10 @@ void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_i
 // Есть ли в тексте макросы этапа 2 ({RSID}/{CAR=}/{PAUSE=}/{REP=}).  
 // Вызывается из st_tx_prepare ПОСЛЕ tpl_expand — до выбора мода.  
 bool tx_seq_present(const char* text);
+  
+// Геттеры контекста активной задачи — для телеметрии [ST] (gui_status.cpp).    
+// Возвращают значения последнего tx_seq_set_ctx(); для ручных *TX-команд    
+// ctx ставится в обработчике команды (иначе вернут 0/"?").    
+const char* tx_seq_mode_name(void);   // имя моды текстовых сегментов ("CW"/"RTTY"/...)    
+uint32_t  tx_seq_freq_hz(void);       // частота задачи, Гц
+

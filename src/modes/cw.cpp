@@ -15,6 +15,7 @@
 #include "../beacon_state.h"
 #include "../disp/disp.h"          // disp_putc/disp_text — эхо на дисплей
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
+#include "../ui/gui_status.h"      // gui_status_set_char — телеметрия [ST]
 
 // ----------------------------------------------------------------------------  
 // Параметры мода  
@@ -238,10 +239,20 @@ static bool cw_service(void) {
             if ((uint8_t)ec >= 0xC0)            // UTF-8 lead byte → 2-й байт  
                 Serial.write(s_msg[s_chr[s_pos] + 1]);  
         }  
-        disp_putc(ec);                          // дисплей: lead byte  
-        if ((uint8_t)ec >= 0xC0)  
-            disp_putc(s_msg[s_chr[s_pos] + 1]); // + continuation
-    }    
+        disp_putc(ec);                          // дисплей: lead byte    
+        if ((uint8_t)ec >= 0xC0)    
+            disp_putc(s_msg[s_chr[s_pos] + 1]); // + continuation  
+        // телеметрия [ST]: ch как Unicode CP (UTF-8 → U+XXXX), idx = байтовый индекс  
+        {  
+            uint8_t b0 = (uint8_t)ec;  
+            uint16_t cp = b0;  
+            if (b0 >= 0xC0) {  
+                uint8_t b1 = (uint8_t)s_msg[s_chr[s_pos] + 1];  
+                cp = (uint16_t)(((b0 & 0x1F) << 6) | (b1 & 0x3F));  
+            }  
+            gui_status_set_char(cp, s_chr[s_pos], (uint16_t)strlen(s_msg));  
+        }  
+    }      
     
     if (!vfo_key(s_key[s_pos])) {
         diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);  

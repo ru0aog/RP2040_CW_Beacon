@@ -10,6 +10,7 @@
 #include "../diagnostics.h"  
 #include "../beacon_state.h"  
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
+#include "../ui/gui_status.h"      // gui_status_set_char — телеметрия [ST]
 
 // Дедлайн для Si5351-бэкенда (объявлен в vfo_si5351.cpp)  
 extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);  
@@ -89,7 +90,14 @@ static bool jtty_service(void) {
     vfo_si5351_set_deadline(t_slot + JTTY_SYMBOL_US);    
   }    
   
-  if (s_pos % JTTY_NSYMS == 0) led_tx(true);       // первый атом кадра — вспышка 
+  if (s_pos % JTTY_NSYMS == 0) {  
+    led_tx(true);                                  // первый атом кадра — вспышка  
+    // Телеметрия [ST]: у JTTY нет посимвольного эха (текст пакуется  
+    // в кадры целиком) — репортуем прогресс по кадрам, ch=0.  
+    gui_status_set_char(0,  
+                        (uint16_t)(s_pos / JTTY_NSYMS),  
+                        (uint16_t)(s_total / JTTY_NSYMS));  
+  }  
 
   if (!vfo_tone(s_tones[s_pos])) {    
     diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);    

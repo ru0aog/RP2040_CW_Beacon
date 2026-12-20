@@ -14,7 +14,8 @@
 #include "../diagnostics.h"  
 #include "../beacon_state.h"  
 #include "../disp/disp.h"  
-#include "../led.h"  
+#include "../led.h"
+#include "../ui/gui_status.h"      // gui_status_set_char — телеметрия [ST]
   
 // ----------------------------------------------------------------------------  
 // Параметры мода  
@@ -26,7 +27,7 @@
                                  // подбирается под масштаб водопада)    
 #define WHELL_PIXEL_MS    50     // длительность пикселя, мс (столбец = 0.7 с,    
                                  // глиф ~5.6 с; точки плотные, наклон минимальный)    
-#define WHELL_MAX_MSG     64     // 64 симв ≈ 35 мин непрерывной передачи  
+#define WHELL_MAX_MSG    128     // байт; кириллица = 2 байта/символ → ~64 рус. буквы
 #define WHELL_PIX_GLYPH  (WHELL_ROWS * WHELL_COLS)   // 98 пикселей на глиф  
 #define WHELL_GAP_PIX     7      // пустой столбец между глифами  
 #define WHELL_LEAD_PIX   14      // стартовая пауза ~4 с    
@@ -46,7 +47,7 @@
 // ----------------------------------------------------------------------------    
 // Шрифт 7x14 — эталонная таблица fldigi feldhell_12 (hell.cxx), row-major.    
 // Глиф = 14 строк по 16 бит; столбец col = бит (15 - col) строки row.    
-// hell.cpp содержит свою копию в col-major — при правке править ОБЕ.    
+// hell.cpp держит свою копию (та же row-major таблица) — при правке править ОБЕ.
 // ----------------------------------------------------------------------------    
 struct whell_glyph_t { uint16_t ch; uint16_t row[WHELL_ROWS]; };  // ch = Unicode CP (ASCII или 0x0400+)  
 
@@ -270,7 +271,7 @@ static int16_t  s_printed_chr;
 static const ModeDesc s_whell_desc = {  
   MODE_WHELL,  
   WHELL_ROWS,                          // ntones = 14 — строка = тон  
-  (uint64_t)WHELL_STEP_HZ * 1000ULL,   // step_mHz = 200 Гц  
+  (uint64_t)WHELL_STEP_HZ * 1000ULL,   // step_mHz = 50 Гц
   (uint32_t)WHELL_PIXEL_MS * 1000UL,   // symbol_us = пиксель  
   false,                               // narrowband  
   WHELL_MAX_MSG,  
@@ -358,16 +359,17 @@ static bool whell_service(void) {
                 const char* sym = q;                       // начало UTF-8 символа    
                 uint16_t cp = whell_utf8_next(&q);    
                 if (!cp || !whell_lookup(cp)) continue;    
-                if (k == glyph) {    
-                    if (s_printed_chr < 0 && Serial) Serial.print(F("[WHELL] \""));    
-                    s_printed_chr = (int16_t)glyph;    
-                    while (sym < q) {                      // печать всех байт символа    
-                        if (Serial) Serial.write(*sym);    
-                        disp_putc(*sym);    
-                        sym++;    
-                    }    
-                    break;    
-                }    
+                if (k == glyph) {      
+                    if (s_printed_chr < 0 && Serial) Serial.print(F("[WHELL] \""));      
+                    s_printed_chr = (int16_t)glyph;      
+                    gui_status_set_char(cp, (uint16_t)glyph, 0);  // [ST] ch=U+XXXX    
+                    while (sym < q) {                      // печать всех байт символа      
+                        if (Serial) Serial.write(*sym);      
+                        disp_putc(*sym);      
+                        sym++;      
+                    }      
+                    break;      
+                }      
                 k++;    
             }    
         }  
