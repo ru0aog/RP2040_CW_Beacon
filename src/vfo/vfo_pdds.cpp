@@ -125,13 +125,7 @@ static const pio_program_t pdds_pio_square_program = {
 // Вызывается из setup() ДО TinyUSBDevice вместо vfo_dds_enter().  
 // pll_sys остаётся дефолтным — автотюн перестроит под первую частоту.  
 // ----------------------------------------------------------------------------  
-bool vfo_pdds_enter(void) {
-    clock_configure(clk_peri, 0,
-        CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB,
-        48 * 1000000, 48 * 1000000);
-    // clk_usb/clk_adc/clk_rtc на pll_usb 48 МГц — дефолт RP2040, не трогаем
-    return true;
-}  
+bool vfo_pdds_enter(void) { return true; }   // no-op: вход в TX делает vfo_pdds_init  
   
 // ----------------------------------------------------------------------------  
 // Утилиты  
@@ -827,10 +821,20 @@ bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz,
                         : (uint32_t)VREG_VOLTAGE_DEFAULT;  
     }  
   
-    if (target_pll.clk_sys_hz != pdds_current_clk_sys_hz) {  
-        pdds_set_clk_sys(target_pll, selected_vsel);  
-    }  
-    pdds_clk_boosted = (target_pll.clk_sys_hz != pdds_pll_nominal.clk_sys_hz);
+    if (target_pll.clk_sys_hz != pdds_current_clk_sys_hz) {    
+        pdds_set_clk_sys(target_pll, selected_vsel);    
+        // Fallback внутри set_clk_sys молча возвращает номинал —    
+        // проверяем, что clk_sys реально на цели, иначе таблица    
+        // тонов строится под чужой clk и сигнал уезжает/размазывается.    
+        if (pdds_current_clk_sys_hz != target_pll.clk_sys_hz) {    
+            Serial.printf("[PDDS] clk_sys mismatch: want=%llu got=%llu — init fail\n",    
+                          (unsigned long long)target_pll.clk_sys_hz,    
+                          (unsigned long long)pdds_current_clk_sys_hz);    
+            if (parked) core_sync_unpark_core1();    
+            return false;    
+        }    
+    }    
+    pdds_clk_boosted = (target_pll.clk_sys_hz != pdds_pll_nominal.clk_sys_hz);  
   
     if (!pdds_pio_loaded) {    
         int off = pio_add_program(pdds_pio, &pdds_pio_square_program);    
@@ -986,29 +990,39 @@ void vfo_pdds_clk_boost_enter(unsigned int target_freq_hz) {
     pdds_clk_boosted = true;  
 }  
   
-void vfo_pdds_clk_boost_exit(void) {    
-    if (!pdds_clk_boosted) return;
-    bool parked = core_sync_park_core1(0);  
-    pdds_set_clk_sys(pdds_pll_nominal, VREG_VOLTAGE_DEFAULT);
-    pdds_rebuild_tone_table(pdds_base_mhz, pdds_step_mhz);  
-    vfo_pdds_set_tone_instant(0);  
-    vfo_pdds_dither_reset();  
-    if (parked) core_sync_unpark_core1();  
-  
-    pdds_clk_boosted = false;  
+void vfo_pdds_clk_boost_exit(void) {      
+    if (!pdds_clk_boosted) return;  
+    bool parked = core_sync_park_core1(0);    
+    pdds_set_clk_sys(pdds_pll_nominal, VREG_VOLTAGE_DEFAULT);  
+    if (pdds_inited) {   // сетка жива — перестраиваем под номинальный clk;    
+                         // после release таблица мертва, не трогаем    
+        pdds_rebuild_tone_table(pdds_base_mhz, pdds_step_mhz);    
+        vfo_pdds_set_tone_instant(0);    
+        vfo_pdds_dither_reset();    
+    }    
+    if (parked) core_sync_unpark_core1();    
+    
+    pdds_clk_boosted = false;    
 }  
   
 // ----------------------------------------------------------------------------  
 // Release: SM off + running=false (аналог vfo_dds_release)  
 // ----------------------------------------------------------------------------  
-void vfo_pdds_release(void) {    
-    if (pdds_sm >= 0) {    
-        pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm,    
-                                       (uint8_t)hw_cfg.pin_freq_out, 1, false);    
-        gpio_pull_down((uint8_t)hw_cfg.pin_freq_out);   // Hi-Z + ноль после TX  
-    }    
-    pdds_running = false;    
-}
+void vfo_pdds_release(void) {        
+    bool parked = core_sync_park_core1(0);   // poll на Core1 пишет clkdiv —    
+                                           // не трогаем SM под ним    
+    if (pdds_sm >= 0) {        
+        pio_sm_set_enabled(pdds_pio, pdds_sm, false);   // SM стоп — дизер замолкает      
+        pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm,        
+                                       (uint8_t)hw_cfg.pin_freq_out, 1, false);        
+        gpio_pull_down((uint8_t)hw_cfg.pin_freq_out);   // Hi-Z + ноль после TX      
+    }        
+    pdds_running     = false;        
+    pdds_inited      = false;   // кэш сетки в prepare_grid инвалидируется →      
+                              // следующая сессия делает полный init (solver+snap)      
+    pdds_active_tone = PDDS_TONE_NONE;    
+    if (parked) core_sync_unpark_core1();    
+}  
   
 // ----------------------------------------------------------------------------  
 // Диагностика  

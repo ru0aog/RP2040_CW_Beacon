@@ -5,12 +5,15 @@
 // squeeze memory — отдельно (для Iambic B финальный элемент).  
 // ============================================================================  
   
-#include "keyer.h"  
-#include "config.h"  
-#include "beacon_state.h"  
-#include "diagnostics.h"  
-#include "storage/config_parser.h"   // hw_cfg  
-#include "vfo/vfo.h"  
+#include "keyer.h"    
+#include "config.h"    
+#include "beacon_state.h"    
+#include "diagnostics.h"    
+#include "led.h"                     // led_tx    
+#include "storage/config_parser.h"   // hw_cfg    
+#include "vfo/vfo.h"    
+#include "vfo/vfo_dds.h"             // vfo_dds_release    
+#include "vfo/vfo_pdds.h"            // vfo_pdds_release, vfo_pdds_clk_boost_exit    
   
 // --- режимы -----------------------------------------------------------------  
 enum { KM_OFF=0, KM_IAMBIC_A, KM_IAMBIC_B, KM_STRAIGHT, KM_BUG, KM_ULTIMATIC, KM_PLAIN };  
@@ -100,29 +103,40 @@ static void tx_begin(void) {
   if (!beacon_tx_acquire(TX_OWNER_KEY)) { s_st = KS_ACQUIRE; return; }  
   // частота: расписание заглушено → из SET.TXT; иначе последняя CW  
   uint32_t f = (hw_cfg.key_freq_hz) ? hw_cfg.key_freq_hz : s_last_cw_freq;    
-  if (f) {    
-    // allow_snap=true — притяжка несущей к чистому узлу PDDS, как в CW-задаче    
-    if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {    
+  if (f) {        
+    // allow_snap=true — притяжка к чистому узлу, как в CW-задаче.    
+    // Re-init гарантирует vfo_pdds_release() в tx_end (pdds_inited=false).    
+    if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {        
       diag_count_vfo_error(vfo_active_backend());    
       beacon_tx_release(TX_OWNER_KEY);    
       s_st = KS_IDLE;    
       return;    
     }    
   }    
-  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);  
-  rt.is_transmitting = true;          // планировщик видит тракт занятым  
-  s_tx_own = true;  
-}  
+  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);    
+  led_tx(true);                       // индикация TX — как st_tx_prepare для CW    
+  rt.is_transmitting = true;          // планировщик видит тракт занятым    
+  s_tx_own = true;    
+}    
   
-static void tx_end(void) {  
-  if (!s_tx_own) return;  
-  key_hw(false);  
-  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
-  rt.is_transmitting = false;  
-  beacon_tx_release(TX_OWNER_KEY);  
-  s_tx_own = false;  
-  s_st = KS_IDLE;  
-}  
+static void tx_end(void) {
+  if (!s_tx_own) {
+    tone_off();
+    s_key_down = false;
+    return;
+  }
+
+  key_hw(false);
+  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);
+  led_tx(false);
+
+  // Освобождение DDS/PLL выполняется общим механизмом VFO.
+  // Кейер не должен напрямую управлять конкретным backend.
+
+  rt.is_transmitting = false;
+  beacon_tx_release(TX_OWNER_KEY);
+  s_tx_own = false;
+}
   
 // ----------------------------------------------------------------------------  
 // Выбор следующего элемента по режиму  
@@ -252,16 +266,17 @@ void keyer_poll(void) {
   // --- straight / bug-тире: прямое следование за педалью --------------------  
   if (s_mode == KM_STRAIGHT || s_mode == KM_BUG) {  
     bool straight_pin = (s_mode == KM_STRAIGHT) ? s_dit_lvl : s_dah_lvl;  
-    if (straight_pin) {  
-      if (!s_tx_own) tx_begin();  
-      if (s_tx_own) key_hw(true);  
-      if (s_mode == KM_STRAIGHT) return;      // bug продолжает к точкам ниже  
+    if (straight_pin) {    
+      if (!s_tx_own) tx_begin();    
+      if (s_tx_own && (s_mode == KM_STRAIGHT || s_st == KS_IDLE))    
+        key_hw(true);                         // bug: не перебиваем автоматическую точку    
+      if (s_mode == KM_STRAIGHT) return;      // bug продолжает к точкам ниже    
     } else if (s_mode == KM_STRAIGHT) {  
       if (s_tx_own) { key_hw(false); tx_end(); }  
       return;  
-    } else if (s_key_down && !s_dit_lvl) {  
-      key_hw(false);                          // bug: тире отпущено  
-    }  
+    } else if (s_key_down && !s_dit_lvl && s_st == KS_IDLE) {    
+      key_hw(false);                          // bug: тире отпущено, автомат не играет    
+    }    
   }  
   
   // --- автоматические режимы -------------------------------------------------  
@@ -280,11 +295,13 @@ void keyer_poll(void) {
       }  
       break;  
   
-    case KS_ACQUIRE:  
-      if (!rt.is_transmitting) {              // расписание отпустило  
-        s_st = KS_IDLE;                       // повторный захват на след. шаге  
-      }  
-      break;  
+    case KS_ACQUIRE:    
+      if (!rt.is_transmitting) {              // расписание отпустило    
+        s_st = KS_IDLE;                       // повторный захват на след. шаге    
+      } else if (now - s_down_since > 2000) { // тракт не освободился за 2 с    
+        s_st = KS_IDLE;                       // отдаём попытку, педаль ещё жмётся    
+      }                                       // — KS_IDLE перезапустит tx_begin    
+      break;    
   
     case KS_ELEMENT:  
       if ((int32_t)(now - s_phase_end) >= 0) {  
