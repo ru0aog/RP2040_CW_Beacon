@@ -250,8 +250,9 @@ static uint16_t s_pos;
 static uint64_t s_t0;                      // время старта посылки  
 static bool     s_key_state;               // текущее состояние ключа  
 static bool     s_finished;  
-static char     s_msg[HELL_MAX_MSG + 1];   // копия текста для эхо-вывода  
-static int16_t  s_printed_chr;             // последний напечатанный символ  
+static char     s_msg[HELL_MAX_MSG + 1];   // копия текста для эхо-вывода
+static int16_t  s_printed_chr;             // последний напечатанный символ
+static uint16_t s_glyph_total;             // число печатных глифов — для [ST] sym=i/N
   
 // ----------------------------------------------------------------------------  
 static const ModeDesc s_desc = {  
@@ -270,8 +271,9 @@ static const ModeDesc* hell_desc(void) { return &s_desc; }
 // Кодирование: текст -> растровая последовательность пикселей.  
 // tones[] получает состояние ключа (0/1) — service() подаёт его в vfo_key().  
 // ----------------------------------------------------------------------------  
-static uint16_t hell_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {  
-    uint16_t n = 0;  
+static uint16_t hell_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {    
+    uint16_t n = 0;    
+    s_glyph_total = 0;    
   
     auto push = [&](uint8_t px) -> bool {  
         if (n >= buf_size) return false;  
@@ -297,11 +299,12 @@ static uint16_t hell_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
                 if (!push((g->row[row] >> (15 - col)) & 1)) return 0;    
             }    
         }    
-        if (!push_gap(HELL_GAP_PIX)) return 0;  // межсимвольный зазор    
-    }    
-  
-    if (!push_gap(HELL_TAIL_PIX)) return 0;     // хвост: чистое завершение  
-    return n;  
+        if (!push_gap(HELL_GAP_PIX)) return 0;  // межсимвольный зазор      
+        s_glyph_total++;                        // глиф принят в растр    
+    }      
+    
+    if (!push_gap(HELL_TAIL_PIX)) return 0;     // хвост: чистое завершение    
+    return n;    
 }  
   
 // ----------------------------------------------------------------------------  
@@ -355,7 +358,7 @@ static bool hell_service(void) {
                 if (k == glyph) {      
                     if (s_printed_chr < 0 && Serial) Serial.print(F("[HELL] \""));      
                     s_printed_chr = (int16_t)glyph;      
-                    gui_status_set_char(cp, (uint16_t)glyph, 0);  // [ST] sym    
+                    gui_status_set_char(cp, (uint16_t)glyph, s_glyph_total);  // [ST] sym=i/N    
                     for (; i < j; i++) {          // печатаем все байты символа      
                         if (Serial) Serial.write(s_msg[i]);      
                         disp_putc(s_msg[i]);      

@@ -29,7 +29,7 @@ void gui_status_set_state(int st) {
     s_state = st;    
     if (st != ST_TX_ACTIVE) { s_ch = 0; s_idx = 0; s_total = 0; }    
     if (s_mon)    
-        Serial.printf("[ST] state=%d\n", st);    
+        Serial.printf("\n[ST] state=%d\n", st);
 }    
     
 void gui_status_poll(void) {    
@@ -38,7 +38,7 @@ void gui_status_poll(void) {
     if ((int32_t)(now - s_next_ms) < 0) return;    
     s_next_ms = now + GUI_ST_PERIOD_MS;    
     if (s_state != ST_TX_ACTIVE && s_state != ST_TX_PREPARE) return;    
-    Serial.printf("[ST] state=%d mode=%s freq=%lu sym=%u/%u ch=U+%04X\n",    
+    Serial.printf("\n[ST] state=%d mode=%s freq=%lu sym=%u/%u ch=U+%04X\n",
                   s_state,    
                   tx_seq_mode_name(),    
                   (unsigned long)tx_seq_freq_hz(),    

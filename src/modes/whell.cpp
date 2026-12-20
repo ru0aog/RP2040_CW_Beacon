@@ -263,8 +263,9 @@ static bool     s_key_state;
 static uint8_t  s_cur_tone;          // текущий выданный тон (0xFF = тишина)  
 static bool     s_finished;  
 static char     s_msg[WHELL_MAX_MSG + 1];  
-static int16_t  s_printed_chr;  
-  
+static int16_t  s_printed_chr;
+static uint16_t s_glyph_total;             // число печатных глифов — для [ST] sym=i/N
+
 // ----------------------------------------------------------------------------  
 // ModeDesc  
 // ----------------------------------------------------------------------------  
@@ -284,9 +285,10 @@ static const ModeDesc* whell_desc(void) { return &s_whell_desc; }
 // Внутри столбца — row 0..13 сверху вниз; row 0 = верх глифа = тон 13 =    
 // верх полосы. Чёрный пиксель → тон+1, белый → 0 (тишина).    
 // ----------------------------------------------------------------------------    
-static uint16_t whell_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {  
-    uint32_t n = 0;  
-    for (uint32_t i = 0; i < WHELL_LEAD_PIX && n < buf_size; i++) tones[n++] = 0;  
+static uint16_t whell_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {    
+    uint32_t n = 0;    
+    s_glyph_total = 0;    
+    for (uint32_t i = 0; i < WHELL_LEAD_PIX && n < buf_size; i++) tones[n++] = 0;    
   
     for (const char* p = msg; *p; ) {    
         uint16_t cp = whell_utf8_next(&p);      // декод + продвижение p    
@@ -312,8 +314,9 @@ static uint16_t whell_encode(const char* msg, uint8_t* tones, uint16_t buf_size)
             }
         }  
 
-        for (uint8_t i = 0; i < WHELL_GAP_PIX; i++) tones[n++] = 0;    
-    }  
+        for (uint8_t i = 0; i < WHELL_GAP_PIX; i++) tones[n++] = 0;      
+        s_glyph_total++;    
+    }    
   
     for (uint32_t i = 0; i < WHELL_TAIL_PIX && n < buf_size; i++) tones[n++] = 0;  
     return (n > WHELL_LEAD_PIX) ? (uint16_t)n : 0;  
@@ -362,7 +365,7 @@ static bool whell_service(void) {
                 if (k == glyph) {      
                     if (s_printed_chr < 0 && Serial) Serial.print(F("[WHELL] \""));      
                     s_printed_chr = (int16_t)glyph;      
-                    gui_status_set_char(cp, (uint16_t)glyph, 0);  // [ST] ch=U+XXXX    
+                    gui_status_set_char(cp, (uint16_t)glyph, s_glyph_total);  // [ST] sym=i/N
                     while (sym < q) {                      // печать всех байт символа      
                         if (Serial) Serial.write(*sym);      
                         disp_putc(*sym);      
