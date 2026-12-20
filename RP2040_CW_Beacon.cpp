@@ -537,8 +537,8 @@ void loop() {
   led_poll();        
   disp_poll();                  // статус-строка + перерисовка по dirty  
   
-  switch (rt.state) {      
-    case ST_IDLE:           st_idle();           break;      
+  switch (rt.state) {    
+    case ST_IDLE:           if (!rt.is_transmitting) st_idle();  break;  // ключ держит тракт — idle-активность глушим  
     case ST_MEASURE:        st_measure();        break;      
     case ST_LOG_FLUSH:      st_log_flush();      break;      
     case ST_CONFIG_UPDATE:  st_config_update();  break;      

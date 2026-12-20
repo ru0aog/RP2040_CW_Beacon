@@ -10,7 +10,8 @@
 #include "beacon_state.h"    
 #include "diagnostics.h"    
 #include "led.h"                     // led_tx    
-#include "storage/config_parser.h"   // hw_cfg    
+#include "storage/config_parser.h"   // hw_cfg
+#include "watchdog.h"
 #include "vfo/vfo.h"    
 #include "vfo/vfo_dds.h"             // vfo_dds_release    
 #include "vfo/vfo_pdds.h"            // vfo_pdds_release, vfo_pdds_clk_boost_exit    
@@ -267,6 +268,8 @@ void keyer_poll(void) {
   
   // чужой передатчик (расписание) перестроил сетку — кэш частоты невалиден  
   if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) s_grid_freq = 0;  
+  
+  if (s_tx_own) wd_report(WD_CH_TX);        // сессия ключа жива — канал TX обслуживаем  
   
   // потенциометр скорости (ADC 26..28), гистерезис ±1 WPM  
   if (hw_cfg.pin_key_speed >= 26) {  
