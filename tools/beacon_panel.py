@@ -153,8 +153,8 @@ class BeaconPanel(tk.Tk):
     def __init__(self):  
         super().__init__()  
         self.title("RP2040 Beacon Panel")  
-        self.geometry("600x380")  
-        self.minsize(600, 380)   # ниже — панели начнут обрезаться  
+        self.geometry("600x420")                     # размеры окна
+        self.minsize(600, 420)   # ниже — панели начнут обрезаться  
   
         self.ui_q = queue.Queue()  
         self.tx_q = queue.Queue()  
@@ -273,40 +273,44 @@ class BeaconPanel(tk.Tk):
         self.freq_ent.grid(row=0, column=3, padx=(2, 8), sticky="w")    
         self._entry_menu(self.freq_ent)    
     
-        self.param_lbl = ttk.Label(tx, text="WPM:")      
-        self.param_lbl.grid(row=0, column=4, sticky="w")      
-        self.param_var = tk.StringVar(value="20")      
-        # Combobox: для RTTY — пресеты бод, для остальных мод работает как Entry    
-        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=6)      
-        self.param_ent.grid(row=0, column=5, padx=(2, 8), sticky="w")      
-        self._entry_menu(self.param_ent)      
-  
-        # доп. параметры RTTY: разнос, Гц + чекбокс инверсии mark/space      
-        self.rtty_shift_lbl = ttk.Label(tx, text="Разнос, Гц:")      
-        self.rtty_shift_var = tk.StringVar(value="170")    
-        self.rtty_inv_var   = tk.BooleanVar(value=False)   # инверсия mark/space    
-        self.rtty_shift_ent = ttk.Entry(tx, textvariable=self.rtty_shift_var, width=6)      
-        self._entry_menu(self.rtty_shift_ent)      
-        self.rtty_inv_chk = ttk.Checkbutton(tx, text="Инверсия",    
-                                          variable=self.rtty_inv_var)    
-  
-        ttk.Label(tx, text="Текст:").grid(row=1, column=0, sticky="w")  
-        self.text_var = tk.StringVar(value="--- TEST RU0AOG/В ----")
-        self.text_ent = ttk.Entry(tx, textvariable=self.text_var, width=30)      
-        self.text_ent.grid(row=1, column=1, columnspan=5, sticky="w", padx=4)        
-        self._entry_menu(self.text_ent)    
+        self.param_lbl = ttk.Label(tx, text="WPM:")        
+        self.param_lbl.grid(row=0, column=4, sticky="w")        
+        self.param_var = tk.StringVar(value="20")        
+        # Combobox: для RTTY — пресеты бод, для остальных мод работает как Entry      
+        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=6)        
+        self.param_ent.grid(row=0, column=5, padx=(2, 8), sticky="w")        
+        self._entry_menu(self.param_ent)        
     
-        # кнопки — в свободных колонках строки «Текст» (6–8 заняты RTTY    
-        # только в строке 0), прижаты вправо    
-        ttk.Button(tx, text="Передать", command=self._send_gtx).grid(row=1, column=6, columnspan=2, padx=4, sticky="e")          
-        self.stop_btn = ttk.Button(tx, text="СТОП", command=lambda: self._send("TXSTOP"))          
-        self.stop_btn.grid(row=1, column=8, padx=4, sticky="e")          
+        # доп. параметры RTTY — отдельная строка 1 (видна только для RTTY):  
+        # бод (param_ent переезжает сюда), разнос, чекбокс инверсии  
+        self.rtty_baud_lbl = ttk.Label(tx, text="Бод:")  
+        self.rtty_shift_lbl = ttk.Label(tx, text="Разнос, Гц:")        
+        self.rtty_shift_var = tk.StringVar(value="170")      
+        self.rtty_inv_var   = tk.BooleanVar(value=False)   # инверсия mark/space      
+        self.rtty_shift_ent = ttk.Entry(tx, textvariable=self.rtty_shift_var, width=6)        
+        self._entry_menu(self.rtty_shift_ent)        
+        self.rtty_inv_chk = ttk.Checkbutton(tx, text="Инверсия",      
+                                          variable=self.rtty_inv_var)      
+  
+        ttk.Label(tx, text="Текст:").grid(row=2, column=0, sticky="w")    
+        self.text_var = tk.StringVar(value="--- TEST RU0AOG/В ----")  
+        self.text_ent = ttk.Entry(tx, textvariable=self.text_var, width=20)          
+        self.text_ent.grid(row=2, column=1, columnspan=8, sticky="we", padx=4)               
+        self._entry_menu(self.text_ent)      
       
-        # лишняя ширина уходит в пустую колонку 9 (после «Инверсия») —    
-        # параметры прижаты влево к «Моде»    
-        for c in range(0, 10):    
-            tx.columnconfigure(c, weight=0)    
-        tx.columnconfigure(9, weight=1)    
+        # кнопки — под-фрейм в последней колонке 9, прижат вправо;    
+        # колонок за ней нет — улететь за край не могут    
+        btn_fr = ttk.Frame(tx)    
+        btn_fr.grid(row=2, column=9, sticky="e", padx=4)    
+        ttk.Button(btn_fr, text="Передать", command=self._send_gtx).pack(side="left", padx=(0, 4))  
+        self.stop_btn = ttk.Button(btn_fr, text="СТОП", command=lambda: self._send("TXSTOP"))  
+        self.stop_btn.pack(side="left")  
+  
+        # вес на колонке 8 — она внутри спана поля «Текст»: лишняя ширина  
+        # окна уходит в поле, кнопки остаются прижатыми к правому краю  
+        for c in range(0, 10):  
+            tx.columnconfigure(c, weight=0)  
+        tx.columnconfigure(8, weight=1)  
   
         # строка ручных команд  
         cmd = ttk.Frame(self)  
@@ -354,21 +358,28 @@ class BeaconPanel(tk.Tk):
         self.param_ent.config(state="normal" if hint else "disabled")    
         # RTTY: бод и разнос редактируемые — уходят в RTTYTX <freq> <baud_x100> <shift>;    
         # чекбокс «Инверсия» делает разнос отрицательным (-170 = INV)        
-        if mode == "RTTY":      
-            self.param_lbl.config(text="Бод:")      
-            self.param_var.set("45.45")      
-            self.param_ent.config(state="normal",      
-                                  values=("45.45", "50", "75", "100", "110", "150", "300"))        
-            self.rtty_shift_lbl.grid(row=0, column=6, sticky="w")        
-            self.rtty_shift_ent.grid(row=0, column=7, padx=(2, 8), sticky="w")        
-            self.rtty_inv_chk.grid(row=0, column=8, padx=(2, 0), sticky="w")        
-        else:          
-            self.param_ent.config(values=())   # убрать RTTY-пресеты        
-            # дефолт параметра по моде — иначе в WPM остаётся "45.45" от RTTY      
-            self.param_var.set({"CW": "20", "RSID": ""}.get(mode, ""))      
-            self.rtty_shift_lbl.grid_remove()          
-            self.rtty_shift_ent.grid_remove()          
-            self.rtty_inv_chk.grid_remove()    
+        if mode == "RTTY":        
+            self.param_var.set("45.45")        
+            self.param_ent.config(state="normal",        
+                                  values=("45.45", "50", "75", "100", "110", "150", "300"))          
+            # строка 1: Бод / Разнос / Инверсия — param_ent переезжает из строки 0  
+            self.param_lbl.grid_remove()                       # «WPM:» в строке 0 не нужен  
+            self.param_ent.grid(row=1, column=1, padx=(2, 8), sticky="w")  
+            self.rtty_baud_lbl.grid(row=1, column=0, sticky="w")  
+            self.rtty_shift_lbl.grid(row=1, column=2, sticky="w")          
+            self.rtty_shift_ent.grid(row=1, column=3, padx=(2, 8), sticky="w")          
+            self.rtty_inv_chk.grid(row=1, column=4, padx=(2, 0), sticky="w")          
+        else:            
+            self.param_ent.config(values=())   # убрать RTTY-пресеты          
+            # дефолт параметра по моде — иначе в WPM остаётся "45.45" от RTTY        
+            self.param_var.set({"CW": "20", "RSID": ""}.get(mode, ""))        
+            # param_ent возвращается в строку 0, строка 1 прячется  
+            self.param_lbl.grid(row=0, column=4, sticky="w")  
+            self.param_ent.grid(row=0, column=5, padx=(2, 8), sticky="w")  
+            self.rtty_baud_lbl.grid_remove()  
+            self.rtty_shift_lbl.grid_remove()            
+            self.rtty_shift_ent.grid_remove()            
+            self.rtty_inv_chk.grid_remove()      
   
     def _send(self, cmd):  
         cmd = (cmd or "").strip()  
