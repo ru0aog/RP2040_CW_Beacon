@@ -40,6 +40,17 @@ struct HwConfig {
   int16_t report_thr_x10;     // порог эпизодов авто-отчёта, x10 °C [REPORT_THR]
   bool    pdds_clean_snap;    // притяжка CW к чистым узлам [PDDS_CLEAN_SNAP]
   uint16_t pdds_snap_range_hz; // поле захвата притяжки, Гц [PDDS_SNAP_RANGE]
+
+  // Внешний телеграфный ключ  
+  int8_t  pin_key_dit;        // педаль «точка»/прямой ключ  [PIN_KEY_DIT]  
+  int8_t  pin_key_dah;        // педаль «тире»               [PIN_KEY_DAH]  
+  int8_t  pin_key_speed;      // ADC потенциометра скорости  [PIN_KEY_SPEED]  
+  int8_t  pin_key_tone;       // PWM пищалки самоконтроля    [PIN_KEY_TONE]  
+  uint8_t key_mode;           // 0..6                        [KEY_MODE]  
+  uint8_t key_wpm;            // скорость, WPM               [KEY_WPM]  
+  uint8_t key_weight;         // вес элементов, %            [KEY_WEIGHT]  
+  uint16_t key_tone_hz;       // тон самоконтроля, Гц        [KEY_TONE_HZ]  
+  uint8_t key_wd_s;           // сторож нажатия, с           [KEY_WD_S]  
 };  
   
 // ----------------------------------------------------------------------------  
