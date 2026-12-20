@@ -14,7 +14,7 @@
   
 // Глобалы ручной передачи — объявлены в serial_cmd.cpp / config.h,  
 // используются st_tx_prepare для выбора моды и текста.  
-extern char     g_tx_text[256];   // размер обязателен для sizeof ниже
+extern char     g_tx_text[1024];  // размер = определению в главном файле  
 extern uint32_t g_tx_freq_override;  
 extern uint8_t  g_tx_mode_override;  
 extern uint8_t  g_cw_wpm;  

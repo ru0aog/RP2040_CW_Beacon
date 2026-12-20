@@ -301,7 +301,7 @@ class BeaconPanel(tk.Tk):
             return  
         if mode == "RTTY":  
             try:  
-                baud = int(float(self.rtty_baud_var.get().strip()) * 100)  
+                baud = int(float(self.param_var.get().strip()) * 100)  
             except ValueError:  
                 baud = 4545  
             try:  
