@@ -66,8 +66,15 @@ static uint16_t elem_ms(bool dash) {
   return (uint16_t)(e * hw_cfg.key_weight / 100);   // weight: удлиняем/укорачиваем элемент  
 }  
 static uint16_t space_ms(void) {  
-  // компенсация веса: пауза = 3*dot - (elem+space веса), упрощённо dot  
-  return dot_ms();  
+  // стандарт: элемент+пауза = 2*dot (точка) / 4*dot (тире).  
+  // При весе w элемент = e*w/100 → пауза = e*(200-w)/100, но не меньше dot/2.  
+  uint32_t d = dot_ms();  
+  uint32_t e = s_dash ? 3*d : d;  
+  int32_t  sp = (int32_t)e * (200 - hw_cfg.key_weight) / 100 - (int32_t)e + (int32_t)d;  
+  // упрощённо: sp = d + e*(100-w)/100  
+  sp = (int32_t)d + (int32_t)e * (100 - (int32_t)hw_cfg.key_weight) / 100;  
+  if (sp < (int32_t)d / 2) sp = d / 2;        // пауза не короче полуточки  
+  return (uint16_t)sp;  
 }  
   
 static void tone_on(void)  { if (s_tone_pin >= 0) tone(s_tone_pin, s_tone_hz); }  
@@ -102,41 +109,36 @@ static void tx_begin(void) {
   }  
   if (!beacon_tx_acquire(TX_OWNER_KEY)) { s_st = KS_ACQUIRE; return; }  
   // частота: расписание заглушено → из SET.TXT; иначе последняя CW  
-  uint32_t f = (hw_cfg.key_freq_hz) ? hw_cfg.key_freq_hz : s_last_cw_freq;    
-  if (f) {        
-    // allow_snap=true — притяжка к чистому узлу, как в CW-задаче.    
-    // Re-init гарантирует vfo_pdds_release() в tx_end (pdds_inited=false).    
-    if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {        
-      diag_count_vfo_error(vfo_active_backend());    
-      beacon_tx_release(TX_OWNER_KEY);    
-      s_st = KS_IDLE;    
-      return;    
-    }    
-  }    
+  uint32_t f = (hw_cfg.key_freq_hz) ? hw_cfg.key_freq_hz : s_last_cw_freq;  
+  if (!f) {                                   // нет частоты — нечего ключить  
+    beacon_tx_release(TX_OWNER_KEY);  
+    s_st = KS_IDLE;  
+    return;  
+  }  
+  if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {  
+    diag_count_vfo_error(vfo_active_backend());  
+    beacon_tx_release(TX_OWNER_KEY);  
+    s_st = KS_IDLE;  
+    return;  
+  }  
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);    
   led_tx(true);                       // индикация TX — как st_tx_prepare для CW    
   rt.is_transmitting = true;          // планировщик видит тракт занятым    
   s_tx_own = true;    
 }    
   
-static void tx_end(void) {
-  if (!s_tx_own) {
-    tone_off();
-    s_key_down = false;
-    return;
-  }
-
-  key_hw(false);
-  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);
-  led_tx(false);
-
-  // Освобождение DDS/PLL выполняется общим механизмом VFO.
-  // Кейер не должен напрямую управлять конкретным backend.
-
-  rt.is_transmitting = false;
-  beacon_tx_release(TX_OWNER_KEY);
-  s_tx_own = false;
-}
+static void tx_end(void) {  
+  key_hw(false);                          // гасим несущую даже при рассинхроне флагов  
+  if (s_tx_own) {  
+    if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
+    led_tx(false);  
+    rt.is_transmitting = false;  
+    beacon_tx_release(TX_OWNER_KEY);  
+    s_tx_own = false;  
+  }  
+  s_dit_mem = s_dah_mem = s_squeeze_mem = false;   // баг №9: чистим память  
+  s_st = KS_IDLE;                         // баг №1: иначе автомат играет без захвата  
+}  
   
 // ----------------------------------------------------------------------------  
 // Выбор следующего элемента по режиму  
@@ -181,12 +183,14 @@ void keyer_init(void) {
   s_key_down = false;    
   s_dit_lvl = s_dah_lvl = false;    
   s_dit_db = s_dah_db = 0;    
-  s_dit_mem = s_dah_mem = s_squeeze_mem = false;    
-  s_down_since = 0;    
-  s_wd_latch = false;    
+  s_dit_mem = s_dah_mem = s_squeeze_mem = false;  
+  s_last_dash = s_last_paddle_dash = false;  
+  s_phase_end = 0;  
+  s_down_since = 0;  
+  s_wd_latch = false;  
     
-  s_mode = hw_cfg.key_mode;    
-  s_wpm  = hw_cfg.key_wpm;    
+  s_mode = hw_cfg.key_mode;  
+  s_wpm  = constrain(hw_cfg.key_wpm, 5, 60);   // KEY_WPM=0 → деление на ноль в dot_ms()  
   s_tone_pin = hw_cfg.pin_key_tone;    
   s_tone_hz  = hw_cfg.key_tone_hz;    
   if (hw_cfg.pin_key_dit >= 0) pinMode(hw_cfg.pin_key_dit, INPUT_PULLUP);    
@@ -217,10 +221,10 @@ bool keyer_tx(void)      { return s_tx_own; }
 // Главный опрос — шаг 1 мс  
 // ----------------------------------------------------------------------------  
 void keyer_poll(void) {    
-  if (s_mode == KM_OFF) {    
-    if (s_key_down) { key_hw(false); }     // страховка: тон/несущая не висят    
-    return;    
-  }    
+  if (s_mode == KM_OFF) {  
+    if (s_key_down || s_tx_own) tx_end();   // гасим ключ И отпускаем тракт  
+    return;  
+  }   
   uint32_t now = millis();  
   if ((int32_t)(now - s_next_ms) < 0) return;  
   s_next_ms = now + 1;  
@@ -254,7 +258,8 @@ void keyer_poll(void) {
   // сторож: непрерывное нажатие > KEY_WD_S  
   if (s_dit_lvl || s_dah_lvl) {  
     if (!s_down_since) s_down_since = now;  
-    if (!s_wd_latch && now - s_down_since > (uint32_t)hw_cfg.key_wd_s * 1000UL) {  
+    if (!s_wd_latch && hw_cfg.key_wd_s > 0 &&  
+        now - s_down_since > (uint32_t)hw_cfg.key_wd_s * 1000UL) {  
       s_wd_latch = true;  
       diag_event(EV_TX_ABORT, TX_STOP_KEY);   // маркер в журнал  
       tx_end();  
@@ -266,17 +271,18 @@ void keyer_poll(void) {
   // --- straight / bug-тире: прямое следование за педалью --------------------  
   if (s_mode == KM_STRAIGHT || s_mode == KM_BUG) {  
     bool straight_pin = (s_mode == KM_STRAIGHT) ? s_dit_lvl : s_dah_lvl;  
-    if (straight_pin) {    
-      if (!s_tx_own) tx_begin();    
-      if (s_tx_own && (s_mode == KM_STRAIGHT || s_st == KS_IDLE))    
-        key_hw(true);                         // bug: не перебиваем автоматическую точку    
-      if (s_mode == KM_STRAIGHT) return;      // bug продолжает к точкам ниже    
+    if (straight_pin) {  
+      if (!s_tx_own) tx_begin();  
+      // bug: поднимаем ключ в IDLE и в паузе между точками — тире не рвётся  
+      if (s_tx_own && (s_mode == KM_STRAIGHT || s_st == KS_IDLE || s_st == KS_SPACE))  
+        key_hw(true);  
+      if (s_mode == KM_STRAIGHT) return;  
     } else if (s_mode == KM_STRAIGHT) {  
       if (s_tx_own) { key_hw(false); tx_end(); }  
       return;  
-    } else if (s_key_down && !s_dit_lvl && s_st == KS_IDLE) {    
-      key_hw(false);                          // bug: тире отпущено, автомат не играет    
-    }    
+    } else if (s_key_down && !s_dit_lvl && s_st != KS_ELEMENT) {  
+      key_hw(false);                          // bug: тире отпущено, автомат не играет  
+    }  
   }  
   
   // --- автоматические режимы -------------------------------------------------  
@@ -328,6 +334,11 @@ void keyer_poll(void) {
           key_hw(true);  
           s_phase_end = now + elem_ms(s_dash);  
           s_st = KS_ELEMENT;  
+        } else if (s_mode == KM_BUG && s_dah_lvl) {  
+          // bug: тире удерживается рукой — не закрываем сессию,  
+          // отдаём ключ педали и ждём отпускания в KS_IDLE  
+          s_squeeze_mem = false;  
+          s_st = KS_IDLE;  
         } else {  
           s_squeeze_mem = false;  
           tx_end();                           // конец сессии  
