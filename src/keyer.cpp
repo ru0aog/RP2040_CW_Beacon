@@ -15,7 +15,8 @@
 #include "vfo/vfo.h"    
 #include "vfo/vfo_dds.h"             // vfo_dds_release    
 #include "vfo/vfo_pdds.h"            // vfo_pdds_release, vfo_pdds_clk_boost_exit    
-  
+#include "pico/time.h"               // add_repeating_timer_ms
+
 // --- режимы -----------------------------------------------------------------  
 enum { KM_OFF=0, KM_IAMBIC_A, KM_IAMBIC_B, KM_STRAIGHT, KM_BUG, KM_ULTIMATIC, KM_PLAIN };  
   
@@ -28,31 +29,39 @@ enum KState : uint8_t {
   KS_WORD_SPACE       // межзнаковая пауза — окно для памяти педалей  
 };  
   
-static uint8_t  s_mode;  
-static uint8_t  s_wpm;  
-static KState   s_st = KS_IDLE;  
-static uint32_t s_next_ms;        // момент следующего шага FSM  
-static uint32_t s_phase_end;      // конец текущего элемента/паузы  
-static bool     s_dash;           // текущий элемент — тире?  
-static bool     s_key_down;       // физическое состояние выхода  
-  
-// педали: уровни после антидребезга + память  
-static bool     s_dit_lvl, s_dah_lvl;  
-static bool     s_dit_mem, s_dah_mem;     // element memory (фронт внутри элемента)  
+static volatile uint8_t s_mode;    
+static volatile uint8_t s_wpm;    
+// s_st/s_phase_end/s_dash/s_key_down читаются и пишутся из IRQ-таймера —    
+// volatile обязателен, иначе poll может работать с закэшированной копией    
+static volatile KState   s_st = KS_IDLE;    
+static uint32_t          s_next_ms;       // момент следующего шага FSM (только poll)    
+static volatile uint32_t s_phase_end;     // конец текущего элемента/паузы    
+static volatile bool     s_dash;          // текущий элемент — тире?    
+static volatile bool     s_key_down;      // физическое состояние выхода    
+    
+// педали: уровни после антидребезга + память    
+// уровни и память читает IRQ (next_element, Iambic B, bug-тире) — volatile    
+static volatile bool  s_dit_lvl, s_dah_lvl;    
+static volatile bool  s_dit_mem, s_dah_mem;   // element memory (фронт внутри элемента)    
   
 // ISR: последний сырой уровень и время последнего перехода.  
 // Дебаунс — в poll: уровень принимается после 3 мс стабильности.  
 static volatile bool     s_dit_isr_raw, s_dah_isr_raw;  
 static volatile uint32_t s_dit_isr_t, s_dah_isr_t;  
 static int8_t            s_dit_pin = -1, s_dah_pin = -1;   // привязанные пины  
-static bool     s_squeeze_mem;            // squeeze memory для Iambic B  
-static bool     s_last_dash;              // чередование в squeeze  
-static bool     s_last_paddle_dash;       // plain: последняя нажатая педаль  
+static volatile bool s_squeeze_mem;       // squeeze memory для Iambic B (IRQ читает/пишет)    
+static volatile bool s_last_dash;         // чередование в squeeze (IRQ пишет)    
+static volatile bool s_last_paddle_dash;  // plain/ultimatic: последняя нажатая (poll пишет, IRQ читает)  
   
 // сессия TX  
 static bool     s_tx_own;         // мы держим TX_OWNER_KEY  
 static uint32_t s_down_since;     // начало непрерывного нажатия (сторож)  
 static bool     s_wd_latch;       // сторож сработал — ждём отпускания обеих  
+  
+// IRQ-таймер ставит фронты элементов с точностью ~мкс (как у CW).  
+// tx_end() из IRQ вызывать нельзя (tone/led/beacon_tx_release) — только флаг.  
+static volatile bool     s_tx_end_req;  
+static repeating_timer_t s_key_timer;  
   
 // сидетон  
 static int      s_tone_pin = -1;  
@@ -91,13 +100,53 @@ static uint16_t space_ms(void) {
 static void tone_on(void)  { if (s_tone_pin >= 0) tone(s_tone_pin, s_tone_hz); }  
 static void tone_off(void) { if (s_tone_pin >= 0) noTone(s_tone_pin); }  
   
-static void key_hw(bool on) {  
-  if (on == s_key_down) return;  
-  s_key_down = on;  
-  vfo_key(on);  
-  if (on) tone_on(); else tone_off();  
-}  
+static void key_hw(bool on) {    
+  if (on == s_key_down) return;    
+  s_key_down = on;    
+  vfo_key(on);    
+  if (on) tone_on(); else tone_off();    
+}    
   
+static uint8_t next_element(void);   // forward decl — используется в key_timer_cb  
+  
+// IRQ 1 мс: только фронты несущей — vfo_key() → pindirs, ISR-безопасно.  
+// Сидетон (tone) здесь НЕ трогаем — он идёт через key_hw() в poll с джиттером,  
+// на RF это не влияет. next_element/space_ms/elem_ms — чистая математика  
+// над static-переменными, безопасны в IRQ.  
+static bool key_timer_cb(repeating_timer_t* t) {  
+  (void)t;  
+  uint32_t now = millis();  
+  if (s_st == KS_ELEMENT && (int32_t)(now - s_phase_end) >= 0) {  
+    if (!(s_mode == KM_BUG && s_dah_lvl)) { s_key_down = false; vfo_key(false); }  
+    s_phase_end = now + space_ms();  
+    s_st = KS_SPACE;  
+  } else if (s_st == KS_SPACE && (int32_t)(now - s_phase_end) >= 0) {  
+    uint8_t el = next_element();  
+    if (el) {  
+      s_dash = (el == 2);  
+      s_key_down = true; vfo_key(true);  
+      s_phase_end = now + elem_ms(s_dash);  
+      s_st = KS_ELEMENT;  
+    } else if (s_mode == KM_IAMBIC_B && s_squeeze_mem &&  
+               !s_dit_lvl && !s_dah_lvl) {  
+      s_squeeze_mem = false;  
+      s_dash = !s_last_dash;  
+      s_last_dash = s_dash;  
+      s_key_down = true; vfo_key(true);  
+      s_phase_end = now + elem_ms(s_dash);  
+      s_st = KS_ELEMENT;  
+    } else if (s_mode == KM_BUG && s_dah_lvl) {  
+      s_squeeze_mem = false;  
+      s_st = KS_IDLE;  
+    } else {    
+      s_squeeze_mem = false;    
+      s_tx_end_req = true;              // tx_end() — в poll, не в IRQ    
+      s_st = KS_IDLE;                   // не крутим эту ветку до обработки флага    
+    }    
+  }  
+  return true;  
+}  
+
 // ISR педалей: фиксируем КАЖДЫЙ переход (уровень + время).  
 // Фильтрации здесь нет — отклонённый фронт терял бы конечное состояние  
 // и залипал педаль. Дебаунс по стабильности — в keyer_poll().  
@@ -236,7 +285,13 @@ void keyer_init(void) {
     s_dah_pin = hw_cfg.pin_key_dah;  
     attachInterrupt(digitalPinToInterrupt(s_dah_pin), dah_isr, CHANGE);  
   }  
-  if (s_mode && hw_cfg.pin_key_dit >= 0)    
+  // фронты элементов — из аппаратного таймера, не из loop()  
+  static bool timer_started = false;  
+  if (!timer_started) {  
+    timer_started = true;  
+    add_repeating_timer_ms(-1, key_timer_cb, NULL, &s_key_timer);  
+  }  
+  if (s_mode && hw_cfg.pin_key_dit >= 0)  
     Serial.printf("[KEY] mode=%u wpm=%u\n", s_mode, s_wpm);    
 }    
   
@@ -327,6 +382,8 @@ void keyer_poll(void) {
   } else { s_down_since = 0; s_wd_latch = false; }  
   if (s_wd_latch) return;                     // до отпускания обеих педалей  
   
+  if (s_tx_end_req) { s_tx_end_req = false; tx_end(); }   // отложенный конец сессии из IRQ  
+  
   // --- straight / bug-тире: прямое следование за педалью --------------------  
   if (s_mode == KM_STRAIGHT || s_mode == KM_BUG) {  
     bool straight_pin = (s_mode == KM_STRAIGHT) ? s_dit_lvl : s_dah_lvl;  
@@ -371,41 +428,8 @@ void keyer_poll(void) {
       break;    
   
     case KS_ELEMENT:  
-      if ((int32_t)(now - s_phase_end) >= 0) {  
-        if (!(s_mode == KM_BUG && s_dah_lvl)) key_hw(false);  // рука держит тире — не рвём  
-        s_phase_end = now + space_ms();  
-        s_st = KS_SPACE;  
-      }  
-      break;  
-  
     case KS_SPACE:  
-      if ((int32_t)(now - s_phase_end) >= 0) {  
-        uint8_t el = next_element();  
-        if (el) {  
-          s_dash = (el == 2);  
-          key_hw(true);  
-          s_phase_end = now + elem_ms(s_dash);  
-          s_st = KS_ELEMENT;  
-        } else if (s_mode == KM_IAMBIC_B && s_squeeze_mem &&  
-                   !s_dit_lvl && !s_dah_lvl) {  
-          // Iambic B: финальный противоположный элемент после отпускания обеих  
-          s_squeeze_mem = false;  
-          s_dash = !s_last_dash;  
-          s_last_dash = s_dash;  
-          key_hw(true);  
-          s_phase_end = now + elem_ms(s_dash);  
-          s_st = KS_ELEMENT;  
-        } else if (s_mode == KM_BUG && s_dah_lvl) {  
-          // bug: тире удерживается рукой — не закрываем сессию,  
-          // отдаём ключ педали и ждём отпускания в KS_IDLE  
-          s_squeeze_mem = false;  
-          s_st = KS_IDLE;  
-        } else {  
-          s_squeeze_mem = false;  
-          tx_end();                           // конец сессии  
-        }  
-      }  
-      break;  
+      break;                                  // фронты ставит IRQ-таймер  
   
     default: s_st = KS_IDLE; break;  
   }  
