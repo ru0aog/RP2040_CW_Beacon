@@ -94,44 +94,80 @@ static void cmd_help() {
   Serial.println(F("CARRIER <clk> <freq_hz> | CARRIER OFF — тестовая несущая (Si5351)"));  
 }  
   
-static void cmd_status() {      
-  Serial.printf("state=%d usb=%d rtc_valid=%d vfo=%d backend=%d sensors=%d tx=%d\r\n",      
-    (int)rt.state, (int)rt.usb_connected, (int)rt.rtc_time_valid,      
-    (int)rt.vfo_ready, (int)rt.active_backend,      
-    (int)rt.sensors_ready, (int)rt.is_transmitting);      
-  Serial.printf("uptime=%lu ms  heap_free~%u\r\n",    
-    (unsigned long)millis(), (unsigned)rp2040.getFreeHeap());    
-  
-  // Аппаратный паспорт: результаты OCTEST (потолок разгона)  
-  const HwPassport* pp = flash_store_passport();  
-  if (pp) {    
-    Serial.printf("Passport: clk_sys_max=%lu Hz pll_vco_max=%lu Hz xosc_corr=%ld ppb wd_resets=%lu boots=%lu\r\n",    
-      (unsigned long)pp->clk_sys_max_hz,    
-      (unsigned long)pp->pll_vco_max_hz,    
-      (long)pp->xosc_corr_ppb,    
-      (unsigned long)pp->watchdog_resets,    
-      (unsigned long)pp->boot_count);    
-  }  
-  Serial.printf("XOSC: corr=%ld ppb (SET.TXT) -> xosc=%lu Hz\r\n",  
-      (long)hw_cfg.xosc_corr_ppb,  
-      (unsigned long)(calibrated_xosc_hz() + 0.5));
-  Serial.printf("clk_sys=%lu clk_usb=%lu clk_rtc=%lu\r\n",  
-      (unsigned long)clock_get_hz(clk_sys),  
-      (unsigned long)clock_get_hz(clk_usb),  
-      (unsigned long)clock_get_hz(clk_rtc));
-uint32_t vsel = (vreg_and_chip_reset_hw->vreg & VREG_AND_CHIP_RESET_VREG_VSEL_BITS)  
-                >> VREG_AND_CHIP_RESET_VREG_VSEL_LSB;  
-Serial.printf("vsel=0x%02lx (~%lu mV)\r\n",  
-    (unsigned long)vsel,  
-    (unsigned long)(550 + 50 * vsel));   // 0x0b->1100, 0x0f->1300  
+static void cmd_status() {
+  const HwPassport* pp = flash_store_passport();
 
-uint32_t baudr = ssi_hw->baudr & 0xFFu;   // SCKDV — биты [7:0]    
-Serial.printf("clk_flash=%lu Hz (BAUDR=%lu)\r\n",    
-    (unsigned long)(baudr ? clock_get_hz(clk_sys) / baudr : 0),    
-    (unsigned long)baudr);  
-Serial.printf("log: count=%lu dropped=%lu\r\n",  
-    (unsigned long)log_ring_count(), (unsigned long)log_ring_dropped());  
+  uint32_t sys_hz   = clock_get_hz(clk_sys);
+  uint32_t usb_hz   = clock_get_hz(clk_usb);
+  uint32_t rtc_hz   = clock_get_hz(clk_rtc);
+  uint32_t baudr    = ssi_hw->baudr & 0xFFu;
+  uint32_t flash_hz = baudr ? (sys_hz / baudr) : 0;
+
+  uint32_t vsel = (vreg_and_chip_reset_hw->vreg & VREG_AND_CHIP_RESET_VREG_VSEL_BITS)
+                  >> VREG_AND_CHIP_RESET_VREG_VSEL_LSB;
+  uint32_t vcore_mv = 550 + 50 * vsel;
+
+  uint32_t up_sec = millis() / 1000;
+  uint32_t up_h   = up_sec / 3600;
+  uint32_t up_m   = (up_sec % 3600) / 60;
+  uint32_t up_s   = up_sec % 60;
+
+  // Строго 37 символов до '+' (разделитель '|' всегда на 38-й позиции)
+  Serial.println(F("\r\n============================================================================"));
+  Serial.println(F("                           СТАТУС СИСТЕМЫ RP2040"));
+  Serial.println(F("-------------------------------------+--------------------------------------"));
+  
+  Serial.printf(" Состояние (state)   : %-13d | Uptime       : %02lu:%02lu:%02lu (%lu ms)\r\n",
+                (int)rt.state, (unsigned long)up_h, (unsigned long)up_m, (unsigned long)up_s, (unsigned long)millis());
+  Serial.printf(" USB подключен       : %-13s | Свободно ОЗУ : ~%u B\r\n",
+                rt.usb_connected ? "YES" : "NO", (unsigned)rp2040.getFreeHeap());
+  Serial.printf(" Время RTC валидно   : %-13s | Передача TX  : %s\r\n",
+                rt.rtc_time_valid ? "YES" : "NO", rt.is_transmitting ? "ACTIVE" : "IDLE");
+  Serial.printf(" VFO готов           : %-13s | Backend      : %d\r\n",
+                rt.vfo_ready ? "YES" : "NO", (int)rt.active_backend);
+  Serial.printf(" Датчики готовы      : %-13s | Лог (зап/пот): %lu / %lu\r\n",
+                rt.sensors_ready ? "YES" : "NO",
+                (unsigned long)log_ring_count(), (unsigned long)log_ring_dropped());
+
+  Serial.println(F("-------------------------------------+--------------------------------------"));
+  Serial.println(F("                         ТАКТИРОВАНИЕ И ПИТАНИЕ"));
+  Serial.println(F("-------------------------------------+--------------------------------------"));
+  
+  Serial.printf(" clk_sys : %9lu Hz (%3lu.%02lu MHz) | Vcore (vsel) : 0x%02lx (~%lu mV)\r\n",
+                (unsigned long)sys_hz, (unsigned long)(sys_hz / 1000000), (unsigned long)((sys_hz % 1000000) / 10000),
+                (unsigned long)vsel, (unsigned long)vcore_mv);
+  Serial.printf(" clk_usb : %9lu Hz (%3lu.%02lu MHz) | clk_flash    : %lu Hz (div %lu)\r\n",
+                (unsigned long)usb_hz, (unsigned long)(usb_hz / 1000000), (unsigned long)((usb_hz % 1000000) / 10000),
+                (unsigned long)flash_hz, (unsigned long)baudr);
+  Serial.printf(" clk_rtc : %9lu Hz              | XOSC (SET)   : %lu Hz (%+ld ppb)\r\n",
+                (unsigned long)rtc_hz,
+                (unsigned long)(calibrated_xosc_hz() + 0.5),
+                (long)hw_cfg.xosc_corr_ppb);
+
+  Serial.println(F("-------------------------------------+--------------------------------------"));
+  Serial.println(F("                      АППАРАТНЫЙ ПАСПОРТ (FLASH)"));
+  Serial.println(F("-------------------------------------+--------------------------------------"));
+  
+  if (pp) {
+    Serial.printf(" Max sys : %9lu Hz (%3lu.%02lu MHz) | Загрузок (boots): %lu\r\n",
+                  (unsigned long)pp->clk_sys_max_hz,
+                  (unsigned long)(pp->clk_sys_max_hz / 1000000),
+                  (unsigned long)((pp->clk_sys_max_hz % 1000000) / 10000),
+                  (unsigned long)pp->boot_count);
+    Serial.printf(" Max VCO : %9lu Hz (%4lu.%02lu MHz)| Сбросов WDT     : %lu\r\n",
+                  (unsigned long)pp->pll_vco_max_hz,
+                  (unsigned long)(pp->pll_vco_max_hz / 1000000),
+                  (unsigned long)((pp->pll_vco_max_hz % 1000000) / 10000),
+                  (unsigned long)pp->watchdog_resets);
+    Serial.printf(" XOSC (паспорт)      : %+ld ppb\r\n",
+                  (long)pp->xosc_corr_ppb);
+  } else {
+    Serial.println(F(" Данные аппаратного паспорта отсутствуют (не найдены во Flash)"));
+  }
+  Serial.println(F("============================================================================\r\n"));
 }
+
+
   
 static void cmd_fmtable() {  
   static const char* names[FM_COUNT] =  

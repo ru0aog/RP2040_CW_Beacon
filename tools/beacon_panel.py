@@ -154,7 +154,7 @@ class BeaconPanel(tk.Tk):
     def __init__(self):  
         super().__init__()  
         self.title("RP2040 Beacon Panel")  
-        self.geometry("600x420")                     # размеры окна
+        self.geometry("600x480")                     # размеры окна
         self.minsize(600, 420)   # ниже — панели начнут обрезаться  
   
         self.ui_q = queue.Queue()  
@@ -202,8 +202,19 @@ class BeaconPanel(tk.Tk):
                   padding=(6, 0)).pack(fill="x", side="bottom")      
   
         # лог-чат — создаём здесь, pack — в конце _build_ui (последним)      
-        self.log = scrolledtext.ScrolledText(self, state="disabled", wrap="word",      
-                                           font=("Consolas", 10))      
+        self.log = scrolledtext.ScrolledText(self, wrap="word",        
+                                           font=("Consolas", 10))        
+        # read-only без state="disabled": выделение работает,  
+        # ввод блокируем; Ctrl-комбинации — по keycode (любая раскладка)  
+        def _log_readonly(e):  
+            if e.state & 0x4:                      # Ctrl зажат  
+                if e.keycode == 67:                # Ctrl+C — копировать выделенное  
+                    self.log.event_generate("<<Copy>>")  
+                elif e.keycode == 65:              # Ctrl+A — выделить всё  
+                    self.log.tag_add("sel", "1.0", "end-1c")  
+                return "break"  
+            return "break"  
+        self.log.bind("<Key>", _log_readonly)  
         self.log.tag_config("sys", foreground="gray")  
         self.log.tag_config("tx", foreground="blue")  
         self.log.tag_config("st", foreground="darkgreen")  
@@ -215,9 +226,11 @@ class BeaconPanel(tk.Tk):
                 return self._log_select_all()    
         self.log.bind("<KeyPress>", _log_ctrl_key, add="+")    
         # ПКМ — контекстное меню  
-        menu = tk.Menu(self.log, tearoff=0)  
-        menu.add_command(label="Копировать всё", command=self._log_copy_all)  
-        menu.add_command(label="Очистить", command=self._log_clear)  
+        menu = tk.Menu(self.log, tearoff=0)    
+        menu.add_command(label="Копировать",  
+                         command=lambda: self.log.event_generate("<<Copy>>"))  
+        menu.add_command(label="Копировать всё", command=self._log_copy_all)    
+        menu.add_command(label="Очистить", command=self._log_clear)    
         self.log.bind("<Button-3>",  
                       lambda e: menu.tk_popup(e.x_root, e.y_root))  
   
@@ -243,8 +256,8 @@ class BeaconPanel(tk.Tk):
         row3 = ttk.Frame(st)  
         row3.pack(fill="x", padx=4, pady=2)  
         for label, cmd in (("SCHED", "SCHED"), ("STATS", "STATS"),        
-                           ("DIAG", "DIAG"), ("SCAN", "SCAN")):        
-            ttk.Button(row3, text=label, width=7,        
+                           ("DIAG", "DIAG"), ("DEVICES", "SCAN")):        
+            ttk.Button(row3, text=label, width=8,        
                        command=lambda c=cmd: self._send(c)).pack(side="left", padx=2)        
         # TIME — синхронизация RTC платы с часами ПК (SETTIME)  
         ttk.Button(row3, text="SETTIME", width=8,  
@@ -621,13 +634,11 @@ class BeaconPanel(tk.Tk):
         self.log.tag_add("sel", "1.0", "end")  
         self.log.event_generate("<<Copy>>")  
   
-    def _log_clear(self):  
-        self.log.config(state="normal")  
-        self.log.delete("1.0", "end")  
-        self.log.config(state="disabled")  
-        self._tx_chars = []  
-        self._last_idx = None  
-        self.tx_text_var.set("")  
+    def _log_clear(self):    
+        self.log.delete("1.0", "end")    
+        self._tx_chars = []    
+        self._last_idx = None    
+        self.tx_text_var.set("")    
 
     def _entry_menu(self, w):  
         """ПКМ-меню Вырезать/Копировать/Вставить + Ctrl+V/C/X в любой раскладке."""  
@@ -647,14 +658,12 @@ class BeaconPanel(tk.Tk):
                 return "break"  
         w.bind("<KeyPress>", _on_ctrl_key, add="+")  
 
-    def _log(self, text, tag=None):  
-        self.log.config(state="normal")  
-        self.log.insert("end", text + "\n", tag)  
-        # держим не более ~5000 строк — обрезаем старые  
-        if int(self.log.index("end-1c").split(".")[0]) > 5000:  
-            self.log.delete("1.0", "1000.0")  
-        self.log.see("end")  
-        self.log.config(state="disabled")  
+    def _log(self, text, tag=None):    
+        self.log.insert("end", text + "\n", tag)    
+        # держим не более ~5000 строк — обрезаем старые    
+        if int(self.log.index("end-1c").split(".")[0]) > 5000:    
+            self.log.delete("1.0", "1000.0")    
+        self.log.see("end")    
   
     def _on_close(self):  
         self.worker.stop()  
