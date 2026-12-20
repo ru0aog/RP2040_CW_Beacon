@@ -32,8 +32,9 @@ LOG_FILE      = "beacon_panel_log.jsonl"   # TODO: JSONL-лог сессии (п
   
 MODES = ["CW", "JTTY", "RTTY", "HELL", "WHELL", "RSID"]  
 # подсказка параметра по моде: CW=WPM, RTTY=бод (фикс. 45.45), RSID=код 0..255    
-PARAM_HINT = {"CW": "WPM", "RTTY": "бод", "RSID": "код",      
-              "JTTY": "", "HELL": "", "WHELL": ""}  
+PARAM_HINT = {"CW": "WPM", "RTTY": "бод", "RSID": "код",        
+              "JTTY": "", "HELL": "", "WHELL": ""}    
+CW_WPM_PRESETS = ("12", "15", "18", "20", "25", "30", "35", "40")  
   
 ST_RE = re.compile(    
     r"\[ST\]\s+state=(\d+)"    
@@ -171,8 +172,9 @@ class BeaconPanel(tk.Tk):
         self._prog_frac = 0.0      # дробная часть позиции бара (символы)    
         self._prog_idx = 0         # последний подтверждённый [ST] индекс    
         self._prog_total = 0    
-        self._prog_sym_ms = 0.0    # длительность символа, мс (RTTY)    
-        self.after(50, self._drain_queue)      
+        self._prog_sym_ms = 0.0    # длительность символа, мс (RTTY)      
+        self._stmon_on = False     # STMON: телеметрия [ST] вкл/выкл  
+        self.after(50, self._drain_queue)        
         self.protocol("WM_DELETE_WINDOW", self._on_close)  
   
     # --- виджеты -----------------------------------------------------------  
@@ -187,7 +189,7 @@ class BeaconPanel(tk.Tk):
         self.conn_btn = ttk.Button(top, text="Подключить", command=self._connect)  
         self.conn_btn.pack(side="left", padx=4)  
         ttk.Button(top, text="Обновить", command=self._refresh_ports).pack(side="left")    
-        ttk.Button(top, text="Очистить", command=self._log_clear).pack(side="left", padx=4)  
+        ttk.Button(top, text="Очистить лог", command=self._log_clear).pack(side="left", padx=4)  
         ttk.Button(top, text="Копировать", command=self._log_copy_all).pack(side="left", padx=4)  
         self._refresh_ports()  
         # автоподключение: если порт один — берём его; если несколько — первый  
@@ -240,10 +242,17 @@ class BeaconPanel(tk.Tk):
   
         row3 = ttk.Frame(st)  
         row3.pack(fill="x", padx=4, pady=2)  
-        for label, cmd in (("SCHED", "SCHED"), ("STATS", "STATS"),  
-                           ("STMON", "STMON"), ("TIME", "TIME"), ("DIAG", "DIAG")):  
-            ttk.Button(row3, text=label, width=7,  
-                       command=lambda c=cmd: self._send(c)).pack(side="left", padx=2)  
+        for label, cmd in (("SCHED", "SCHED"), ("STATS", "STATS"),        
+                           ("DIAG", "DIAG"), ("SCAN", "SCAN")):        
+            ttk.Button(row3, text=label, width=7,        
+                       command=lambda c=cmd: self._send(c)).pack(side="left", padx=2)        
+        # TIME — синхронизация RTC платы с часами ПК (SETTIME)  
+        ttk.Button(row3, text="SETTIME", width=8,  
+                   command=self._sync_time).pack(side="left", padx=2)  
+        # STMON — переключатель телеметрии: «STMON*» = включена    
+        self.stmon_btn = ttk.Button(row3, text="STMON", width=7,    
+                                    command=self._toggle_stmon)    
+        self.stmon_btn.pack(side="left", padx=2)    
         ttk.Button(row3, text="HELP", width=7,  
                    command=lambda: self._send("HELP")).pack(side="right", padx=2)  
   
@@ -369,10 +378,11 @@ class BeaconPanel(tk.Tk):
             self.rtty_shift_lbl.grid(row=1, column=2, sticky="w")          
             self.rtty_shift_ent.grid(row=1, column=3, padx=(2, 8), sticky="w")          
             self.rtty_inv_chk.grid(row=1, column=4, padx=(2, 0), sticky="w")          
-        else:            
-            self.param_ent.config(values=())   # убрать RTTY-пресеты          
-            # дефолт параметра по моде — иначе в WPM остаётся "45.45" от RTTY        
-            self.param_var.set({"CW": "20", "RSID": ""}.get(mode, ""))        
+        else:              
+            # CW — пресеты WPM (редактируемые), остальные моды — без списка  
+            self.param_ent.config(values=CW_WPM_PRESETS if mode == "CW" else ())            
+            # дефолт параметра по моде — иначе в WPM остаётся "45.45" от RTTY          
+            self.param_var.set({"CW": "20", "RSID": ""}.get(mode, ""))          
             # param_ent возвращается в строку 0, строка 1 прячется  
             self.param_lbl.grid(row=0, column=4, sticky="w")  
             self.param_ent.grid(row=0, column=5, padx=(2, 8), sticky="w")  
@@ -380,7 +390,19 @@ class BeaconPanel(tk.Tk):
             self.rtty_shift_lbl.grid_remove()            
             self.rtty_shift_ent.grid_remove()            
             self.rtty_inv_chk.grid_remove()      
+
+    def _toggle_stmon(self):      
+        self._stmon_on = not self._stmon_on      
+        self._send("STMON 1" if self._stmon_on else "STMON 0")      
+        self.stmon_btn.config(text="STMON*" if self._stmon_on else "STMON")      
   
+    def _sync_time(self):  
+        """TIME: записать в RTC платы время ПК.  
+        SETTIME YYYY-MM-DD HH:MM:SS DOW; DOW 1=Пн..7=Вс = isoweekday()."""  
+        import datetime  
+        now = datetime.datetime.now()  
+        self._send(now.strftime("SETTIME %Y-%m-%d %H:%M:%S ") + str(now.isoweekday()))  
+
     def _send(self, cmd):  
         cmd = (cmd or "").strip()  
         if not cmd:  
@@ -451,7 +473,9 @@ class BeaconPanel(tk.Tk):
                     while not self.tx_q.empty():  
                         try: self.tx_q.get_nowait()  
                         except queue.Empty: break  
-                    self.tx_q.put("STMON 1")   # телеметрия — автоматически          
+                    self.tx_q.put("STMON 1")   # телеметрия — автоматически            
+                    self._stmon_on = True    
+                    self.stmon_btn.config(text="STMON*")    
                     self._set_lamp("#00dd00", "READY")    
                     self.st_info_var.set("IDLE")        
                     # heartbeat: grace-период до первого PONG, запуск цикла    
@@ -466,8 +490,10 @@ class BeaconPanel(tk.Tk):
                     self.st_info_var.set("")      
                     self.prog["value"] = 0      
                     self._last_idx = None   # новая посылка после реконнекта — с чистого индекса    
-                    self._last_pong = None  # остановить heartbeat        
-                    self._st_state = None      
+                    self._last_pong = None  # остановить heartbeat          
+                    self._st_state = None        
+                    self._stmon_on = False   # после реконнекта STMON в прошивке выкл    
+                    self.stmon_btn.config(text="STMON")    
                     if self._flash_job:     # вспышка не должна вернуть цвет поверх OFFLINE    
                         self.after_cancel(self._flash_job)    
                         self._flash_job = None    

@@ -19,7 +19,7 @@
 #include "scheduler.h"              // TaskItem, scheduler_tasks, MAX_SCHEDULE_TASKS
 #include "vfo/vfo_dds.h"            // DDS-тонгенератор на PLL_USB + CLOCK_GPOUT
 #include "vfo/vfo_pdds.h"           // PIO-DDS: pll_sys автотюн + MASH на sm.clkdiv
-#include "ui/gui_cmd.h"   // GTX/STMON — машинный интерфейс для панели
+#include "ui/gui_cmd.h"             // GTX/STMON — машинный интерфейс для панели
 
 #include <hardware/flash.h>    
 #include <pico/platform.h>          // XIP_BASE   
@@ -830,7 +830,8 @@ static void serial_cmd_exec(char* cmd) {
   
   if      (!strcmp(cmd, "HELP") || !strcmp(cmd, "?"))  cmd_help();  
   else if (!strcmp(cmd, "PING"))   Serial.println(F("PONG"));  // heartbeat панели  
-  else if (!strcmp(cmd, "STATS"))  cmd_status();  
+  else if (!strcmp(cmd, "STATS"))  cmd_status();
+  else if (!strcmp(cmd, "DIAG"))   diag_print_log();
   else if (!strncmp(cmd, "GTX", 3) && (cmd[3] == ' ' || cmd[3] == 0)) {  
             const char* a = cmd + 3;  
             while (*a == ' ') a++;  
