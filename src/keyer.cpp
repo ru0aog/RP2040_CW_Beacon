@@ -37,8 +37,12 @@ static bool     s_key_down;       // физическое состояние в�
   
 // педали: уровни после антидребезга + память  
 static bool     s_dit_lvl, s_dah_lvl;  
-static uint8_t  s_dit_db, s_dah_db;       // счётчики антидребезга, мс  
 static bool     s_dit_mem, s_dah_mem;     // element memory (фронт внутри элемента)  
+  
+// ISR: защёлкнутые уровни и флаги фронтов (антидребезг 3 мс по фронтам)  
+static volatile bool     s_dit_isr_lvl, s_dah_isr_lvl;  
+static volatile bool     s_dit_isr_edge, s_dah_isr_edge;  
+static volatile uint32_t s_dit_isr_t, s_dah_isr_t;  
 static bool     s_squeeze_mem;            // squeeze memory для Iambic B  
 static bool     s_last_dash;              // чередование в squeeze  
 static bool     s_last_paddle_dash;       // plain: последняя нажатая педаль  
@@ -85,13 +89,22 @@ static void key_hw(bool on) {
   if (on) tone_on(); else tone_off();  
 }  
   
-// чтение педали с антидребезгом 4 мс; active LOW (INPUT_PULLUP)  
-static bool paddle_read(uint8_t pin, uint8_t* db, bool* lvl) {  
+// ISR педалей: фронт фиксируется мгновенно, антидребезг — по времени между  
+// фронтами (3 мс). Работает при любом периоде loop(): короткое нажатие  
+// защёлкивается и не теряется, даже если keyer_poll() вызовется поздно.  
+static void key_isr(int8_t pin, volatile bool* lvl, volatile bool* edge,  
+                    volatile uint32_t* t) {  
   bool raw = (digitalRead(pin) == LOW);  
-  if (raw != *lvl) {  
-    if (++*db >= 4) { *lvl = raw; *db = 0; return true; }   // фронт  
-  } else *db = 0;  
-  return false;  
+  uint32_t now = millis();  
+  if (raw != *lvl && (uint32_t)(now - *t) >= 3) {  
+    *lvl = raw; *edge = true; *t = now;  
+  }  
+}  
+static void dit_isr(void) {  
+  key_isr(hw_cfg.pin_key_dit, &s_dit_isr_lvl, &s_dit_isr_edge, &s_dit_isr_t);  
+}  
+static void dah_isr(void) {  
+  key_isr(hw_cfg.pin_key_dah, &s_dah_isr_lvl, &s_dah_isr_edge, &s_dah_isr_t);  
 }  
   
 // ----------------------------------------------------------------------------  
@@ -179,20 +192,35 @@ void keyer_init(void) {
   tone_off();                              // сидетон не должен залипать    
   s_st = KS_IDLE;    
   s_key_down = false;    
-  s_dit_lvl = s_dah_lvl = false;    
-  s_dit_db = s_dah_db = 0;    
+  s_dit_lvl = s_dah_lvl = false;  
   s_dit_mem = s_dah_mem = s_squeeze_mem = false;  
   s_last_dash = s_last_paddle_dash = false;  
   s_phase_end = 0;  
   s_down_since = 0;  
   s_wd_latch = false;  
-    
+  
   s_mode = hw_cfg.key_mode;  
   s_wpm  = constrain(hw_cfg.key_wpm, 5, 60);   // KEY_WPM=0 → деление на ноль в dot_ms()  
-  s_tone_pin = hw_cfg.pin_key_tone;    
-  s_tone_hz  = hw_cfg.key_tone_hz;    
-  if (hw_cfg.pin_key_dit >= 0) pinMode(hw_cfg.pin_key_dit, INPUT_PULLUP);    
-  if (hw_cfg.pin_key_dah >= 0) pinMode(hw_cfg.pin_key_dah, INPUT_PULLUP);    
+  s_tone_pin = hw_cfg.pin_key_tone;  
+  s_tone_hz  = hw_cfg.key_tone_hz;  
+  
+  // педали на прерываниях: фронты защёлкиваются в ISR, опрос loop их не теряет  
+  if (hw_cfg.pin_key_dit >= 0) {  
+    detachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dit));   // повторный init  
+    pinMode(hw_cfg.pin_key_dit, INPUT_PULLUP);  
+    s_dit_isr_lvl  = (digitalRead(hw_cfg.pin_key_dit) == LOW);  
+    s_dit_isr_edge = false;  
+    s_dit_isr_t    = 0;  
+    attachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dit), dit_isr, CHANGE);  
+  }  
+  if (hw_cfg.pin_key_dah >= 0) {  
+    detachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dah));  
+    pinMode(hw_cfg.pin_key_dah, INPUT_PULLUP);  
+    s_dah_isr_lvl  = (digitalRead(hw_cfg.pin_key_dah) == LOW);  
+    s_dah_isr_edge = false;  
+    s_dah_isr_t    = 0;  
+    attachInterrupt(digitalPinToInterrupt(hw_cfg.pin_key_dah), dah_isr, CHANGE);  
+  }  
   if (s_mode && hw_cfg.pin_key_dit >= 0)    
     Serial.printf("[KEY] mode=%u wpm=%u\n", s_mode, s_wpm);    
 }    
@@ -237,10 +265,12 @@ void keyer_poll(void) {
     }  
   }  
   
-  // антидребезг педалей  
+  // забор фронтов из ISR: уровень и факт фронта уже отфильтрованы по времени  
   bool dit_edge = false, dah_edge = false;  
-  if (hw_cfg.pin_key_dit >= 0) dit_edge = paddle_read(hw_cfg.pin_key_dit, &s_dit_db, &s_dit_lvl);  
-  if (hw_cfg.pin_key_dah >= 0) dah_edge = paddle_read(hw_cfg.pin_key_dah, &s_dah_db, &s_dah_lvl);  
+  noInterrupts();  
+  if (s_dit_isr_edge) { s_dit_isr_edge = false; s_dit_lvl = s_dit_isr_lvl; dit_edge = true; }  
+  if (s_dah_isr_edge) { s_dah_isr_edge = false; s_dah_lvl = s_dah_isr_lvl; dah_edge = true; }  
+  interrupts();  
   
   // plain/ultimatic: запоминаем последнюю нажатую  
   if (dit_edge && s_dit_lvl) s_last_paddle_dash = false;  
