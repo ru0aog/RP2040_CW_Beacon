@@ -21,5 +21,8 @@ git push origin main
 
 tools\build.bat
 
+python tools/beacon_panel.py
+
+
 сетка чистых узлов
 PDDSNODES 28300000 28500000

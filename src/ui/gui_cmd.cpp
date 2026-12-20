@@ -17,7 +17,8 @@
 extern char     g_tx_text[1024];  // размер = определению в главном файле  
 extern uint32_t g_tx_freq_override;  
 extern uint8_t  g_tx_mode_override;  
-extern uint8_t  g_cw_wpm;  
+extern uint8_t  g_cw_wpm;    
+extern uint8_t  g_tx_wpm_override;   // WPM из CWTX/GTX — одноразовый, сброс в st_tx_stop  
 extern bool     g_rtty_invert;    
 extern uint16_t g_rtty_baud_x100;   // RTTY: бод x100 (RTTYTX/GTX)    
 extern int16_t  g_rtty_shift_hz;    // RTTY: разнос, <0 = INV    
@@ -95,12 +96,12 @@ void gui_cmd_gtx(char* arg) {
   
     // параметры по моде  
     switch (mode) {  
-    case MODE_CW:  
-        if (param >= 0) {  
-            if (param < 5 || param > 40) { printf("ERR GTX: wpm 5..40\n"); return; }  
-            g_cw_wpm = (uint8_t)param;  
-        }  
-        break;  
+    case MODE_CW:    
+        if (param >= 0) {    
+            if (param < 5 || param > 40) { printf("ERR GTX: wpm 5..40\n"); return; }    
+            g_tx_wpm_override = (uint8_t)param;   // одноразовый — расписание не наследует    
+        }    
+        break;    
     case MODE_RTTY:    
         // param = baud_x100 (опционально); разнос/INV — через g_rtty_shift_hz,    
         // который ставит RTTYTX. Без парама — текущие g_rtty_* не трогаем.    
@@ -124,8 +125,10 @@ void gui_cmd_gtx(char* arg) {
     g_tx_freq_override = (uint32_t)f;  
     g_tx_mode_override = mode;  
   
-    // контекст для телеметрии [ST] (mode/freq в репортере)  
-    tx_seq_set_ctx((uint32_t)f, g_cw_wpm, 0, mode, 0, 0);  
+    // контекст для телеметрии [ST] (mode/freq в репортере)    
+    tx_seq_set_ctx((uint32_t)f,    
+                   g_tx_wpm_override ? g_tx_wpm_override : g_cw_wpm,    
+                   0, mode, 0, 0);    
   
     printf("OK GTX: %s f=%lu Hz text='%s'\n", mode_s, f, g_tx_text);  
     beacon_set_state(ST_TX_PREPARE);  

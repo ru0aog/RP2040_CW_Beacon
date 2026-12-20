@@ -31,10 +31,15 @@ HB_FLASH_MS   = 120             # длительность вспышки лам
 LOG_FILE      = "beacon_panel_log.jsonl"   # TODO: JSONL-лог сессии (пока не используется)    
   
 MODES = ["CW", "JTTY", "RTTY", "HELL", "WHELL", "RSID"]  
-# подсказка параметра по моде: CW=WPM, RTTY=бод (фикс. 45.45), RSID=код 0..255    
-PARAM_HINT = {"CW": "WPM", "RTTY": "бод", "RSID": "код",        
-              "JTTY": "", "HELL": "", "WHELL": ""}    
+# подпись параметра по моде: CW=WPM, RTTY=бод, RSID=код 0..255  
+PARAM_HINT = {"CW": "WPM", "RTTY": "бод", "RSID": "код",  
+              "JTTY": "", "HELL": "", "WHELL": ""}  
 CW_WPM_PRESETS = ("12", "15", "18", "20", "25", "30", "35", "40")  
+# RSID-коды реализованных мод (src/modes/rsid.h): CW=26, RTTY45=39, RTTY50=40,  
+# RTTY75=41, FELD_HELL=104. JTTY кода в таблице нет — добавить при появлении.  
+RSID_NAMES = {"26": "CW", "39": "RTTY45", "40": "RTTY50",  
+              "41": "RTTY75", "104": "FELD_HELL"}  
+RSID_PRESETS = tuple(RSID_NAMES.keys())  
   
 ST_RE = re.compile(    
     r"\[ST\]\s+state=(\d+)"    
@@ -299,9 +304,16 @@ class BeaconPanel(tk.Tk):
         self.param_lbl.grid(row=0, column=4, sticky="w")        
         self.param_var = tk.StringVar(value="20")        
         # Combobox: для RTTY — пресеты бод, для остальных мод работает как Entry      
-        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=6)        
-        self.param_ent.grid(row=0, column=5, padx=(2, 8), sticky="w")        
-        self._entry_menu(self.param_ent)        
+        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=6)    
+        self.param_ent.grid(row=0, column=5, sticky="w")    
+        self._entry_menu(self.param_ent)      
+        # расшифровка выбранного кода (RSID) — серая подсказка справа от поля;    
+        # создаём здесь, до первого вызова _on_mode — иначе AttributeError    
+        self.param_tip_lbl = ttk.Label(tx, text="", foreground="gray")      
+        self.param_tip_lbl.grid(row=0, column=6, columnspan=3, sticky="w")      
+        # обновлять подсказку и на выбор из списка, и на ручной ввод      
+        self.param_ent.bind("<<ComboboxSelected>>", self._on_param)      
+        self.param_ent.bind("<KeyRelease>", self._on_param)      
     
         # доп. параметры RTTY — отдельная строка 1 (видна только для RTTY):  
         # бод (param_ent переезжает сюда), разнос, чекбокс инверсии  
@@ -373,6 +385,13 @@ class BeaconPanel(tk.Tk):
             self.port_var.set(ports[0])  
         self._connect()  
 
+    def _on_param(self, _=None):    
+        """RSID: показать расшифровку выбранного кода справа от поля."""    
+        if self.mode_var.get() != "RSID":    
+            return    
+        code = self.param_var.get().strip()    
+        self.param_tip_lbl.config(text=RSID_NAMES.get(code, ""))    
+
     def _on_mode(self, _=None):    
         mode = self.mode_var.get()  
         hint = PARAM_HINT.get(mode, "")    
@@ -380,25 +399,34 @@ class BeaconPanel(tk.Tk):
         self.param_ent.config(state="normal" if hint else "disabled")    
         # RTTY: бод и разнос редактируемые — уходят в RTTYTX <freq> <baud_x100> <shift>;    
         # чекбокс «Инверсия» делает разнос отрицательным (-170 = INV)        
-        if mode == "RTTY":        
-            self.param_var.set("45.45")        
-            self.param_ent.config(state="normal",        
-                                  values=("45.45", "50", "75", "100", "110", "150", "300"))          
-            # строка 1: Бод / Разнос / Инверсия — param_ent переезжает из строки 0  
-            self.param_lbl.grid_remove()                       # «WPM:» в строке 0 не нужен  
-            self.param_ent.grid(row=1, column=1, padx=(2, 8), sticky="w")  
+        if mode == "RTTY":          
+            self.param_var.set("45.45")          
+            self.param_ent.config(state="normal",          
+                                  values=("45.45", "50", "75", "100", "110", "150", "300"))            
+            # строка 1: Бод / Разнос / Инверсия — param_ent переезжает из строки 0    
+            self.param_lbl.grid_remove()                       # «WPM:» в строке 0 не нужен    
+            self.param_tip_lbl.grid_remove()                   # и подсказка тоже  
+            self.param_ent.grid(row=1, column=1, padx=(2, 8), sticky="w")    
             self.rtty_baud_lbl.grid(row=1, column=0, sticky="w")  
             self.rtty_shift_lbl.grid(row=1, column=2, sticky="w")          
             self.rtty_shift_ent.grid(row=1, column=3, padx=(2, 8), sticky="w")          
             self.rtty_inv_chk.grid(row=1, column=4, padx=(2, 0), sticky="w")          
-        else:              
-            # CW — пресеты WPM (редактируемые), остальные моды — без списка  
-            self.param_ent.config(values=CW_WPM_PRESETS if mode == "CW" else ())            
-            # дефолт параметра по моде — иначе в WPM остаётся "45.45" от RTTY          
-            self.param_var.set({"CW": "20", "RSID": ""}.get(mode, ""))          
-            # param_ent возвращается в строку 0, строка 1 прячется  
-            self.param_lbl.grid(row=0, column=4, sticky="w")  
+        else:                
+            # CW — пресеты WPM, RSID — пресеты кодов (оба редактируемые)    
+            self.param_ent.config(values=    
+                CW_WPM_PRESETS if mode == "CW" else    
+                RSID_PRESETS if mode == "RSID" else ())              
+            # дефолт параметра по моде — иначе в WPM остаётся "45.45" от RTTY            
+            self.param_var.set({"CW": "20", "RSID": "26"}.get(mode, ""))             
+            # param_ent возвращается в строку 0, строка 1 прячется    
+            self.param_lbl.grid(row=0, column=4, sticky="w")    
             self.param_ent.grid(row=0, column=5, padx=(2, 8), sticky="w")  
+            # расшифровка выбранного кода — только для RSID    
+            if mode == "RSID":    
+                self.param_tip_lbl.grid(row=0, column=6, columnspan=3, sticky="w")    
+                self._on_param()    
+            else:    
+                self.param_tip_lbl.grid_remove()    
             self.rtty_baud_lbl.grid_remove()  
             self.rtty_shift_lbl.grid_remove()            
             self.rtty_shift_ent.grid_remove()            
@@ -548,20 +576,6 @@ class BeaconPanel(tk.Tk):
             self.after_cancel(self._flash_job)    
         self._flash_job = self.after(HB_FLASH_MS,    
             lambda: self.lamp.itemconfig(self._lamp_id, fill=self._lamp_color))    
-
-    def _prog_tick(self):    
-        """Плавный прогресс для RTTY: +50 мс / sym_ms символа за тик."""    
-        self._prog_job = None    
-        if self._st_state != 7 or self._prog_sym_ms <= 0:    
-            return    
-        self._prog_frac += 50.0 / self._prog_sym_ms    
-        pos = self._prog_idx + self._prog_frac    
-        if pos >= self._prog_total:    
-            pos = self._prog_total          # не перепрыгиваем конец — ждём [ST]    
-            self.prog["value"] = pos    
-            return                          # стоп: дальше только [ST]    
-        self.prog["value"] = pos    
-        self._prog_job = self.after(50, self._prog_tick)    
     
     def _prog_stop(self):    
         if self._prog_job:    
@@ -590,26 +604,16 @@ class BeaconPanel(tk.Tk):
         freq_s = f"{int(freq):,}".replace(",", " ") if freq.isdigit() else freq    
         self.st_info_var.set(f"{mode}  {freq_s} Гц{prog}{sym}"    
                              if mode != "-" else name)    
-        if idx and total and int(total) > 0:    
-            self.prog.config(maximum=int(total))    
-            self.prog["value"] = int(idx)    
-            self._prog_idx = int(idx)    
-            self._prog_total = int(total)    
-            self._prog_frac = 0.0    
-            if st == 7 and mode == "RTTY":    
-                # длительность символа Baudot: ~7.42 бит-периода (1 старт + 5 + 1.42 стоп)    
-                try:    
-                    baud = float(self.param_var.get().strip())    
-                except ValueError:    
-                    baud = 45.45    
-                self._prog_sym_ms = 7420.0 / baud if baud > 0 else 0    
-                if self._prog_job is None and self._prog_sym_ms > 0:    
-                    self._prog_job = self.after(50, self._prog_tick)    
-            else:    
-                self._prog_stop()    
-        else:    
-            self.prog["value"] = 0    
-            self._prog_stop()    
+        if idx and total and int(total) > 0:      
+            self.prog.config(maximum=int(total))      
+            self.prog["value"] = int(idx)    # бар — только по факту [ST], как в CW  
+            self._prog_idx = int(idx)      
+            self._prog_total = int(total)      
+            self._prog_frac = 0.0      
+            self._prog_stop()                # интерполяция отключена для всех мод  
+        else:      
+            self.prog["value"] = 0      
+            self._prog_stop()      
         # окно «Передаётся»: сброс на TX_PREPARE, накопление по смене idx    
         if st == 6:                              # TX_PREPARE — новая посылка    
             self._tx_chars = []    

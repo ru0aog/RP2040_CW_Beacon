@@ -38,7 +38,8 @@ extern uint8_t  g_tx_mode_override; // 0xFF = мода задачи/дефолт
 extern bool     g_rtty_invert;      // инверсия mark/space для RTTY (главный файл)  
 extern char     g_tx_text[1024];    // текст посылки (главный файл, = CW_MAX_MSG)
 extern uint8_t  g_rsid_code;        // код RSID для RSIDTX (главный файл)    
-extern uint8_t  g_cw_wpm;           // скорость CW, WPM (главный файл)
+extern uint8_t  g_cw_wpm;           // скорость CW, WPM (главный файл)  
+extern uint8_t  g_tx_wpm_override;  // WPM из CWTX/GTX — одноразовый (главный файл)  
 extern uint16_t g_rtty_baud_x100; // RTTYTX baud x100 (главный файл)  
 extern int16_t  g_rtty_shift_hz;  // RTTYTX разнос, <0 = INV (главный файл)  
 
@@ -493,7 +494,7 @@ static void cmd_rsidtx(const char* args) {
 }
 
 // CWTX <freq_hz> [WPM] <текст> — одна CW-посылка (A1A, on-off keying)
-// WPM — скорость 5..40 (по умолчанию g_cw_wpm=20)
+// WPM — скорость 5..40 на эту посылку (по умолчанию g_cw_wpm=20; не меняет дефолт)  
 // Пример: CWTX 14097000 20 TEST RU0AOG
 static void cmd_cwtx(const char* args) {    
   if (rt.state != ST_IDLE) {    
@@ -510,22 +511,22 @@ static void cmd_cwtx(const char* args) {
   while (*args && *args != ' ') args++;    
   while (*args == ' ') args++;    
   // опциональный WPM: число 5..40 перед текстом    
-  unsigned wpm = 0;    
-  if (sscanf(args, "%u", &wpm) == 1 && wpm >= 5 && wpm <= 40) {    
-    while (*args && *args != ' ') args++;    
-    while (*args == ' ') args++;    
-    g_cw_wpm = (uint8_t)wpm;    
-  }    
-  if (!*args) {    
-    Serial.println(F("CWTX: пустой текст"));    
-    return;    
-  }    
-  strncpy(g_tx_text, args, sizeof(g_tx_text) - 1);    
-  g_tx_text[sizeof(g_tx_text) - 1] = 0;    
-  g_tx_freq_override = (uint32_t)f;    
-  g_tx_mode_override = MODE_CW;    
-  Serial.printf("TX: CW -> ST_TX_PREPARE f=%lu Hz wpm=%u text='%s'\n",    
-                f, (unsigned)g_cw_wpm, g_tx_text);    
+  unsigned wpm = 0;      
+  if (sscanf(args, "%u", &wpm) == 1 && wpm >= 5 && wpm <= 40) {      
+    while (*args && *args != ' ') args++;      
+    while (*args == ' ') args++;      
+    g_tx_wpm_override = (uint8_t)wpm;   // одноразовый — расписание не наследует  
+  }      
+  if (!*args) {      
+    Serial.println(F("CWTX: пустой текст"));      
+    return;      
+  }      
+  strncpy(g_tx_text, args, sizeof(g_tx_text) - 1);      
+  g_tx_text[sizeof(g_tx_text) - 1] = 0;      
+  g_tx_freq_override = (uint32_t)f;      
+  g_tx_mode_override = MODE_CW;      
+  Serial.printf("TX: CW -> ST_TX_PREPARE f=%lu Hz wpm=%u text='%s'\n",      
+                f, (unsigned)(g_tx_wpm_override ? g_tx_wpm_override : g_cw_wpm), g_tx_text);      
   beacon_set_state(ST_TX_PREPARE);    
 }    
   
@@ -543,12 +544,12 @@ static void cmd_cwloop(const char* args) {
   }    
   while (*args && *args != ' ') args++;    
   while (*args == ' ') args++;    
-  unsigned wpm = 0;    
-  if (sscanf(args, "%u", &wpm) == 1 && wpm >= 5 && wpm <= 40) {    
-    while (*args && *args != ' ') args++;    
-    while (*args == ' ') args++;    
-    g_cw_wpm = (uint8_t)wpm;    
-  }    
+  unsigned wpm = 0;      
+  if (sscanf(args, "%u", &wpm) == 1 && wpm >= 5 && wpm <= 40) {      
+    while (*args && *args != ' ') args++;      
+    while (*args == ' ') args++;      
+    g_tx_wpm_override = (uint8_t)wpm;   // одноразовый — расписание не наследует  
+  }      
   if (!*args) {    
     Serial.println(F("CWLOOP: пустой текст"));    
     return;    
@@ -558,8 +559,8 @@ static void cmd_cwloop(const char* args) {
   g_tx_freq_override = (uint32_t)f;    
   g_tx_mode_override = MODE_CW;    
   txloop_set(true);    
-  Serial.printf("TX: CW loop -> ST_TX_PREPARE f=%lu Hz wpm=%u text='%s' (TXSTOP для остановки)\n",      
-                f, (unsigned)g_cw_wpm, g_tx_text);      
+  Serial.printf("TX: CW loop -> ST_TX_PREPARE f=%lu Hz wpm=%u text='%s' (TXSTOP для остановки)\n",        
+                f, (unsigned)(g_tx_wpm_override ? g_tx_wpm_override : g_cw_wpm), g_tx_text);        
   beacon_set_state(ST_TX_PREPARE);      
 }      
   

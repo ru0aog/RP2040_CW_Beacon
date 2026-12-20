@@ -171,8 +171,9 @@ bool     g_rtty_invert = false;     // RTTYTX INV — инверсия mark/spac
 uint16_t g_rtty_baud_x100 = 0;      // RTTYTX baud x100; 0 = из задачи/дефолт 45.45  
 int16_t  g_rtty_shift_hz  = 0;      // RTTYTX разнос, Гц; <0 = INV; 0 = дефолт 170  
 uint8_t  g_rsid_code = 39;          // код из RSIDTX <код>; 39 = RTTY-45 по умолчанию
-uint8_t  g_cw_wpm = 20;             // скорость CW по умолчанию
-uint32_t g_tx_seq = 0;              // счётчик успешных TX — макрос {SEQ}
+uint8_t  g_cw_wpm = 20;             // скорость CW по умолчанию  
+uint8_t  g_tx_wpm_override = 0;     // WPM из CWTX/GTX — одноразовый, сброс в st_tx_stop  
+uint32_t g_tx_seq = 0;              // счётчик успешных TX — макрос {SEQ}  
 
 static void st_tx_prepare() {        
   if (!beacon_tx_acquire(TX_OWNER_SCHED)) {   // тракт занят ключом — отказ  
@@ -195,10 +196,16 @@ static void st_tx_prepare() {
   } else {      
     freq_hz = 14097000;                // тестовая частота без задачи      
   }      
-  // Мода: override из CLI (RTTYTX/RSIDTX) > задача расписания > JTTY
-  uint8_t mode_id = (g_tx_mode_override != 0xFF) ? g_tx_mode_override    
-                  : (t->active ? t->mode : MODE_JTTY);    
-  s_mode = mode_by_id(mode_id);      
+  // Мода: override из CLI (RTTYTX/RSIDTX) > задача расписания > JTTY  
+  uint8_t mode_id = (g_tx_mode_override != 0xFF) ? g_tx_mode_override      
+                  : (t->active ? t->mode : MODE_JTTY);      
+  s_mode = mode_by_id(mode_id);        
+  
+  // WPM: одноразовый override из CWTX/GTX > param задачи > g_cw_wpm.  
+  // Ручная посылка больше НЕ переписывает g_cw_wpm — расписание  
+  // не наследует скорость ручной передачи.  
+  uint8_t eff_wpm = g_tx_wpm_override ? g_tx_wpm_override  
+                  : ((t->active && t->param) ? (uint8_t)t->param : g_cw_wpm);    
   if (!s_mode) {  
     msg_printf("[TX] FAIL: unknown mode %u\n", (unsigned)mode_id);      
     diag_event(EV_TX_ABORT, 0xE3);      
@@ -245,9 +252,7 @@ static void st_tx_prepare() {
     const char* tpl = g_tx_text[0] ? g_tx_text  
                                    : tx_cfg.msg_template.c_str();  
     if (!tpl[0]) tpl = "DE {CALL}/B {LOC}";   // страховка: пустой [MSG]  
-    uint8_t wpm = (mode_id == MODE_CW)  
-                  ? ((t->active && t->param) ? (uint8_t)t->param : g_cw_wpm)  
-                  : 0;
+    uint8_t wpm = (mode_id == MODE_CW) ? eff_wpm : 0;  
     TxTplCtx ctx;  
     ctx.freq_hz = freq_hz;   // уже вычислен выше: override → задача → 14097000
     ctx.mode_id = mode_id;   // уже вычислен выше с учётом g_tx_mode_override
@@ -266,10 +271,8 @@ static void st_tx_prepare() {
   // Контекст телеметрии/секвенсора — всегда, не только при макросах:  
   // gui_status читает freq/mode отсюда, иначе [ST] показывает mode=CW freq=0.  
   bool manual = (g_tx_mode_override != 0xFF);   // как в rtty_set_params выше  
-  tx_seq_set_ctx(freq_hz,    
-                 (mode_id == MODE_CW)    
-                   ? ((t->active && t->param) ? (uint8_t)t->param : g_cw_wpm)    
-                   : g_cw_wpm,          // wpm для CW-сегментов    
+  tx_seq_set_ctx(freq_hz,      
+                 eff_wpm,               // wpm для CW и CW-сегментов секвенсора  
                  g_rsid_code,           // RSID по умолчанию — из конфига    
                  mode_id,               // мода текстовых сегментов    
                  manual ? g_rtty_baud_x100    
@@ -285,9 +288,8 @@ static void st_tx_prepare() {
     load_ok = s_mode->encode(msg, nullptr, 0) > 0;    
   } else {    
     switch (mode_id) {  
-      case MODE_CW:   load_ok = cw_load_message(msg,  
-                          (t->active && t->param) ? (uint8_t)t->param : g_cw_wpm);  
-                      break;
+      case MODE_CW:   load_ok = cw_load_message(msg, eff_wpm);    
+                      break;  
       case MODE_RTTY: load_ok = rtty_load_message(msg,  
                           g_rtty_invert || rtty_is_inverted()); break;
       // Код RSID: из задачи (t->param) или из RSIDTX <код> (g_rsid_code)  
@@ -384,8 +386,9 @@ static void st_tx_stop() {
   }  
   s_tx_task = -1;        
   s_tx_loop = false;                 // одноразовый режим: стоп снимает loop        
-  g_tx_freq_override = 0;            // и принудительная частота        
-  g_tx_mode_override = 0xFF;         // и мода      
+  g_tx_freq_override = 0;            // и принудительная частота          
+  g_tx_mode_override = 0xFF;         // и мода        
+  g_tx_wpm_override = 0;             // и WPM из CWTX/GTX — одноразовый  
   g_tx_text[0] = 0;                  // и текст      
   g_rtty_invert = false;        
   g_rsid_code = 39;                  // и код RSID — к умолчанию        
