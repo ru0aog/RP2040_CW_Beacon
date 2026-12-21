@@ -29,6 +29,7 @@
 #include "src/modes/rsid.h"        // rsid_load_code 
 #include "src/modes/hell.h"        // hell_load_message — Feld Hell
 #include "src/modes/whell.h"       // whell_load_message — waterfall text
+#include "src/modes/ax25.h"        // ax25_load_message, ax25_prepare_frequencies
 #include "src/storage/flash_store.h"  
 #include "src/storage/file_manager.h"  
 #include "src/storage/config_parser.h"
@@ -234,10 +235,20 @@ static void st_tx_prepare() {
                 (unsigned long)freq_hz, (unsigned long long)base_mHz,  
                 (unsigned long long)md->step_mHz, (unsigned)md->ntones);  
     
-  if (!vfo_prepare_grid(base_mHz, md->step_mHz, md->ntones)) {        
+  // AX.25: сетка из 2 тонов с разносом 200 Гц вокруг центральной частоты
+  // (mark = freq-100, space = freq+100). vfo_prepare_grid с md->step_mHz
+  // поставил бы тон 0 на freq, а не на mark — используем ax25_prepare_frequencies().
+  bool grid_ok;
+  if (mode_id == MODE_AX25) {
+    ax25_prepare_frequencies(freq_hz, hw_cfg.ax25_invert);
+    grid_ok = true;   // ax25_prepare_frequencies возвращает void
+  } else {
+    grid_ok = vfo_prepare_grid(base_mHz, md->step_mHz, md->ntones);
+  }
+  if (!grid_ok) {
     diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);      
     s_tx_task = -1;      
-    beacon_tx_release(TX_OWNER_SCHED);   // отказ до поднятия ВЧ — тракт свободен      
+    beacon_tx_release(TX_OWNER_SCHED);
     beacon_set_state(ST_IDLE);      
     return;      
   }      
@@ -296,6 +307,7 @@ static void st_tx_prepare() {
       case MODE_RSID: load_ok = rsid_load_code(t->active ? t->param : g_rsid_code); break;
       case MODE_HELL: load_ok = hell_load_message(msg); break;
       case MODE_WHELL: load_ok = whell_load_message(msg); break;
+      case MODE_AX25: load_ok = ax25_load_message(msg); break;
       case MODE_JTTY:  
       default:        load_ok = jtty_load_message(msg); break;  
     }  
