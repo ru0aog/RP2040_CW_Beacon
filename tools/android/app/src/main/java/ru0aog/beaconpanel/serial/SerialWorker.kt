@@ -11,7 +11,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow  
 import kotlinx.coroutines.flow.MutableStateFlow  
 import ru0aog.beaconpanel.proto.Protocol  
-import java.util.concurrent.Executors  
+import java.util.concurrent.Executors
+import java.io.ByteArrayOutputStream
   
 // Порт SerialWorker из beacon_panel.py:  
 // connect -> STMON 1 -> read loop -> heartbeat PING 1с -> reconnect 2с.  
@@ -149,31 +150,52 @@ class SerialWorker(private val context: Context) {
         }  
     }  
   
-    private val rxBuf = StringBuilder()  
+    private val rxBuf = ByteArrayOutputStream()
   
-    private fun startIo(p: UsbSerialPort) {  
-        val listener = object : SerialInputOutputManager.Listener {  
+    private fun startIo(p: UsbSerialPort) {
+        val listener = object : SerialInputOutputManager.Listener {
             override fun onNewData(data: ByteArray) {
-                val s = String(data, Charsets.UTF_8)
                 synchronized(rxBuf) {
-                    rxBuf.append(s)
-                    var i: Int
-                    while (rxBuf.indexOf('\n').also { i = it } >= 0) {
-                        val line = rxBuf.substring(0, i).trimEnd('\r')
-                        rxBuf.delete(0, i + 1)
-                        dispatch(line)
+                    // Накапливаем именно байты, не декодируя отдельные USB-блоки.
+                    rxBuf.write(data)
+
+                    val bytes = rxBuf.toByteArray()
+                    var start = 0
+
+                    // Обрабатываем только полностью полученные строки.
+                    for (i in bytes.indices) {
+                        if (bytes[i] == '\n'.code.toByte()) {
+                            val line = String(
+                                bytes,
+                                start,
+                                i - start,
+                                Charsets.UTF_8
+                            ).trimEnd('\r')
+
+                            dispatch(line)
+                            start = i + 1
+                        }
+                    }
+
+                    // Незавершённую строку сохраняем до следующего USB-блока.
+                    rxBuf.reset()
+
+                    if (start < bytes.size) {
+                        rxBuf.write(bytes, start, bytes.size - start)
                     }
                 }
             }
-            override fun onRunError(e: Exception) {  
-                Log.w(TAG, "io error: ${e.message}")  
-                link.value = Link.DISCONNECTED  
-            }  
-        }  
-        ioManager = SerialInputOutputManager(p, listener).also {  
-            Executors.newSingleThreadExecutor().submit(it)  
-        }  
-    }  
+
+            override fun onRunError(e: Exception) {
+                Log.w(TAG, "io error: ${e.message}")
+                link.value = Link.DISCONNECTED
+            }
+        }
+
+        ioManager = SerialInputOutputManager(p, listener).also {
+            Executors.newSingleThreadExecutor().submit(it)
+        }
+    }
   
     private fun dispatch(line: String) {
         if (line.isEmpty()) return
