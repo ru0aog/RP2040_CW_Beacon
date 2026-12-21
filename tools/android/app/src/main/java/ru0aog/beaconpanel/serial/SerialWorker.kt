@@ -62,16 +62,17 @@ class SerialWorker(private val context: Context) {
     }  
   
     /** Отправить команду (добавляет \n). Потокобезопасно. */  
-    fun send(cmd: String) {  
-        val p = port ?: return  
-        scope.launch {  
-            try {  
-                p.write((cmd + "\n").toByteArray(Charsets.US_ASCII), 1000)  
-            } catch (e: Exception) {  
-                Log.w(TAG, "write failed: ${e.message}")  
-            }  
-        }  
-    }  
+    fun send(cmd: String) {      
+        val p = port ?: return      
+        if (cmd != Protocol.CMD_PING) lines.tryEmit("> $cmd")      
+        scope.launch {    
+            try {    
+                p.write((cmd + "\n").toByteArray(Charsets.US_ASCII), 1000)    
+            } catch (e: Exception) {    
+                Log.w(TAG, "write failed: ${e.message}")    
+            }    
+        }    
+    }    
   
     // ---- внутреннее ----  
   
@@ -133,10 +134,12 @@ class SerialWorker(private val context: Context) {
                 ?: return false  
             val conn = usbManager.openDevice(dev) ?: return false  
             val p = driver.ports.firstOrNull() ?: return false  
-            p.open(conn)  
-            p.setParameters(Protocol.BAUD, 8,  
-                UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)  
-            port = p  
+            p.open(conn)    
+            p.setParameters(Protocol.BAUD, 8,    
+                UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)    
+            p.dtr = true   // RP2040/TinyUSB: без DTR прошивка не шлёт ответы    
+            p.rts = true    
+            port = p    
             startIo(p)  
             true  
         } catch (e: Exception) {  

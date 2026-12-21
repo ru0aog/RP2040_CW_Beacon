@@ -142,17 +142,38 @@ fun PanelScreen(
             modifier = Modifier.fillMaxWidth()  
         )  
   
-        // --- кнопки ---    
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {    
-            Button(onClick = {      
-                val f = freq.toLongOrNull() ?: return@Button      
-                val p = if (paramEnabled) param.ifBlank { null } else null        
-                if (text.isNotBlank()) onSend(Protocol.buildGtx(mode, f, p, text.trim()))      
-            }) { Text("Передача") }      
-            OutlinedButton(onClick = { onSend(Protocol.CMD_TXSTOP) }) { Text("Стоп") }    
+        // --- кнопки ---      
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {      
+            Button(onClick = {        
+                val f = freq.toLongOrNull() ?: return@Button        
+                val p = if (paramEnabled) param.ifBlank { null } else null          
+                if (text.isNotBlank()) onSend(Protocol.buildGtx(mode, f, p, text.trim()))        
+            }) { Text("Передача") }        
+            OutlinedButton(onClick = { onSend(Protocol.CMD_TXSTOP) }) { Text("Стоп") }      
+        }      
+      
+        // --- служебные команды (порт row3 из beacon_panel.py) ---    
+        Row(    
+            horizontalArrangement = Arrangement.spacedBy(4.dp),    
+            modifier = Modifier.fillMaxWidth()    
+        ) {    
+            listOf("SCHED", "STATS", "HELP").forEach { c ->    
+                OutlinedButton(    
+                    onClick = { onSend(c) },    
+                    contentPadding = PaddingValues(horizontal = 8.dp)    
+                ) { Text(c, fontSize = 11.sp) }    
+            }    
+            OutlinedButton(    
+                onClick = { onSend("SETTIME ${System.currentTimeMillis() / 1000}") },    
+                contentPadding = PaddingValues(horizontal = 8.dp)    
+            ) { Text("SETTIME", fontSize = 11.sp) }    
+            OutlinedButton(    
+                onClick = { onSend(Protocol.CMD_STMON_ON) },    
+                contentPadding = PaddingValues(horizontal = 8.dp)    
+            ) { Text("STMON", fontSize = 11.sp) }    
         }    
-    
-        // --- командная строка ---    
+      
+        // --- командная строка ---      
         var cmd by remember { mutableStateOf("") }    
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp),    
             verticalAlignment = Alignment.CenterVertically) {    

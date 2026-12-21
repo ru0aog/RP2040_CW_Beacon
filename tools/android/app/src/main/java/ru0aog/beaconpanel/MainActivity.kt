@@ -33,17 +33,19 @@ class MainActivity : ComponentActivity() {
                     }  
                 }  
                 // PONG — вспышка лампы (упрощённо: просто помечаем connected)  
-                LaunchedEffect(Unit) {  
-                    worker.pongs.collect { ui = ui.copy(connected = true) }  
-                }  
+                LaunchedEffect(Unit) {    
+                    worker.pongs.collect {    
+                        // PONG — признак живого канала; вспышку можно добавить позже    
+                    }    
+                }    
                 LaunchedEffect(Unit) {    
                     worker.link.collect { l ->    
                         ui = if (l == SerialWorker.Link.CONNECTED) {    
                             ui.copy(connected = true, statusText = "CONNECTED")    
                         } else {    
-                            ui.copy(connected = false, lampOn = false,    
-                                    statusText = "DISCONNECTED", stInfo = "—",    
-                                    progValue = 0, txEcho = "")    
+                            ui.copy(connected = false, lampOn = false,      
+                                    statusText = "DISCONNECTED", stInfo = "—",      
+                                    progMax = 0, progValue = 0, txEcho = "")      
                         }    
                     }    
                 }    
@@ -74,7 +76,11 @@ class MainActivity : ComponentActivity() {
                     stInfo = "${st.mode} ${st.freq ?: "-"} Гц",  
                     progMax = st.symTotal?.toInt() ?: ui.progMax,  
                     progValue = st.symIdx?.toInt() ?: ui.progValue,  
-                    txEcho = if (st.ch != null) ui.txEcho + st.ch else ui.txEcho,  
+                    txEcho = when {    
+                        st.state == 7 && !ui.lampOn -> ""          // новая посылка — чистое эхо    
+                        st.ch != null -> ui.txEcho + st.ch    
+                        else -> ui.txEcho    
+                    },    
                     log = (ui.log + line).takeLast(500)  
                 )  
             }  
