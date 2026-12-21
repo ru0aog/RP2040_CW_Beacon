@@ -108,12 +108,16 @@ class SerialWorker(private val context: Context) {
                 android.content.Intent(ACTION_USB_PERMISSION).setPackage(context.packageName),  
                 android.app.PendingIntent.FLAG_IMMUTABLE  
             )  
-            val receiver = object : android.content.BroadcastReceiver() {  
-                override fun onReceive(c: Context, i: android.content.Intent) {  
-                    context.unregisterReceiver(this)  
-                    cont.resume(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {}  
-                }  
-            }  
+            val receiver = object : android.content.BroadcastReceiver() {    
+                override fun onReceive(c: Context, i: android.content.Intent) {      
+                    context.unregisterReceiver(this)      
+                    cont.resumeWith(    
+                        Result.success(    
+                            i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)    
+                        )    
+                    )    
+                }      
+            }    
             androidx.core.content.ContextCompat.registerReceiver(    
                 context, receiver,    
                 android.content.IntentFilter(ACTION_USB_PERMISSION),    
