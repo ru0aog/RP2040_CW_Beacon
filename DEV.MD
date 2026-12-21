@@ -256,3 +256,79 @@
   −75366 мГц, беззнаковый тип заворачивал offset в ~1.8e19 (BUGS #22).
 
 
+## Моды передачи (src/modes/)
+
+Контракт мода — `mode_iface.h`: `ModeDesc` (id, ntones, step_mHz, symbol_us,
+narrowband, max_msg_len, base_offset_mHz) + `Mode` (desc, encode, start,
+service, abort, is_finished). Неблокирующий `service()` вызывается из
+`st_tx_active()` по абсолютному расписанию `t0 + n·symbol_us`.
+
+### Реестр и имена
+
+- `mode_iface.h` — enum `ModeId` (16 значений: JTTY, RTTY, RSID, CW, SEQ,
+  HELL, WHELL, AX25, OLIVIA, CONTESTIA, MFSK16, THOR, THOR8, DOMINOEX,
+  FSQ, IFKP) + фабрики `mode_*()`.
+- `mode_iface.cpp` — `mode_by_id()`: switch по всем 16 id.
+- `config_parser.cpp` — `cfg_parse_tx()`: `equalsIgnoreCase` для всех 16 имён.
+- `tx_seq.cpp` — `tx_seq_mode_name()`: таблица имён в порядке enum.
+- `template.cpp` — `M_MODE`: таблица `mn[]` в порядке enum.
+- `README.TXT` (fm_default_readme_txt) — список модов.
+
+### Общие движки
+
+- `mfsk_engine.h/cpp` — `mfsk_prepare()`, `mfsk_set_tone()`, `rsid_encode()`,
+  таблицы `mfsk_varicode[256]`, `thor_varicode[91]`.
+  **Внимание:** `domino_varicode[512][3]` и `fsq_varicode[256][2]` объявлены
+  `extern` в `mfsk_engine.h`, но в `mfsk_engine.cpp` их определений нет —
+  таблицы продублированы как `static const` в `dominoex.cpp`/`fsq.cpp`.
+  Если на них никто не ссылается через движок — `extern`-объявления лишние;
+  если ссылается — ошибка линковки. Проверить и либо убрать `extern`,
+  либо добавить определения в `mfsk_engine.cpp`.
+
+### Особенности по модам
+
+- **AX.25** (`ax25.cpp`) — сетка 2 тона × 200 Гц готовится не через
+  `vfo_prepare_grid()`, а через `ax25_prepare_frequencies()` (mark = freq−100,
+  space = freq+100). В `st_tx_prepare()` и `tx_seq::seg_begin()` для
+  `MODE_AX25` `vfo_prepare_grid()` не вызывается — иначе тон 0 встал бы
+  на freq, а не на mark. `narrowband = false`.
+- **Olivia/Contestia** (`olivia.cpp`, `contestia.cpp`) — Walsh-64/32, scramble
+  `0xE257E6D0291574EC` / `0xEDB88320`, 8 тонов × 31.25 Гц, 32 мс.
+  `narrowband = false` (нужен MASH).
+- **MFSK16** (`mfsk16.cpp`) — FEC K=7 (0x6d/0x4f), перемежитель 4×10, Gray,
+  преамбула 107 + preamble/3, START `CR STX CR`, END `CR EOT CR`, FLUSH.
+  Два статических буфера (`s_tones` и `s_mfsk16_out`) — ~6 КБ RAM.
+- **THOR 11/8** (`thor.cpp`) — общий энкодер `thor_encode_common()`, разница
+  только в `symbol_us` (92879 / 128000) и `step_mHz` (10767 / 15625).
+  IFK+ +2, преамбула 16 символов, FLUSH 4 NUL.
+- **DominoEX 8** (`dominoex.cpp`) — 18 тонов × 15.625 Гц, 128 мс,
+  nibble-varicode, IFK+ +2, преамбула 4×idle, START `CR STX CR`,
+  END `CR EOT CR`, FLUSH 4×idle. RSID 86 (общий с THOR 8).
+- **FSQ-4.5** (`fsq.cpp`) — 33 тона × 8.789 Гц, 256 мс, `fsq_varicode`,
+  IFK+ +1, кадр `" \n<CALL>:текст\n "`. `narrowband = true`.
+  `fsq_start()` сразу выставляет первый тон и `s_pos = 1`.
+- **IFKP** (`ifkp.cpp`) — 33 тона × 11.697 Гц, 256 мс, инкрементальный сдвиг
+  `(current_tone + delta) % 33`, транслитерация кириллицы в ASCII-эквиваленты.
+  `narrowband = true`. RSID 1171 (второй набор — ESCAPE-бёрст).
+  **Расхождение:** комментарий шапки говорит «500 мс», код — `256000` мкс.
+- **RSID** (`rsid.cpp`) — 16 тонов × 10.766 Гц, 92.88 мс, RS(15,3) над GF(16).
+  `encode = nullptr` — загрузка через `rsid_load_code()`. Коды > 255 —
+  два бёрста (ESCAPE + код). `max_msg_len = 0`.
+  **Дублирование:** таблица `RSID_SQUARES[256]` и `RSID_INDICES[12]` есть
+  и в `rsid.cpp`, и в `mfsk_engine.cpp` (разные сигнатуры `rsid_encode`).
+- **JTTY** (`jtty.cpp`, `jtty_codec.cpp`) — 59 тонов/кадр (13 sync + 46 data),
+  32 мс, FEC K=10 tail-biting, CRC-12(0x80F), Gray. `jtty_start()` не
+  вызывает `vfo_key(true)` — несущая поднимается вызывающим кодом
+  (`st_tx_prepare` / `seg_advance`) до `start()`.
+
+### Интеграция
+
+- `st_tx_prepare()` (`RP2040_CW_Beacon.cpp`) — switch по всем 16 модам;
+  для AX.25 — особая ветка сетки; `tx_seq_set_ctx()` вызывается всегда.
+- `tx_seq::seg_begin()` — case для всех 12 текстовых модов; AX.25 — особая
+  подготовка сетки; `SEG_RSID` реализован (вызывает `rsid_load_code()`).
+- `template.cpp` — `M_MODE` использует таблицу `mn[]` (16 имён).
+- `config_parser.cpp` — `cfg_parse_tx()` парсит все 16 имён; `SET.TXT`
+  получил `AX25_DEST_CALL`, `AX25_DEST_SSID`, `AX25_INVERT`.
+
+

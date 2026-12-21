@@ -20,6 +20,6 @@ void rsid_encode(uint16_t code, uint8_t* rsid /*15*/);
 // Таблицы varicode (общие для THOR/MFSK16/DominoEX/FSQ).
 extern const char* const mfsk_varicode[256];
 extern const char* const thor_varicode[91];
-extern const uint8_t domino_varicode[512][3];
-extern const uint8_t fsq_varicode[256][2];
+// extern const uint8_t domino_varicode[512][3];
+// extern const uint8_t fsq_varicode[256][2];
 

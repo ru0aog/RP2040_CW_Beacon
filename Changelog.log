@@ -1,16 +1,27 @@
 
-2026-12-19 (коммит 3e34836):  
-- добавлена мода WHELL (waterfall text): буквы рисуются прямо на  
-  водопаде, декодер не нужен. Латиница + кириллица (UTF-8).  
-  Читается до 94.5 МГц на PIO-DDS.
-  WHELL: эталонный шрифт fldigi feldhell_12 (row-major, 7x14),  
-  флаги ориентации FLIP_COL/FLIP_ROW/FLIP_TONE.
-- добавлена мода HELL (Feld Hell, Hellschreiber): 122.5 бод,  
-  эталонный шрифт fldigi, декодируется fldigi включая кириллицу.  
-  HELL: UTF-8-декодер, посимвольное эхо, lead/tail паузы.  
-- PDDS: дизер отключён на чистых узлах (frac=0) — чистая несущая CW/HELL.  
-- PDDS: потолок частоты поднят до 94.5 МГц (был молчаливый кламп 40 МГц).  
-- {CAR} в CW-задачах садится на тот же чистый узел, что и текст.
+
+2026-12-21 (коммит <hash>):
+- добавлены моды AX.25, Olivia 8/250, Contestia 8/250, MFSK16,
+  THOR 11, THOR 8, DominoEX 8, FSQ-4.5, IFKP.
+  AX.25: AFSK Bell 202, 300 бод, NRZI + HDLC bit-stuffing, CRC-16/X.25,
+  UI-кадр (control 0x03, PID 0xF0), адреса dest/src из SET.TXT/TX.TXT;
+  особая сетка 2 тона × 200 Гц через ax25_prepare_frequencies().
+  Olivia/Contestia: Walsh-64/32, scramble, 8 тонов × 31.25 Гц, 32 мс.
+  MFSK16/THOR: FEC K=7 (0x6d/0x4f), перемежитель 4×10, Gray/IFK+ +2.
+  DominoEX: 18 тонов × 15.625 Гц, nibble-varicode, IFK+ +2.
+  FSQ: 33 тона × 8.789 Гц, fsq_varicode, IFK+ +1, кадр " \n<CALL>:текст\n ".
+  IFKP: 33 тона × 11.697 Гц, инкрементальный сдвиг, транслитерация кириллицы,
+  RSID 1171 (второй набор — ESCAPE-бёрст).
+- mode_iface: enum ModeId расширен до 16 модов; mode_by_id() — все case.
+- config_parser: парсинг имён новых модов в TX.TXT; AX25_DEST_CALL/SSID/INVERT
+  в SET.TXT; дефолты и README.TXT обновлены.
+- tx_seq: SEG_TEXT — case для всех 12 текстовых модов; AX.25 — особая
+  подготовка сетки (ax25_prepare_frequencies вместо vfo_prepare_grid).
+- template: таблица имён модов {MODE} расширена до 16.
+- RP2040_CW_Beacon: st_tx_prepare — switch по всем модам, AX.25 — особая
+  ветка сетки; tx_seq_set_ctx вызывается всегда.
+- README.TXT (виртуальный диск): список модов обновлён до 16.
+- TODO.MD: пункт FELD-HELL убран (реализован); статус {RSID} уточнён.
 
 2026-12-20 (коммит abab1c5):  
 - машинный интерфейс для GUI-панели: команды GTX/STMON,  
@@ -54,3 +65,15 @@
   KEY_WPM, KEY_WEIGHT, KEY_TONE_HZ, KEY_WD_S, KEY_FREQ.
 
 
+2026-12-19 (коммит 3e34836):  
+- добавлена мода WHELL (waterfall text): буквы рисуются прямо на  
+  водопаде, декодер не нужен. Латиница + кириллица (UTF-8).  
+  Читается до 94.5 МГц на PIO-DDS.
+  WHELL: эталонный шрифт fldigi feldhell_12 (row-major, 7x14),  
+  флаги ориентации FLIP_COL/FLIP_ROW/FLIP_TONE.
+- добавлена мода HELL (Feld Hell, Hellschreiber): 122.5 бод,  
+  эталонный шрифт fldigi, декодируется fldigi включая кириллицу.  
+  HELL: UTF-8-декодер, посимвольное эхо, lead/tail паузы.  
+- PDDS: дизер отключён на чистых узлах (frac=0) — чистая несущая CW/HELL.  
+- PDDS: потолок частоты поднят до 94.5 МГц (был молчаливый кламп 40 МГц).  
+- {CAR} в CW-задачах садится на тот же чистый узел, что и текст.
