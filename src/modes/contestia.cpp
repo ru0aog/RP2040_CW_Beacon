@@ -152,6 +152,8 @@ static bool contestia_service(void) {
 
   if (!vfo_tone(s_tones[s_pos])) {
     diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+    s_finished = true;
+    vfo_key(false);
     led_tx(false);
     return false;
   }
