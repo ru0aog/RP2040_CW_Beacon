@@ -25,6 +25,7 @@ tools\build.bat
 python tools/beacon_panel.py
 
 
+cd C:\VSCodePortable\android-sdk\platform-tools
 adb devices 
 adb install app\build\outputs\apk\debug\app-debug.apk
 
@@ -33,6 +34,11 @@ adb install app\build\outputs\apk\debug\app-debug.apk
 .\gradlew.bat assembleDebug  
 adb install -r app\build\outputs\apk\debug\app-debug.apk  
 
+
+Удаление
+.\adb.exe shell pm list packages | findstr /i beacon
+.\adb.exe uninstall ru0aog.beaconpanel
+.\adb.exe shell pm list packages | findstr /i beacon
 
 
 сетка чистых узлов
