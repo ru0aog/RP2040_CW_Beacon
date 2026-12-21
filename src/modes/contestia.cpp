@@ -1,0 +1,204 @@
+// ============================================================================
+// src/modes/contestia.cpp — мода Contestia 8/250 (Walsh 32, scramble 0xEDB88320,
+// nShift 5, 6-битный варикод, 8 тонов, 31.25 Гц, 32 мс/тон).
+// ============================================================================
+
+#include "mode_iface.h"
+#include "contestia.h"
+#include "mfsk_engine.h"
+#include "../vfo/vfo_iface.h"
+#include "../vfo/vfo.h"
+#include "../diagnostics.h"
+#include "../beacon_state.h"
+#include "../disp/disp.h"
+#include "../led.h"
+#include "../ui/gui_status.h"
+
+#define CONTESTIA_TONES      8
+#define CONTESTIA_BITS       3
+#define CONTESTIA_SYMBOL_US  32000UL
+#define CONTESTIA_STEP_MHZ   31250ULL
+#define CONTESTIA_MAX_MSG    128
+
+#define CONTESTIA_SPB        32u
+#define CONTESTIA_SCRAMBLE   0xEDB88320ULL
+#define CONTESTIA_NSHIFT     5u
+#define CONTESTIA_WRAP       (CONTESTIA_SPB - 1u)
+
+static const ModeDesc s_desc = {
+  .id              = MODE_CONTESTIA,
+  .ntones          = CONTESTIA_TONES,
+  .step_mHz        = CONTESTIA_STEP_MHZ,
+  .symbol_us       = CONTESTIA_SYMBOL_US,
+  .narrowband      = true,
+  .max_msg_len     = CONTESTIA_MAX_MSG,
+  .base_offset_mHz = -109375,
+};
+
+static const ModeDesc* contestia_desc(void) { return &s_desc; }
+
+static uint8_t  s_tones[CONTESTIA_MAX_MSG * CONTESTIA_SPB];
+static uint16_t s_total;
+static uint16_t s_pos;
+static uint64_t s_t0;
+static bool     s_finished;
+
+static uint64_t walsh32[32];
+static bool     walsh_ready = false;
+
+static void build_walsh32(void) {
+  for (int i = 0; i < 32; i++) {
+    uint64_t row = 0;
+    uint8_t pi = __builtin_parity((unsigned)i);
+    for (int j = 0; j < 32; j++) {
+      if (__builtin_parity((unsigned)(i & j)) ^ pi)
+        row |= (1ULL << (31 - j));
+    }
+    walsh32[i] = row;
+  }
+  walsh_ready = true;
+}
+
+static inline uint8_t to_gray(uint8_t v) { return v ^ (v >> 1); }
+
+static uint8_t contestia_encode(char ch) {
+  uint8_t c = (uint8_t)ch;
+  if (c >= 'a' && c <= 'z') c += 'A' - 'a';
+  if (c == ' ')               return 59;
+  else if (c == '\r')         return 60;
+  else if (c == '\n')         return 0;
+  else if (c >= 33 && c <= 90) return c - 32;
+  else if (c == 8)            return 61;
+  else if (c == 0)            return 0;
+  else                        return (uint8_t)('?' - 32);
+}
+
+static uint16_t contestia_encode_msg(const char* msg, uint8_t* tones, uint16_t buf_size) {
+  (void)tones; (void)buf_size;
+  if (!walsh_ready) build_walsh32();
+  s_total = 0;
+
+  char block[CONTESTIA_BITS];
+  uint8_t bc = 0;
+
+  auto flush_block = [&]() -> bool {
+    if (bc == 0) return true;
+    for (uint8_t p = bc; p < CONTESTIA_BITS; p++) block[p] = 0;
+
+    uint8_t out[CONTESTIA_SPB];
+    for (int t = 0; t < CONTESTIA_SPB; t++) out[t] = 0;
+
+    for (uint8_t freqBit = 0; freqBit < CONTESTIA_BITS; freqBit++) {
+      uint16_t v = contestia_encode(block[freqBit]);
+      uint16_t idx = v & CONTESTIA_WRAP;
+      uint8_t  inv = (v >= CONTESTIA_SPB) ? 1 : 0;
+      uint64_t row = walsh32[idx];
+      if (inv) row = (~row) & 0x00000000FFFFFFFFULL;
+
+      uint8_t codeBit = (uint8_t)((freqBit * CONTESTIA_NSHIFT) & CONTESTIA_WRAP);
+      for (int t = 0; t < CONTESTIA_SPB; t++) {
+        uint8_t neg = (uint8_t)((row >> (CONTESTIA_WRAP - t)) & 1ULL);
+        neg ^= (uint8_t)((CONTESTIA_SCRAMBLE >> codeBit) & 1ULL);
+        if (neg) {
+          uint8_t bit = freqBit + (uint8_t)(t % CONTESTIA_BITS);
+          if (bit >= CONTESTIA_BITS) bit -= CONTESTIA_BITS;
+          out[t] |= (uint8_t)(1u << bit);
+        }
+        codeBit = (uint8_t)((codeBit + 1) & CONTESTIA_WRAP);
+      }
+    }
+
+    for (int t = 0; t < CONTESTIA_SPB; t++) {
+      uint8_t tone = to_gray(out[t]) & (CONTESTIA_TONES - 1);
+      if (s_total >= CONTESTIA_MAX_MSG * CONTESTIA_SPB) return false;
+      s_tones[s_total++] = tone;
+    }
+    bc = 0;
+    return true;
+  };
+
+  for (int i = 0; i < CONTESTIA_BITS * 6; i++) {
+    block[bc++] = 0;
+    if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+  }
+  for (const char* p = msg; *p; p++) {
+    block[bc++] = *p;
+    if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+  }
+  if (bc > 0) { if (!flush_block()) return 0; }
+  for (int i = 0; i < CONTESTIA_BITS * 2; i++) {
+    block[bc++] = 0;
+    if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+  }
+  if (bc > 0) { if (!flush_block()) return 0; }
+
+  return s_total;
+}
+
+static bool contestia_service(void) {
+  if (s_finished) return true;
+  uint64_t now = time_us_64();
+  uint64_t t_slot = s_t0 + (uint64_t)s_pos * CONTESTIA_SYMBOL_US;
+  if (now < t_slot) return true;
+
+  if (s_pos >= s_total) {
+    s_finished = true;
+    vfo_key(false);
+    led_tx(false);
+    if (Serial) Serial.println('"');
+    disp_putc('\n');
+    return true;
+  }
+
+  if (!vfo_tone(s_tones[s_pos])) {
+    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+    led_tx(false);
+    return false;
+  }
+  led_tx(true);
+  s_pos++;
+  if (s_pos >= s_total) {
+    s_finished = true;
+    vfo_key(false);
+    led_tx(false);
+    if (Serial) Serial.println('"');
+    disp_putc('\n');
+  }
+  return true;
+}
+
+static void contestia_start(uint64_t t0_us) {
+  s_t0 = t0_us;
+  s_pos = 0;
+  s_finished = (s_total == 0);
+  vfo_key(true);
+  led_tx(true);
+  disp_putc('>');
+}
+
+static void contestia_abort(void) {
+  s_finished = true;
+  vfo_key(false);
+  led_tx(false);
+  if (Serial) Serial.println(F("\" (abort)"));
+  disp_putc('\n');
+}
+
+static bool contestia_is_finished(void) { return s_finished; }
+
+bool contestia_load_message(const char* msg) {
+  if (!msg || !*msg) return false;
+  return contestia_encode_msg(msg, nullptr, 0) > 0;
+}
+
+static const Mode s_contestia = {
+  .desc        = contestia_desc,
+  .encode      = contestia_encode_msg,
+  .start       = contestia_start,
+  .service     = contestia_service,
+  .abort       = contestia_abort,
+  .is_finished = contestia_is_finished,
+};
+
+const Mode* mode_contestia(void) { return &s_contestia; }
+

@@ -30,6 +30,8 @@
 #include "src/modes/hell.h"        // hell_load_message — Feld Hell
 #include "src/modes/whell.h"       // whell_load_message — waterfall text
 #include "src/modes/ax25.h"        // ax25_load_message, ax25_prepare_frequencies
+#include "src/modes/olivia.h"      // olivia_load_message
+#include "src/modes/contestia.h"   // contestia_load_message
 #include "src/storage/flash_store.h"  
 #include "src/storage/file_manager.h"  
 #include "src/storage/config_parser.h"
@@ -310,6 +312,8 @@ static void st_tx_prepare() {
       case MODE_HELL: load_ok = hell_load_message(msg); break;
       case MODE_WHELL: load_ok = whell_load_message(msg); break;
       case MODE_AX25: load_ok = ax25_load_message(msg); break;
+      case MODE_OLIVIA:   load_ok = olivia_load_message(msg); break;
+      case MODE_CONTESTIA:load_ok = contestia_load_message(msg); break;
       case MODE_JTTY:  
       default:        load_ok = jtty_load_message(msg); break;  
     }  

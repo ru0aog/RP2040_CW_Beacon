@@ -284,6 +284,8 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     else if (f[0].equalsIgnoreCase("HELL")) it->mode = MODE_HELL;
     else if (f[0].equalsIgnoreCase("WHELL")) it->mode = MODE_WHELL;
     else if (f[0].equalsIgnoreCase("AX25"))  it->mode = MODE_AX25;
+    else if (f[0].equalsIgnoreCase("OLIVIA"))   it->mode = MODE_OLIVIA;
+    else if (f[0].equalsIgnoreCase("CONTESTIA"))it->mode = MODE_CONTESTIA;
     else continue;
       
     it->active = true;   // только после успешного разбора моды
@@ -401,7 +403,7 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
   *out_len = put_str(buf,    
     "; Расписание передач\r\n"    
     "; [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ,ЧАСТОТА_ГЦ[,ПАРАМ]\r\n"        
-    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | HELL | WHELL | AX25 | OFF\r\n"
+    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | HELL | WHELL | AX25 | OLIVIA | CONTESTIA | OFF\r\n"
     "; ИНТЕРВАЛ: минуты — сетка от СТАРТ (ленивый маяк);\r\n"  
     ";           Sxx — пауза xx сек от конца предыдущей TX (активный маяк)\r\n"  
     "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"    
@@ -435,7 +437,8 @@ void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {
     "SHEM.GIF — схема подключения\r\n"      
     "\r\n"      
     "Моды: CW (5-40 WPM), RTTY 45.45 бод/170 Гц, JTTY,\r\n"  
-    "HELL (Feld Hell 122.5 бод, только латиница), AX25 (APRS, 300 бод).\r\n"
+    "HELL (Feld Hell 122.5 бод, только латиница), AX25 (APRS, 300 бод),\r\n"
+    "OLIVIA 8/250, CONTESTIA 8/250.\r\n"
     "Кириллица UTF-8 поддерживается в CW/RTTY/JTTY.\r\n"
     "Макросы [MSG]: {CALL} {LOC} {FREQ} {MODE} {WPM} {SEQ}\r\n"  
     "{TIME} {DATE} {UP} {TEMP}; секвенсор: {CAR=с}\r\n"  

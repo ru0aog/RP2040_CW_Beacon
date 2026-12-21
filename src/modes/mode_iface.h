@@ -20,8 +20,10 @@ enum ModeId : uint8_t {
   MODE_HELL,        // Feld Hell: растровый OOK, 7x14, 122.5 бод
   MODE_WHELL,       // waterfall text: 14 тонов, глиф по частоте
   MODE_AX25,
-  MODE_COUNT  
-};   
+  MODE_OLIVIA,      // Olivia 8/250
+  MODE_CONTESTIA,   // Contestia 8/250
+  MODE_COUNT
+};
   
 // ----------------------------------------------------------------------------  
 // Описание мода — статические параметры для VFO и планировщика  
@@ -71,6 +73,8 @@ const Mode* mode_seq(void);      // секвенсор сегментов (trx/t
 const Mode* mode_hell(void);     // Feld Hell (modes/hell.cpp)
 const Mode* mode_whell(void);    // waterfall text (modes/whell.cpp)
 const Mode* mode_ax25(void);     // AX.25 UI-кадр, AFSK Bell 202 (modes/ax25.cpp)
+const Mode* mode_olivia(void);   // Olivia 8/250 (modes/olivia.cpp)
+const Mode* mode_contestia(void);// Contestia 8/250 (modes/contestia.cpp)
   
 // Доступ к мода по id (для scheduler: task->mode)  
 const Mode* mode_by_id(uint8_t id);  
