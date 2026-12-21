@@ -33,6 +33,7 @@
 #include "src/modes/olivia.h"      // olivia_load_message
 #include "src/modes/contestia.h"   // contestia_load_message
 #include "src/modes/mfsk16.h"      // mfsk16_load_message
+#include "src/modes/thor.h"        // thor_load_message
 #include "src/storage/flash_store.h"  
 #include "src/storage/file_manager.h"  
 #include "src/storage/config_parser.h"
@@ -316,6 +317,7 @@ static void st_tx_prepare() {
       case MODE_OLIVIA:   load_ok = olivia_load_message(msg); break;
       case MODE_CONTESTIA:load_ok = contestia_load_message(msg); break;
       case MODE_MFSK16:   load_ok = mfsk16_load_message(msg); break;
+      case MODE_THOR:     load_ok = thor_load_message(msg); break;
       case MODE_JTTY:  
       default:        load_ok = jtty_load_message(msg); break;  
     }  

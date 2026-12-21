@@ -1,0 +1,242 @@
+// ============================================================================
+// src/modes/thor.cpp — мода THOR 11 (18 тонов, 10.7666 Гц, 92879 мкс,
+// FEC K=7, перемежитель 4×10, IFK+ +2, преамбула 4, хвост 8).
+// Неблокирующий Mode-контракт. Порт из thor_modem.cpp (RP2040_beacon).
+// ============================================================================
+
+#include "mode_iface.h"
+#include "thor.h"
+#include "mfsk_engine.h"
+#include "../vfo/vfo_iface.h"
+#include "../vfo/vfo.h"
+#include "../diagnostics.h"
+#include "../beacon_state.h"
+#include "../disp/disp.h"
+#include "../led.h"
+#include "../ui/gui_status.h"
+
+// ----------------------------------------------------------------------------
+// Параметры THOR 11
+// ----------------------------------------------------------------------------
+#define THOR_NUMTONES      18
+#define THOR_STEP_MHZ      10766ULL     // 11025/1024 = 10.7666 Гц
+#define THOR_SYMBOL_US     92879UL
+#define THOR_PREAMBLE_CHARS 4
+#define THOR_FLUSH_CHARS    8
+#define THOR_MAX_MSG       128
+
+#define THOR_POLY1         0x6d
+#define THOR_POLY2         0x4f
+#define THOR_IL_SIZE       4
+#define THOR_IL_DEPTH      10
+
+static const ModeDesc s_desc = {
+  .id              = MODE_THOR,
+  .ntones          = THOR_NUMTONES,
+  .step_mHz        = THOR_STEP_MHZ,
+  .symbol_us       = THOR_SYMBOL_US,
+  .narrowband      = false,
+  .max_msg_len     = THOR_MAX_MSG,
+  .base_offset_mHz = -91511,       // -8.5 * 10.7666 Гц — центр полосы
+};
+
+static const ModeDesc* thor_desc(void) { return &s_desc; }
+
+// ----------------------------------------------------------------------------
+// Состояние сеанса
+// ----------------------------------------------------------------------------
+static uint8_t  s_tones[THOR_MAX_MSG * 24];
+static uint16_t s_total;
+static uint16_t s_pos;
+static uint64_t s_t0;
+static bool     s_finished;
+static uint8_t  s_prevtone;
+
+// ----------------------------------------------------------------------------
+// FEC: свёрточный код K=7 + перемежитель 4×10
+// ----------------------------------------------------------------------------
+static uint32_t enc_shreg = 0;
+static uint8_t  il_table[THOR_IL_DEPTH * THOR_IL_SIZE * THOR_IL_SIZE];
+static uint32_t fec_bitshreg = 0;
+static int      fec_bitstate = 0;
+
+static inline uint8_t* il_tab(int i, int j, int k) {
+  return &il_table[(THOR_IL_SIZE * THOR_IL_SIZE * i) + (THOR_IL_SIZE * j) + k];
+}
+
+static void il_symbols(uint8_t* psyms) {
+  for (int k = 0; k < THOR_IL_DEPTH; k++) {
+    for (int i = 0; i < THOR_IL_SIZE; i++)
+      for (int j = 0; j < THOR_IL_SIZE - 1; j++)
+        *il_tab(k, i, j) = *il_tab(k, i, j + 1);
+    for (int i = 0; i < THOR_IL_SIZE; i++)
+      *il_tab(k, i, THOR_IL_SIZE - 1) = psyms[i];
+    for (int i = 0; i < THOR_IL_SIZE; i++)
+      psyms[i] = *il_tab(k, i, THOR_IL_SIZE - i - 1);
+  }
+}
+
+static void il_bits(uint32_t* pbits) {
+  uint8_t syms[THOR_IL_SIZE];
+  for (int i = 0; i < THOR_IL_SIZE; i++)
+    syms[i] = (uint8_t)((*pbits >> (THOR_IL_SIZE - i - 1)) & 1u);
+  il_symbols(syms);
+  uint32_t v = 0;
+  for (int i = 0; i < THOR_IL_SIZE; i++) v = (v << 1) | syms[i];
+  *pbits = v;
+}
+
+static void fec_reset() {
+  enc_shreg = 0;
+  memset(il_table, 0, sizeof(il_table));
+  fec_bitshreg = 0;
+  fec_bitstate = 0;
+}
+
+static inline uint8_t thor_encode_bit(uint8_t bit) {
+  enc_shreg = (enc_shreg << 1) | (bit & 1u);
+  uint8_t o0 = (uint8_t)__builtin_parity(enc_shreg & THOR_POLY1);
+  uint8_t o1 = (uint8_t)__builtin_parity(enc_shreg & THOR_POLY2);
+  return (uint8_t)(o0 | (o1 << 1));
+}
+
+// Выдача 4-битного символа после перемежителя: IFK+ +2, тон → s_tones[]
+static bool thor_emit_sym(uint8_t sym, uint8_t* out, uint16_t* n) {
+  uint8_t tone = (uint8_t)((s_prevtone + sym + 2) % THOR_NUMTONES);
+  s_prevtone = tone;
+  if (*n < THOR_MAX_MSG * 24) out[(*n)++] = tone;
+  return true;
+}
+
+static bool fec_send_bit(uint8_t bit, uint8_t* out, uint16_t* n) {
+  uint8_t data = thor_encode_bit(bit);
+  for (int i = 0; i < 2; i++) {
+    fec_bitshreg = (fec_bitshreg << 1) | ((data >> i) & 1u);
+    fec_bitstate++;
+    if (fec_bitstate == THOR_IL_SIZE) {
+      il_bits(&fec_bitshreg);
+      thor_emit_sym((uint8_t)(fec_bitshreg & 0x0F), out, n);
+      fec_bitstate = 0;
+      fec_bitshreg = 0;
+    }
+  }
+  return true;
+}
+
+static bool fec_send_code(const char* code, uint8_t* out, uint16_t* n) {
+  while (*code) if (!fec_send_bit((uint8_t)(*code++ - '0'), out, n)) return false;
+  return true;
+}
+
+// thorvarienc: sec=0 → mfsk_varicode[c], sec=1 → thor_varicode[c-' ']
+static const char* thorvarienc(uint8_t c, int sec) {
+  if (sec == 1 && c >= ' ' && c <= 'z') return thor_varicode[c - ' '];
+  return mfsk_varicode[c];
+}
+
+static bool thor_send_coded(uint8_t c, int sec, uint8_t* out, uint16_t* n) {
+  return fec_send_code(thorvarienc(c, sec), out, n);
+}
+
+// ----------------------------------------------------------------------------
+// Кодирование: текст -> тоны (FEC + перемежитель + IFK+ +2)
+// ----------------------------------------------------------------------------
+static uint16_t thor_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
+  (void)tones; (void)buf_size;
+  s_total = 0;
+  fec_reset();
+  s_prevtone = 0;
+
+  uint16_t n = 0;
+  static uint8_t out[THOR_MAX_MSG * 24];
+
+  // Преамбула (idle) — 4 × thor_send_coded(0, 0)
+  for (int i = 0; i < THOR_PREAMBLE_CHARS; i++)
+    if (!thor_send_coded(0, 0, out, &n)) return 0;
+
+  // Полезная нагрузка
+  for (const char* p = msg; *p; p++)
+    if (!thor_send_coded((uint8_t)*p, 0, out, &n)) return 0;
+
+  // Хвост — 8 × thor_send_coded(0, 0)
+  for (int i = 0; i < THOR_FLUSH_CHARS; i++)
+    if (!thor_send_coded(0, 0, out, &n)) return 0;
+
+  // Копия в s_tones
+  for (uint16_t i = 0; i < n; i++) {
+    if (s_total >= THOR_MAX_MSG * 24) return 0;
+    s_tones[s_total++] = out[i];
+  }
+  return s_total;
+}
+
+// ----------------------------------------------------------------------------
+// Сервис: выдать тон по абсолютному расписанию
+// ----------------------------------------------------------------------------
+static bool thor_service(void) {
+  if (s_finished) return true;
+  uint64_t now = time_us_64();
+  uint64_t t_slot = s_t0 + (uint64_t)s_pos * THOR_SYMBOL_US;
+  if (now < t_slot) return true;
+
+  if (s_pos >= s_total) {
+    s_finished = true;
+    vfo_key(false);
+    led_tx(false);
+    if (Serial) Serial.println('"');
+    disp_putc('\n');
+    return true;
+  }
+
+  if (!vfo_tone(s_tones[s_pos])) {
+    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+    led_tx(false);
+    return false;
+  }
+  led_tx(true);
+  s_pos++;
+  if (s_pos >= s_total) {
+    s_finished = true;
+    vfo_key(false);
+    led_tx(false);
+    if (Serial) Serial.println('"');
+    disp_putc('\n');
+  }
+  return true;
+}
+
+static void thor_start(uint64_t t0_us) {
+  s_t0 = t0_us;
+  s_pos = 0;
+  s_finished = (s_total == 0);
+  vfo_key(true);
+  led_tx(true);
+  disp_putc('>');
+}
+
+static void thor_abort(void) {
+  s_finished = true;
+  vfo_key(false);
+  led_tx(false);
+  if (Serial) Serial.println(F("\" (abort)"));
+  disp_putc('\n');
+}
+
+static bool thor_is_finished(void) { return s_finished; }
+
+bool thor_load_message(const char* msg) {
+  if (!msg || !*msg) return false;
+  return thor_encode(msg, nullptr, 0) > 0;
+}
+
+static const Mode s_thor = {
+  .desc        = thor_desc,
+  .encode      = thor_encode,
+  .start       = thor_start,
+  .service     = thor_service,
+  .abort       = thor_abort,
+  .is_finished = thor_is_finished,
+};
+
+const Mode* mode_thor(void) { return &s_thor; }
+
