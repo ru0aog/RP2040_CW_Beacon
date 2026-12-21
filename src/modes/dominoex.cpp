@@ -156,8 +156,10 @@ static uint16_t dominoex_encode(const char* msg, uint8_t* tones, uint16_t buf_si
   uint16_t n = 0;
   static uint8_t out[DOMEX_MAX_MSG * 6];
 
-  // PREAMBLE: idle (secondary NUL)
-  if (!dominoex_send_idle(out, &n)) return 0;
+  // PREAMBLE: 4× idle (secondary NUL, как в fldigi dominoex.cxx)
+  for (int i = 0; i < 4; i++)
+    if (!dominoex_send_idle(out, &n)) return 0;
+
 
   // START: CR STX CR
   if (!dominoex_send_char('\r', false, out, &n)) return 0;
@@ -211,13 +213,6 @@ static bool dominoex_service(void) {
   }
   led_tx(true);
   s_pos++;
-  if (s_pos >= s_total) {
-    s_finished = true;
-    vfo_key(false);
-    led_tx(false);
-    if (Serial) Serial.println('"');
-    disp_putc('\n');
-  }
   return true;
 }
 

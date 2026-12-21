@@ -41,9 +41,9 @@ static const ModeDesc s_desc_thor11 = {
   .ntones          = THOR_NUMTONES,
   .step_mHz        = THOR11_STEP_MHZ,
   .symbol_us       = THOR11_SYMBOL_US,
-  .narrowband      = false,
+  .narrowband      = true,          // дизер выключен (как mfsk_tx_begin в оригинале)
   .max_msg_len     = THOR_MAX_MSG,
-  .base_offset_mHz = -91511,       // -8.5 * 10.7666 Гц — центр полосы
+  .base_offset_mHz = -91516,       // -8.5 * 10.7666 Гц — центр полосы
 };
 
 static const ModeDesc s_desc_thor8 = {
@@ -51,7 +51,7 @@ static const ModeDesc s_desc_thor8 = {
   .ntones          = THOR_NUMTONES,
   .step_mHz        = THOR8_STEP_MHZ,
   .symbol_us       = THOR8_SYMBOL_US,
-  .narrowband      = false,
+  .narrowband      = true,          // дизер выключен (как mfsk_tx_begin в оригинале)
   .max_msg_len     = THOR_MAX_MSG,
   .base_offset_mHz = -132812,      // -8.5 * 15.625 Гц — центр полосы
 };

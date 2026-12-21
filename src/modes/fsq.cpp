@@ -20,7 +20,7 @@
 // Параметры FSQ-4.5
 // ----------------------------------------------------------------------------
 #define FSQ_NUMTONES      33
-#define FSQ_STEP_MHZ      8789062ULL     // 3*12000/4096 = 8.7890625 Гц
+#define FSQ_STEP_MHZ      8789ULL        // 3*12000/4096 = 8.7890625 Гц = 8789 мГц
 #define FSQ_SYMBOL_US     256000UL
 #define FSQ_MAX_MSG       128
 
@@ -29,7 +29,7 @@ static const ModeDesc s_desc = {
   .ntones          = FSQ_NUMTONES,
   .step_mHz        = FSQ_STEP_MHZ,
   .symbol_us       = FSQ_SYMBOL_US,
-  .narrowband      = false,
+  .narrowband      = true,          // дизер выключен (как mfsk_tx_begin в оригинале)
   .max_msg_len     = FSQ_MAX_MSG,
   .base_offset_mHz = -140625,       // -16 * 8.7890625 Гц — центр полосы
 };

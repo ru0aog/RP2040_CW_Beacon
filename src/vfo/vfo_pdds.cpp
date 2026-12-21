@@ -1004,6 +1004,8 @@ void vfo_pdds_set_narrowband(bool on) {
         } else {
             pdds_frac_dither_mask = 0x00u;
         }
+
+
     }
     pdds_tone_changed = true;   // Core 1 применит новый dmask
     spin_unlock(pdds_spin_lock, save);  
@@ -1176,6 +1178,7 @@ static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t 
         else if (t.pio_int >= 38)                      dm = 0x03u;
         else if (t.pio_int >= 19)                      dm = 0x01u;
         else                                           dm = 0x00u;
+
         Serial.printf("[PDDS] tone%u: int=%u frac=%u step=%lu dmask=%lu swing=%lu Hz/frac\n",  
                       i, (unsigned)t.pio_int, (unsigned)t.pio_frac,  
                       (unsigned long)t.dds_step,  

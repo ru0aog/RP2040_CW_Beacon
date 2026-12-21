@@ -84,8 +84,8 @@ const char* tx_seq_mode_name(void) {
   // ModeDesc не хранит имя — таблица по ModeId (порядок = enum в mode_iface.h)    
   static const char* kNames[MODE_COUNT] = {    
     "JTTY", "RTTY", "RSID", "CW", "SEQ", "HELL", "WHELL", "AX25",
-    "OLIVIA", "CONTESTIA", "MFSK16", "THOR",
-    "DOMINOEX", "FSQ", "IFKP", "THOR8"
+    "OLIVIA", "CONTESTIA", "MFSK16", "THOR", "THOR8",
+    "DOMINOEX", "FSQ", "IFKP"
   };
   return (s_text_mode < MODE_COUNT) ? kNames[s_text_mode] : "?";    
 }
@@ -372,6 +372,8 @@ static bool seg_begin(uint8_t i) {
       return false;  
     }
   }
+  vfo_set_narrowband(d->narrowband);
+  vfo_key(true);
   s_sub->start(time_us_64());  
   return true;  
 }  
@@ -386,14 +388,14 @@ static bool seg_advance(void) {
     }  
     const Seg* sg = &s_seg[s_cur];  
   
-    // Выход из PAUSE — возвращаем несущую перед следующим сегментом.  
-    if (sg->type != SEG_PAUSE) vfo_key(true);  
-  
     if (!seg_begin((uint8_t)s_cur)) {    
       diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);    
       s_rep_left = 0;          // финиш для is_finished(), иначе TX виснет  
       return false;    
     }    
+
+    // Выход из PAUSE / переинициализации сетки — возвращаем несущую после seg_begin.  
+    if (sg->type != SEG_PAUSE) vfo_key(true);  
     return true;
   }  
 }  

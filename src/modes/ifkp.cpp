@@ -277,6 +277,10 @@ static uint16_t ifkp_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   uint16_t n = 0;
   static uint8_t out[IFKP_MAX_MSG * 6];
 
+  // 2 пробела на старте для синхронизации такта (без лишнего out[n++] = 0)
+  ifkp_send_char(' ', out, &n);
+  ifkp_send_char(' ', out, &n);
+
   for (int i = 0; msg[i] != '\0'; i++) {
     uint8_t b1 = (uint8_t)msg[i];
     char clean_ascii = ' ';
@@ -291,6 +295,10 @@ static uint16_t ifkp_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
 
     ifkp_send_char(clean_ascii, out, &n);
   }
+
+  // Завершающий пробел — выталкивает последний символ из буфера декодера
+  ifkp_send_char(' ', out, &n);
+
 
   // Копия в s_tones
   for (uint16_t i = 0; i < n; i++) {
