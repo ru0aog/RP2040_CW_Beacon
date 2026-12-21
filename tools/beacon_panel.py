@@ -30,16 +30,32 @@ HB_TIMEOUT_S  = 3.0             # нет PONG дольше — NO LINK
 HB_FLASH_MS   = 120             # длительность вспышки лампы на PONG    
 LOG_FILE      = "beacon_panel_log.jsonl"   # TODO: JSONL-лог сессии (пока не используется)    
   
-MODES = ["CW", "JTTY", "RTTY", "HELL", "WHELL", "RSID"]  
-# подпись параметра по моде: CW=WPM, RTTY=бод, RSID=код 0..255  
-PARAM_HINT = {"CW": "WPM", "RTTY": "бод", "RSID": "код",  
-              "JTTY": "", "HELL": "", "WHELL": ""}  
-CW_WPM_PRESETS = ("12", "15", "18", "20", "25", "30", "35", "40")  
-# RSID-коды реализованных мод (src/modes/rsid.h): CW=26, RTTY45=39, RTTY50=40,  
-# RTTY75=41, FELD_HELL=104. JTTY кода в таблице нет — добавить при появлении.  
-RSID_NAMES = {"26": "CW", "39": "RTTY45", "40": "RTTY50",  
-              "41": "RTTY75", "104": "FELD_HELL"}  
-RSID_PRESETS = tuple(RSID_NAMES.keys())  
+MODES = [
+    "CW", "JTTY", "RTTY", "HELL", "WHELL", "RSID",
+    "AX25", "OLIVIA", "CONTESTIA", "MFSK16",
+    "THOR", "THOR8", "DOMINOEX", "FSQ", "IFKP",
+]
+# подпись параметра по моде: CW=WPM, RTTY=бод, RSID=код 0..255
+PARAM_HINT = {
+    "CW": "WPM", "RTTY": "бод", "RSID": "код",
+    "JTTY": "", "HELL": "", "WHELL": "",
+    "AX25": "", "OLIVIA": "", "CONTESTIA": "", "MFSK16": "",
+    "THOR": "", "THOR8": "", "DOMINOEX": "", "FSQ": "", "IFKP": "",
+}
+CW_WPM_PRESETS = ("12", "15", "18", "20", "25", "30", "35", "40")
+# RSID-коды реализованных мод (src/modes/rsid.h + tx_seq.cpp rsid_code_for_mode):
+# CW=26, RTTY45=39, RTTY50=40, RTTY75=41, FELD_HELL=104,
+# AX25=70, OLIVIA_8_250=69, CONTESTIA_8_250=49, MFSK16=57,
+# THOR11=143, THOR8=86, DOMINOEX_8=86, FSQ=114, IFKP=1171 (второй набор).
+# JTTY кода в таблице нет — добавить при появлении.
+RSID_NAMES = {
+    "26": "CW", "39": "RTTY45", "40": "RTTY50", "41": "RTTY75",
+    "104": "FELD_HELL",
+    "70": "AX25", "69": "OLIVIA_8_250", "49": "CONTESTIA_8_250",
+    "57": "MFSK16", "143": "THOR11", "86": "THOR8/DOMINOEX_8",
+    "114": "FSQ", "1171": "IFKP",
+}
+RSID_PRESETS = tuple(RSID_NAMES.keys()) 
   
 ST_RE = re.compile(    
     r"\[ST\]\s+state=(\d+)"    
