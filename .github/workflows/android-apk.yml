@@ -1,10 +1,6 @@
 name: Android APK
 
 on:
-  push:
-    paths:
-      - 'tools/android/**'
-      - '.github/workflows/android-apk.yml'
   workflow_dispatch:
 
 permissions:
