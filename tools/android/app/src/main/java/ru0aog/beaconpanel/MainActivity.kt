@@ -9,7 +9,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch  
 import ru0aog.beaconpanel.proto.Protocol  
 import ru0aog.beaconpanel.serial.SerialWorker  
-import ru0aog.beaconpanel.proto.STATE_NAMES  
+import ru0aog.beaconpanel.proto.Protocol.STATE_NAMES  
 import ru0aog.beaconpanel.ui.PanelScreen  
 import ru0aog.beaconpanel.ui.PanelState  
   
@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
                     worker.pongs.collect { ui = ui.copy(connected = true) }  
                 }  
                 LaunchedEffect(Unit) {  
-                    worker.connected.collect { c -> ui = ui.copy(connected = c) }  
+                    worker.link.collect { l -> ui = ui.copy(connected = l == SerialWorker.Link.CONNECTED) }  
                 }  
   
                 PanelScreen(state = ui, onSend = { cmd -> worker.send(cmd) })  

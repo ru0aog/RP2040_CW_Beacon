@@ -114,9 +114,11 @@ class SerialWorker(private val context: Context) {
                     cont.resume(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {}  
                 }  
             }  
-            context.registerReceiver(receiver,  
-                android.content.IntentFilter(ACTION_USB_PERMISSION),  
-                Context.RECEIVER_NOT_EXPORTED)  
+            androidx.core.content.ContextCompat.registerReceiver(    
+                context, receiver,    
+                android.content.IntentFilter(ACTION_USB_PERMISSION),    
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED    
+            )    
             usbManager.requestPermission(dev, pi)  
         }  
     }  

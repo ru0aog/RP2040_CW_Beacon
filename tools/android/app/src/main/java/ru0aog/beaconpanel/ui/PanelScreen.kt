@@ -15,13 +15,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp  
 import ru0aog.beaconpanel.proto.Protocol  
   
-// Состояния маяка — как STATE_NAMES в beacon_panel.py  
-val STATE_NAMES = mapOf(
-    0 to "BOOT", 1 to "INIT", 2 to "IDLE", 3 to "MENU",  
-    4 to "TX_PREPARE", 5 to "TX_WAIT", 6 to "TX_ACTIVE",  
-    7 to "TX_ACTIVE", 8 to "TX_DONE", 9 to "ERROR"  
-)  
-  
 private val MODES = listOf("CW", "RTTY", "RSID", "JTTY", "HELL", "WHELL")  
 private val CW_WPM_PRESETS = listOf("12", "15", "18", "20", "25", "30", "35", "40")  
 private val RSID_PRESETS = listOf("26", "39", "40", "41", "104")  
@@ -142,8 +135,7 @@ fun PanelScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {  
             Button(onClick = {  
                 val f = freq.toLongOrNull() ?: return@Button  
-                val p = if (paramEnabled) param.toIntOrNull() ?: -1 else -1  
-                onSend(Protocol.buildGtx(mode, f, p, text))  
+                val p = if (paramEnabled) param.toIntOrNull() else null  
             }) { Text("Передача") }  
             OutlinedButton(onClick = { onSend(Protocol.CMD_TXSTOP) }) { Text("Стоп") }  
         }  
