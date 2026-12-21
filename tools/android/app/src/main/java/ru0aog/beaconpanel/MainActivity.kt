@@ -69,22 +69,47 @@ class MainActivity : ComponentActivity() {
                         stInfo = STATE_NAMES[st.state] ?: "—",  
                         log = (ui.log + line).takeLast(500))  
             }  
-            else -> {  
-                val name = STATE_NAMES[st.state] ?: "ST${st.state}"  
-                ui.copy(  
-                    lampOn = st.state == 7,  
-                    statusText = "$name mode=${st.mode} freq=${st.freq ?: "-"}",  
-                    stInfo = if (st.mode != null) "${st.mode} ${st.freq ?: "-"} Гц" else name,    
-                    progMax = st.symTotal ?: ui.progMax,    
-                    progValue = st.symIdx ?: ui.progValue,    
-                    txEcho = when {    
-                        st.state == 7 && !ui.lampOn -> ""          // новая посылка — чистое эхо    
-                        st.ch != null -> ui.txEcho + st.ch    
-                        else -> ui.txEcho    
-                    },    
-                    log = (ui.log + line).takeLast(500)  
-                )  
-            }  
+            else -> {
+                val name = STATE_NAMES[st.state] ?: "ST${st.state}"
+
+                val newTx = st.state == 7 && !ui.lampOn
+
+                val echoBase = if (newTx) "" else ui.txEcho
+
+                val appendChar = st.state == 7 &&
+                        st.ch != null &&
+                        (newTx || st.symIdx != null &&
+                                st.symIdx != ui.txLastSymIdx)
+
+                val newEcho = if (appendChar) {
+                    echoBase + st.ch
+                } else {
+                    echoBase
+                }
+
+                val newLastSymIdx = when {
+                    st.state != 7 -> null
+                    appendChar -> st.symIdx
+                    newTx -> st.symIdx
+                    else -> ui.txLastSymIdx
+                }
+
+                ui.copy(
+                    lampOn = st.state == 7,
+                    statusText = "$name mode=${st.mode} freq=${st.freq ?: "-"}",
+                    stInfo = if (st.mode != null)
+                        "${st.mode} ${st.freq ?: "-"} Гц"
+                    else name,
+
+                    progMax = st.symTotal ?: ui.progMax,
+                    progValue = st.symIdx ?: ui.progValue,
+
+                    txEcho = newEcho,
+                    txLastSymIdx = newLastSymIdx,
+
+                    log = (ui.log + line).takeLast(500)
+                )
+            }
         }  
     }  
   

@@ -20,16 +20,17 @@ private val CW_WPM_PRESETS = listOf("12", "15", "18", "20", "25", "30", "35", "4
 private val RSID_PRESETS = listOf("26", "39", "40", "41", "104")  
 private val RSID_NAMES = mapOf("26" to "CW", "39" to "RTTY45", "40" to "RTTY50", "41" to "RTTY75", "104" to "FELD_HELL")  
   
-data class PanelState(  
-    val connected: Boolean = false,  
-    val lampOn: Boolean = false,          // ON AIR  
-    val statusText: String = "—",  
-    val stInfo: String = "—",  
-    val progValue: Int = 0,  
-    val progMax: Int = 100,  
-    val txEcho: String = "",  
-    val log: List<String> = emptyList()  
-)  
+data class PanelState(
+    val connected: Boolean = false,
+    val lampOn: Boolean = false,
+    val statusText: String = "—",
+    val stInfo: String = "—",
+    val progValue: Int = 0,
+    val progMax: Int = 100,
+    val txEcho: String = "",
+    val txLastSymIdx: Int? = null,
+    val log: List<String> = emptyList()
+)
   
 @OptIn(ExperimentalMaterial3Api::class)  
 @Composable  

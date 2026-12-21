@@ -175,13 +175,20 @@ class SerialWorker(private val context: Context) {
         }  
     }  
   
-    private fun dispatch(line: String) {  
-        if (line.isEmpty()) return  
-        if (line.contains("PONG")) {  
-            pongs.tryEmit(Unit)  
-        }  
-        lines.tryEmit(line)  
-    }  
+    private fun dispatch(line: String) {
+        if (line.isEmpty()) return
+
+        when (line.trim().uppercase()) {
+            "PING" -> return
+
+            "PONG" -> {
+                pongs.tryEmit(Unit)
+                return
+            }
+        }
+
+        lines.tryEmit(line)
+    }
   
     private fun startHeartbeat() {  
         heartbeatJob?.cancel()  
