@@ -61,3 +61,6 @@ void vfo_si5351_set_deadline(uint64_t t_us);  // граница символа �
 // Для DDS-бэкендов (GPOUT/PIO) — отключает MASH; для Si5351 — no-op.
 void vfo_set_narrowband(bool on);
 
+// Глобальная инверсия тонов (0..ntones-1 -> ntones-1..0) для всех многотоновых мод (LSB).
+void vfo_set_reverse(bool on);
+bool vfo_get_reverse(void);

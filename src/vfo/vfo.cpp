@@ -24,6 +24,9 @@ DdsTopology active_topology = DDS_TOPO_GPOUT;  // фиксируется в setu
 static const VfoEngine* s_eng = nullptr;   // активный бэкенд  
 static uint8_t          s_active = VFO_BACKEND_NONE;  
 static bool             s_keyed  = false;  // излучаем ли сейчас  
+static uint8_t          s_ntones = 1;      // число тонов текущей сетки
+static bool             s_reverse = true; // инверсия сетки тонов (LSB)
+
   
 // ----------------------------------------------------------------------------  
 // Попытка поднять конкретный бэкенд  
@@ -83,8 +86,10 @@ uint8_t vfo_init() {
 bool vfo_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
                       bool allow_snap) {  
   if (!s_eng) { Serial.println(F("[VFO] grid: no engine")); return false; }  
+  s_ntones = (ntones > 0) ? ntones : 1;
   bool ok = s_eng->prepare_grid(base_mHz, step_mHz, ntones, allow_snap);
-  Serial.printf("[VFO] grid: backend=%u ok=%u\n", s_active, (unsigned)ok);      
+  Serial.printf("[VFO] grid: backend=%u ok=%u rev=%u\n",
+                s_active, (unsigned)ok, (unsigned)s_reverse);      
   return ok;      
 }        
   
@@ -93,6 +98,12 @@ bool vfo_key(bool on) {
   if (on) {  
     if (!s_eng->start()) { diag_count_vfo_error(s_active); return false; }  
     s_keyed = true;  
+    if (s_reverse && s_ntones > 1) {
+      if (!s_eng->set_tone(s_ntones - 1)) {
+        diag_count_vfo_error(s_active);
+        return false;
+      }
+    }
   } else {  
     s_eng->stop();  
     s_keyed = false;  
@@ -102,12 +113,16 @@ bool vfo_key(bool on) {
   
 bool vfo_tone(uint8_t idx) {  
   if (!s_eng || !s_keyed) return false;  
+  if (s_reverse && s_ntones > 1 && idx < s_ntones) {
+    idx = (s_ntones - 1) - idx;
+  }
   if (!s_eng->set_tone(idx)) {  
     diag_count_vfo_error(s_active);  
     return false;   // вызывающий → TX_ABORT  
   }  
   return true;  
 }  
+
   
 void vfo_poll() {  
   if (s_eng && s_eng->poll) s_eng->poll();  
@@ -158,3 +173,7 @@ void vfo_set_narrowband(bool on) {
   }
   // Si5351 — narrowband не нужен (дизера нет)
 }
+
+void vfo_set_reverse(bool on) { s_reverse = on; }
+bool vfo_get_reverse(void)    { return s_reverse; }
+

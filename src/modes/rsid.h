@@ -30,4 +30,4 @@ const Mode* mode_rsid(void);
 // Загрузка кода RSID (до start()). false — код вне диапазона.
 // reverse = false: обычный порядок тонов 0..15 (для USB)
 // reverse = true:  инверсия тонов 15..0 (для LSB, как в fldigi cRsId::send)
-bool rsid_load_code(uint16_t code, bool reverse = true);
+bool rsid_load_code(uint16_t code, bool reverse = false);
