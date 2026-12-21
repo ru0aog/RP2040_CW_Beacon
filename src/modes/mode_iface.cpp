@@ -17,6 +17,7 @@ const Mode* mode_by_id(uint8_t id) {
     case MODE_AX25: return mode_ax25();
     case MODE_OLIVIA:   return mode_olivia();
     case MODE_CONTESTIA:return mode_contestia();
+    case MODE_MFSK16:   return mode_mfsk16();
     default:        return nullptr;
   }    
 }

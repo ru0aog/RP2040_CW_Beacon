@@ -17,6 +17,7 @@
 #include "../modes/ax25.h"         // ax25_load_message, ax25_prepare_frequencies
 #include "../modes/olivia.h"
 #include "../modes/contestia.h"
+#include "../modes/mfsk16.h"
 #include "../storage/config_parser.h"  // hw_cfg.ax25_invert
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
 
@@ -79,7 +80,7 @@ const char* tx_seq_mode_name(void) {
   // ModeDesc не хранит имя — таблица по ModeId (порядок = enum в mode_iface.h)    
   static const char* kNames[MODE_COUNT] = {    
     "JTTY", "RTTY", "RSID", "CW", "SEQ", "HELL", "WHELL", "AX25",
-    "OLIVIA", "CONTESTIA"
+    "OLIVIA", "CONTESTIA", "MFSK16"
   };
   return (s_text_mode < MODE_COUNT) ? kNames[s_text_mode] : "?";    
 }
@@ -97,6 +98,7 @@ static uint8_t rsid_code_for_mode(uint8_t mode_id) {
     case MODE_AX25: return 70;              // RSID_AX25 (fldigi rsid_defs)
     case MODE_OLIVIA:   return 69;          // RSID_CODE_OLIVIA_8_250
     case MODE_CONTESTIA:return 49;          // RSID_CODE_CONTESTIA_8_250
+    case MODE_MFSK16:   return 57;          // MFSK16_RSID_CODE
     // case MODE_JTTY:  return <код JTTY>;  
     default:        return 0;  
   }  
@@ -275,6 +277,7 @@ static bool seg_begin(uint8_t i) {
         case MODE_AX25: ok = ax25_load_message(buf);        break;
         case MODE_OLIVIA:   ok = olivia_load_message(buf);   break;
         case MODE_CONTESTIA:ok = contestia_load_message(buf);break;
+        case MODE_MFSK16:   ok = mfsk16_load_message(buf);   break;
         default: break;    
       }
       if (!ok) {  

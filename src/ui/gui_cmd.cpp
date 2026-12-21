@@ -95,6 +95,7 @@ void gui_cmd_gtx(char* arg) {
     else if (!strcmp(mode_s, "AX25"))  mode = MODE_AX25;  
     else if (!strcmp(mode_s, "OLIVIA"))   mode = MODE_OLIVIA;
     else if (!strcmp(mode_s, "CONTESTIA"))mode = MODE_CONTESTIA;
+    else if (!strcmp(mode_s, "MFSK16"))   mode = MODE_MFSK16;
     else { printf("ERR GTX: unknown mode '%s'\n", mode_s); return; }  
   
     // параметры по моде  
@@ -120,7 +121,7 @@ void gui_cmd_gtx(char* arg) {
         g_rsid_code = (uint8_t)param;  
         break;  
     default:  
-        break;   // HELL/WHELL/JTTY/AX25/OLIVIA/CONTESTIA — без параметров  
+        break;   // HELL/WHELL/JTTY/AX25/OLIVIA/CONTESTIA/MFSK16 — без параметров  
     }  
   
     strncpy(g_tx_text, arg, sizeof(g_tx_text) - 1);  

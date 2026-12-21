@@ -22,6 +22,7 @@ enum ModeId : uint8_t {
   MODE_AX25,
   MODE_OLIVIA,      // Olivia 8/250
   MODE_CONTESTIA,   // Contestia 8/250
+  MODE_MFSK16,      // MFSK16
   MODE_COUNT
 };
   
@@ -75,6 +76,7 @@ const Mode* mode_whell(void);    // waterfall text (modes/whell.cpp)
 const Mode* mode_ax25(void);     // AX.25 UI-кадр, AFSK Bell 202 (modes/ax25.cpp)
 const Mode* mode_olivia(void);   // Olivia 8/250 (modes/olivia.cpp)
 const Mode* mode_contestia(void);// Contestia 8/250 (modes/contestia.cpp)
+const Mode* mode_mfsk16(void);   // MFSK16 (modes/mfsk16.cpp)
   
 // Доступ к мода по id (для scheduler: task->mode)  
 const Mode* mode_by_id(uint8_t id);  

@@ -284,7 +284,8 @@ void scheduler_print() {
                      (t->mode == MODE_WHELL)? "WHELL":
                      (t->mode == MODE_AX25) ? "AX25" :
                      (t->mode == MODE_OLIVIA) ? "OLIVIA" :
-                     (t->mode == MODE_CONTESTIA) ? "CONTESTIA" : "?";
+                     (t->mode == MODE_CONTESTIA) ? "CONTESTIA" :
+                     (t->mode == MODE_MFSK16) ? "MFSK16" : "?";
     if (t->interval_sec)    
       Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "      
                     "int=S%lus freq=%lu Hz param=%u\n",      
