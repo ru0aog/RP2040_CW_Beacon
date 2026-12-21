@@ -85,45 +85,45 @@ fun PanelScreen(
         }  
   
         // --- поля GTX ---  
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {  
-            OutlinedTextField(  
-                value = freq, onValueChange = { freq = it.filter(Char::isDigit) },  
-                label = { Text("Частота, Гц") }, singleLine = true,  
-                modifier = Modifier.weight(1f)  
-            )  
-            // мода  
-            ExposedDropdownMenuBox(expanded = modeExpanded, onExpandedChange = { modeExpanded = it }) {  
-                OutlinedTextField(  
-                    value = mode, onValueChange = {}, readOnly = true,  
-                    label = { Text("Мода") }, singleLine = true,  
-                    modifier = Modifier.menuAnchor().width(110.dp)  
-                )  
-                ExposedDropdownMenu(expanded = modeExpanded, onDismissRequest = { modeExpanded = false }) {  
-                    MODES.forEach { m ->  
-                        DropdownMenuItem(text = { Text(m) }, onClick = {  
-                            mode = m  
-                            param = when (m) { "CW" -> "20"; "RSID" -> "26"; else -> "" }  
-                            modeExpanded = false  
-                        })  
-                    }  
-                }  
-            }  
-            // параметр  
-            ExposedDropdownMenuBox(expanded = paramExpanded, onExpandedChange = { paramExpanded = it && paramPresets.isNotEmpty() }) {  
-                OutlinedTextField(  
-                    value = param,  
-                    onValueChange = { param = it.filter(Char::isDigit) },  
-                    label = { Text(paramLabel + (RSID_NAMES[param]?.let { " = $it" } ?: "")) },  
-                    singleLine = true, enabled = paramEnabled,  
-                    modifier = Modifier.menuAnchor().width(130.dp)  
-                )  
-                ExposedDropdownMenu(expanded = paramExpanded, onDismissRequest = { paramExpanded = false }) {  
-                    paramPresets.forEach { p ->  
-                        DropdownMenuItem(text = { Text(p) }, onClick = { param = p; paramExpanded = false })  
-                    }  
-                }  
-            }  
-        }  
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {    
+            OutlinedTextField(    
+                value = freq, onValueChange = { freq = it.filter(Char::isDigit) },    
+                label = { Text("Частота, Гц") }, singleLine = true,    
+                modifier = Modifier.weight(2f)    
+            )    
+            // мода    
+            ExposedDropdownMenuBox(expanded = modeExpanded, onExpandedChange = { modeExpanded = it }) {    
+                OutlinedTextField(    
+                    value = mode, onValueChange = {}, readOnly = true,    
+                    label = { Text("Мода") }, singleLine = true,    
+                    modifier = Modifier.menuAnchor().width(90.dp)    
+                )    
+                ExposedDropdownMenu(expanded = modeExpanded, onDismissRequest = { modeExpanded = false }) {    
+                    MODES.forEach { m ->    
+                        DropdownMenuItem(text = { Text(m) }, onClick = {    
+                            mode = m    
+                            param = when (m) { "CW" -> "20"; "RSID" -> "26"; else -> "" }    
+                            modeExpanded = false    
+                        })    
+                    }    
+                }    
+            }    
+            // параметр    
+            ExposedDropdownMenuBox(expanded = paramExpanded, onExpandedChange = { paramExpanded = it && paramPresets.isNotEmpty() }) {    
+                OutlinedTextField(    
+                    value = param,    
+                    onValueChange = { param = it.filter(Char::isDigit) },    
+                    label = { Text(paramLabel + (RSID_NAMES[param]?.let { " = $it" } ?: "")) },    
+                    singleLine = true, enabled = paramEnabled,    
+                    modifier = Modifier.menuAnchor().width(100.dp)    
+                )    
+                ExposedDropdownMenu(expanded = paramExpanded, onDismissRequest = { paramExpanded = false }) {    
+                    paramPresets.forEach { p ->    
+                        DropdownMenuItem(text = { Text(p) }, onClick = { param = p; paramExpanded = false })    
+                    }    
+                }    
+            }    
+        }    
   
         OutlinedTextField(  
             value = text, onValueChange = { text = it },  
