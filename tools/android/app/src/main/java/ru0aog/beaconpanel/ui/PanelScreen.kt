@@ -44,11 +44,12 @@ fun PanelScreen(
     var modeExpanded by remember { mutableStateOf(false) }  
     var paramExpanded by remember { mutableStateOf(false) }  
   
-    val paramPresets = when (mode) {  
-        "CW" -> CW_WPM_PRESETS  
-        "RSID" -> RSID_PRESETS  
-        else -> emptyList()  
-    }  
+    val paramPresets = when (mode) {    
+        "CW" -> CW_WPM_PRESETS    
+        "RSID" -> RSID_PRESETS    
+        "RTTY" -> Protocol.RTTY_BAUD_PRESETS    
+        else -> emptyList()    
+    }    
     val paramLabel = when (mode) {  
         "CW" -> "WPM"; "RTTY" -> "Бод"; "RSID" -> "код"; else -> "Парам"  
     }  
@@ -58,13 +59,23 @@ fun PanelScreen(
   
         // --- строка статуса: лампа + текст ---  
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {  
-            Box(  
-                Modifier  
-                    .background(if (state.lampOn) Color(0xFFC00000) else Color(0xFF00AA00))  
-                    .padding(horizontal = 16.dp, vertical = 6.dp)  
-            ) {  
-                Text(if (state.lampOn) "ON AIR" else "READY", color = Color.White, fontSize = 14.sp)  
-            }  
+            val lampColor = when {    
+                !state.connected -> Color(0xFF888888)    
+                state.lampOn -> Color(0xFFC00000)    
+                else -> Color(0xFF00AA00)    
+            }    
+            val lampText = when {    
+                !state.connected -> "NO LINK"    
+                state.lampOn -> "ON AIR"    
+                else -> "READY"    
+            }    
+            Box(    
+                Modifier    
+                    .background(lampColor)    
+                    .padding(horizontal = 16.dp, vertical = 6.dp)    
+            ) {    
+                Text(lampText, color = Color.White, fontSize = 14.sp)    
+            }    
             Column {  
                 Text(state.statusText, fontSize = 14.sp)  
                 Text(state.stInfo, fontSize = 12.sp, color = Color.Gray)  
@@ -102,7 +113,7 @@ fun PanelScreen(
                     MODES.forEach { m ->    
                         DropdownMenuItem(text = { Text(m) }, onClick = {    
                             mode = m    
-                            param = when (m) { "CW" -> "20"; "RSID" -> "26"; else -> "" }    
+                            param = when (m) { "CW" -> "20"; "RSID" -> "26"; "RTTY" -> "45.45"; else -> "" }      
                             modeExpanded = false    
                         })    
                     }    
@@ -112,7 +123,7 @@ fun PanelScreen(
             ExposedDropdownMenuBox(expanded = paramExpanded, onExpandedChange = { paramExpanded = it && paramPresets.isNotEmpty() }) {    
                 OutlinedTextField(    
                     value = param,    
-                    onValueChange = { param = it.filter(Char::isDigit) },    
+                    onValueChange = { param = it.filter { c -> c.isDigit() || c == '.' } },      
                     label = { Text(paramLabel + (RSID_NAMES[param]?.let { " = $it" } ?: "")) },    
                     singleLine = true, enabled = paramEnabled,    
                     modifier = Modifier.menuAnchor().width(100.dp)    
@@ -135,7 +146,7 @@ fun PanelScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {  
             Button(onClick = {    
                 val f = freq.toLongOrNull() ?: return@Button    
-                val p = if (paramEnabled) param.toIntOrNull() else null    
+                val p = if (paramEnabled) param.ifBlank { null } else null      
                 if (text.isNotBlank()) onSend(Protocol.buildGtx(mode, f, p, text.trim()))    
             }) { Text("Передача") }    
             OutlinedButton(onClick = { onSend(Protocol.CMD_TXSTOP) }) { Text("Стоп") }  

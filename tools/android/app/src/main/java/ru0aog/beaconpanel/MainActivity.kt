@@ -36,9 +36,17 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {  
                     worker.pongs.collect { ui = ui.copy(connected = true) }  
                 }  
-                LaunchedEffect(Unit) {  
-                    worker.link.collect { l -> ui = ui.copy(connected = l == SerialWorker.Link.CONNECTED) }  
-                }  
+                LaunchedEffect(Unit) {    
+                    worker.link.collect { l ->    
+                        ui = if (l == SerialWorker.Link.CONNECTED) {    
+                            ui.copy(connected = true, statusText = "CONNECTED")    
+                        } else {    
+                            ui.copy(connected = false, lampOn = false,    
+                                    statusText = "DISCONNECTED", stInfo = "—",    
+                                    progValue = 0, txEcho = "")    
+                        }    
+                    }    
+                }    
   
                 PanelScreen(state = ui, onSend = { cmd -> worker.send(cmd) })  
             }  

@@ -31,7 +31,10 @@ object Protocol {
     )  
   
     val CW_WPM_PRESETS = listOf(12, 15, 18, 20, 25, 30, 35, 40)  
-  
+    
+    // RTTY-боды — стандартные скорости; 45.45 — классический бодо    
+    val RTTY_BAUD_PRESETS = listOf("45.45", "50", "75", "100", "110", "150", "300")
+
     // Подпись поля параметра по моде (PARAM_HINT в Python-версии)  
     val PARAM_HINT = mapOf("CW" to "WPM", "RTTY" to "бод", "RSID" to "код")  
   
@@ -62,9 +65,10 @@ object Protocol {
         )  
     }  
   
-    /** Собрать команду GTX: "GTX <MODE> <freq> [param] <text>". */  
-    fun buildGtx(mode: String, freqHz: Long, param: Int?, text: String): String {  
-        val p = if (param != null) " $param" else ""  
-        return "GTX $mode $freqHz$p $text"  
-    }
+    /** Собрать команду GTX: "GTX <MODE> <freq> [param] <text>".    
+     *  param — строка: WPM для CW, бод для RTTY (может быть "45.45"), код для RSID. */    
+    fun buildGtx(mode: String, freqHz: Long, param: String?, text: String): String {    
+        val p = if (!param.isNullOrEmpty()) " $param" else ""    
+        return "GTX $mode $freqHz$p $text"    
+    }  
 }  
