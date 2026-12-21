@@ -55,8 +55,9 @@ class MainActivity : ComponentActivity() {
         }  
     }  
   
-    private fun handleLine(ui: PanelState, line: String): PanelState {  
-        val st = Protocol.parseSt(line) ?: return ui.copy(log = (ui.log + line).takeLast(500))  
+    private fun handleLine(ui: PanelState, line: String): PanelState {    
+        if (line.contains("PONG")) return ui          // heartbeat — не в лог    
+        val st = Protocol.parseSt(line) ?: return ui.copy(log = (ui.log + line).takeLast(500))    
         return when {  
             // ключ: mode=KEY — только лампа и статус  
             st.mode == "KEY" -> if (st.state == 7) {  
@@ -73,9 +74,9 @@ class MainActivity : ComponentActivity() {
                 ui.copy(  
                     lampOn = st.state == 7,  
                     statusText = "$name mode=${st.mode} freq=${st.freq ?: "-"}",  
-                    stInfo = "${st.mode} ${st.freq ?: "-"} Гц",  
-                    progMax = st.symTotal?.toInt() ?: ui.progMax,  
-                    progValue = st.symIdx?.toInt() ?: ui.progValue,  
+                    stInfo = if (st.mode != null) "${st.mode} ${st.freq ?: "-"} Гц" else name,    
+                    progMax = st.symTotal ?: ui.progMax,    
+                    progValue = st.symIdx ?: ui.progValue,    
                     txEcho = when {    
                         st.state == 7 && !ui.lampOn -> ""          // новая посылка — чистое эхо    
                         st.ch != null -> ui.txEcho + st.ch    
