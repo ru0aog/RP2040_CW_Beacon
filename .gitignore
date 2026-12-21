@@ -8,4 +8,8 @@ build/
 dist/  
 *.spec  
 *.exe  
-__pycache__/  
+__pycache__/
+tools/android/.gradle/  
+tools/android/build/  
+tools/android/app/build/  
+tools/android/local.properties  

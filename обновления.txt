@@ -24,5 +24,15 @@ tools\build.bat
 python tools/beacon_panel.py
 
 
+adb devices 
+adb install app\build\outputs\apk\debug\app-debug.apk
+
+
+Сборка APK
+.\gradlew.bat assembleDebug  
+adb install -r app\build\outputs\apk\debug\app-debug.apk  
+
+
+
 сетка чистых узлов
 PDDSNODES 28300000 28500000
