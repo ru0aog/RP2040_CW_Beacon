@@ -48,7 +48,7 @@ static bool     s_divby4[3]  = {false, false, false};  // clk был в DIVBY4
 static uint8_t  s_clk_ctrl[3] = {0x0F, 0x0F, 0x0F};    // тень CLKx_CTRL  
   
 // Кэш предвычисленных multisynth-параметров для сетки тонов  
-#define SI_GRID_MAX 8  
+#define SI_GRID_MAX 33   // 8 тонов (JTTY) + 16/18/33 (MFSK-моды)
 static uint64_t s_grid_mHz[SI_GRID_MAX];  
 static uint8_t  s_grid_regs[SI_GRID_MAX][8];    
 static uint8_t  s_grid_n = 0;      

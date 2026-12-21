@@ -149,4 +149,12 @@ bool vfo_fallback() {
   }  
   diag_event(EV_VFO_NONE, 0);  
   return false;  
-}  
+}
+
+void vfo_set_narrowband(bool on) {
+  if (s_active == VFO_BACKEND_DDS) {
+    if (active_topology == DDS_TOPO_GPOUT)   vfo_dds_set_narrowband(on);
+    else if (active_topology == DDS_TOPO_PIO) vfo_pdds_set_narrowband(on);
+  }
+  // Si5351 — narrowband не нужен (дизера нет)
+}

@@ -104,6 +104,10 @@ void     vfo_dds_poll(void);
 
 void vfo_dds_release(void);   // gpout off + running=false, разгон сохраняется
 
+// Узкополосный режим (MFSK/RTTY): MASH-дизер выключен, только div_q8.
+// Аналог vfo_pdds_set_narrowband() для GPOUT-DDS.
+void vfo_dds_set_narrowband(bool on);
+
 /* Диагностика */      
 double   vfo_dds_carrier_hz(void);        
 bool     vfo_dds_running(void);      

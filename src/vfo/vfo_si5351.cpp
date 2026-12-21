@@ -24,7 +24,7 @@ extern uint8_t  device_SI[5];   // board_init: [0]=found [1]=wire [2]=sda [3]=sc
 // ----------------------------------------------------------------------------  
 static bool     s_initialized = false;  
 static bool     s_grid_ok     = false;  
-static uint64_t s_grid_mHz[8];  
+static uint64_t s_grid_mHz[33];   // 8 тонов (JTTY) + 16/18/33 (MFSK-моды)
 static uint8_t  s_ntones      = 0;  
 static uint64_t s_base_mHz    = 0;  
   
@@ -72,7 +72,7 @@ static bool si_init(void) {
   
 static bool si_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
                             bool /*allow_snap*/) {
-  if (!s_initialized || ntones > 8) return false;  
+  if (!s_initialized || ntones > 33) return false;  
   
   for (uint8_t i = 0; i < ntones; i++)  
     s_grid_mHz[i] = base_mHz + (uint64_t)i * step_mHz;  

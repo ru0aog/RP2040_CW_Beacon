@@ -252,8 +252,10 @@ static void st_tx_prepare() {
     beacon_set_state(ST_IDLE);      
     return;      
   }      
+  // Узкополосный режим для MFSK-мод: дизер выключен (чистый тон)
+  vfo_set_narrowband(md->narrowband);
   // «Последняя CW частота» для внешнего ключа при [KEY_FREQ]=0    
-  if (mode_id == MODE_CW) keyer_note_cw_freq(freq_hz);    
+  if (mode_id == MODE_CW) keyer_note_cw_freq(freq_hz);     
   
   // Сообщение грузим ДО поднятия ВЧ — отказ без эфира.  
   // Источник текста: g_tx_text (RTTYTX/CWTX) или шаблон [MSG] из TX.TXT.  
@@ -362,6 +364,7 @@ static void st_tx_stop() {
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
   vfo_key(false);
   led_tx(false);              // TX-индикатор в тишину — единая точка гашения
+  vfo_set_narrowband(false);  // вернуть штатный дизер
   vfo_dds_release();          // gpout off + running=false (no-op, если DDS не бежал)
   vfo_pdds_release();         // SM off + running=false (no-op, если PIO-DDS не бежал)
   vfo_pdds_clk_boost_exit();  // pll_sys -> 133 МГц, vsel -> default 

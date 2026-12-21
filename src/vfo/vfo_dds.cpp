@@ -78,10 +78,11 @@ static volatile uint32_t dds_target_div_q8 = 256;
 static volatile uint32_t dds_target_step   = 0;    // шаг MASH-1-1, 32 бит
 static volatile bool     dds_tone_changed  = false;
 static volatile bool     dds_dither_reset  = false;  // только при tune_raw
+static volatile bool     dds_narrowband_mode = false; // MFSK/RTTY: дизер выкл
 
 // Сетка тонов FSK: общий pll_out, у каждого тона свой div_q8 + step
 // Переключение — через dds_target_* без сброса накопителей (фаза непрерывна)
-#define DDS_MAX_TONES  32   // до 32 тонов MFSK
+#define DDS_MAX_TONES  33   // до 33 тонов MFSK (FSQ/IFKP — 33)
 static uint8_t  dds_ntones = 0;
 static uint32_t dds_tone_div_q8[DDS_MAX_TONES];
 static uint32_t dds_tone_step[DDS_MAX_TONES];
@@ -531,7 +532,8 @@ void __not_in_flash_func(vfo_dds_poll)(void) {
         if (__builtin_expect(dds_tone_changed, 0)) {      
             div_reg  = &clocks_hw->clk[dds_clk_idx].div;      
             l_div_q8 = dds_target_div_q8;      
-            l_step   = dds_target_step;      
+            // Узкополосный режим (MFSK/RTTY): дизер выключен — только div_q8
+            l_step   = dds_narrowband_mode ? 0u : dds_target_step;      
             if (dds_dither_reset) {          // только tune_raw    
                 l_acc1 = 0; l_acc2 = 0; l_carry2_prv = 0;    
                 dds_dither_reset = false;    
@@ -610,6 +612,10 @@ void vfo_dds_release(void) {
     gpio_set_dir(dds_pin, GPIO_IN);    
     gpio_pull_down(dds_pin);                            // Hi-Z + ноль    
     dds_running = false;      
+}
+
+void vfo_dds_set_narrowband(bool on) {
+    dds_narrowband_mode = on;
 }
 
 void vfo_dds_init_lite(void) {    

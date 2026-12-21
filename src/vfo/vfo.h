@@ -55,5 +55,9 @@ bool vfo_is_ready();
 // остановлен вызывающим через TX_ABORT.  
 bool vfo_fallback();  
 
-void vfo_si5351_set_deadline(uint64_t t_us);  // граница символа для Si5351  
+void vfo_si5351_set_deadline(uint64_t t_us);  // граница символа для Si5351
+
+// Узкополосный режим (MFSK/RTTY): дизер выключен.
+// Для DDS-бэкендов (GPOUT/PIO) — отключает MASH; для Si5351 — no-op.
+void vfo_set_narrowband(bool on);
 
