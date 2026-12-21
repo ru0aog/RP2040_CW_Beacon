@@ -37,10 +37,10 @@ fun PanelScreen(
     state: PanelState,  
     onSend: (String) -> Unit  
 ) {  
-    var freq by remember { mutableStateOf("") }  
-    var mode by remember { mutableStateOf("CW") }  
-    var param by remember { mutableStateOf("20") }  
-    var text by remember { mutableStateOf("") }  
+    var freq by remember { mutableStateOf("14065000") }    
+    var mode by remember { mutableStateOf("CW") }    
+    var param by remember { mutableStateOf("20") }    
+    var text by remember { mutableStateOf("RU0AOG") }    
     var modeExpanded by remember { mutableStateOf(false) }  
     var paramExpanded by remember { mutableStateOf(false) }  
   
@@ -133,10 +133,11 @@ fun PanelScreen(
   
         // --- кнопки ---  
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {  
-            Button(onClick = {  
-                val f = freq.toLongOrNull() ?: return@Button  
-                val p = if (paramEnabled) param.toIntOrNull() else null  
-            }) { Text("Передача") }  
+            Button(onClick = {    
+                val f = freq.toLongOrNull() ?: return@Button    
+                val p = if (paramEnabled) param.toIntOrNull() else null    
+                if (text.isNotBlank()) onSend(Protocol.buildGtx(mode, f, p, text.trim()))    
+            }) { Text("Передача") }    
             OutlinedButton(onClick = { onSend(Protocol.CMD_TXSTOP) }) { Text("Стоп") }  
         }  
   
