@@ -55,9 +55,13 @@ class MainActivity : ComponentActivity() {
         }  
     }  
   
-    private fun handleLine(ui: PanelState, line: String): PanelState {    
-        if (line.contains("PONG")) return ui          // heartbeat — не в лог    
-        val st = Protocol.parseSt(line) ?: return ui.copy(log = (ui.log + line).takeLast(500))    
+private fun handleLine(ui: PanelState, line: String): PanelState {
+    // Heartbeat: служебные строки не выводим в лог
+    if (line.trim() == "PONG") return ui
+    if (Regex(">>\\s*PING\\s*$").containsMatchIn(line)) return ui
+
+    val st = Protocol.parseSt(line)
+        ?: return ui.copy(log = (ui.log + line).takeLast(500)) 
         return when {  
             // ключ: mode=KEY — только лампа и статус  
             st.mode == "KEY" -> if (st.state == 7) {  

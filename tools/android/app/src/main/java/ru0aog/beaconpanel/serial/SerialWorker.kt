@@ -153,18 +153,18 @@ class SerialWorker(private val context: Context) {
   
     private fun startIo(p: UsbSerialPort) {  
         val listener = object : SerialInputOutputManager.Listener {  
-            override fun onNewData(data: ByteArray) {  
-                val s = String(data, Charsets.US_ASCII)  
-                synchronized(rxBuf) {  
-                    rxBuf.append(s)  
-                    var i: Int  
-                    while (rxBuf.indexOf('\n').also { i = it } >= 0) {  
-                        val line = rxBuf.substring(0, i).trimEnd('\r')  
-                        rxBuf.delete(0, i + 1)  
-                        dispatch(line)  
-                    }  
-                }  
-            }  
+            override fun onNewData(data: ByteArray) {
+                val s = String(data, Charsets.UTF_8)
+                synchronized(rxBuf) {
+                    rxBuf.append(s)
+                    var i: Int
+                    while (rxBuf.indexOf('\n').also { i = it } >= 0) {
+                        val line = rxBuf.substring(0, i).trimEnd('\r')
+                        rxBuf.delete(0, i + 1)
+                        dispatch(line)
+                    }
+                }
+            }
             override fun onRunError(e: Exception) {  
                 Log.w(TAG, "io error: ${e.message}")  
                 link.value = Link.DISCONNECTED  
@@ -178,14 +178,25 @@ class SerialWorker(private val context: Context) {
     private fun dispatch(line: String) {
         if (line.isEmpty()) return
 
-        when (line.trim().uppercase()) {
-            "PING" -> return
+        val normalized = line.trim().uppercase()
 
-            "PONG" -> {
-                pongs.tryEmit(Unit)
-                return
-            }
+        // Ответ на heartbeat — только событие для индикатора.
+        if (normalized == "PONG") {
+            pongs.tryEmit(Unit)
+            return
         }
+
+        // Эхо PING от платы.
+        // Поддерживает форматы:
+        // >>PING
+        // 00:00:11>>PING
+        // 00:00:11 >> PING
+        if (normalized.substringAfterLast(">>", "").trim() == "PING") {
+            return
+        }
+
+        // Дополнительная защита для строки без префикса.
+        if (normalized == "PING") return
 
         lines.tryEmit(line)
     }
