@@ -279,7 +279,10 @@ void scheduler_print() {
     const char* mn = (t->mode == MODE_JTTY) ? "JTTY" :  
                      (t->mode == MODE_RTTY) ? "RTTY" :  
                      (t->mode == MODE_RSID) ? "RSID" :  
-                     (t->mode == MODE_CW)   ? "CW"   : "?";
+                     (t->mode == MODE_CW)   ? "CW"   :
+                     (t->mode == MODE_HELL) ? "HELL" :
+                     (t->mode == MODE_WHELL)? "WHELL":
+                     (t->mode == MODE_AX25) ? "AX25" : "?";
     if (t->interval_sec)    
       Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "      
                     "int=S%lus freq=%lu Hz param=%u\n",      

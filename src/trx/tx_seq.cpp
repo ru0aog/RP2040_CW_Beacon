@@ -14,6 +14,8 @@
 #include "../modes/rsid.h"
 #include "../modes/hell.h"         // hell_load_message — Feld Hell
 #include "../modes/whell.h"        // whell_load_message — waterfall text
+#include "../modes/ax25.h"         // ax25_load_message, ax25_prepare_frequencies
+#include "../storage/config_parser.h"  // hw_cfg.ax25_invert
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
 
 // ----------------------------------------------------------------------------  
@@ -74,10 +76,10 @@ uint32_t tx_seq_freq_hz(void) { return s_freq_hz; }
 const char* tx_seq_mode_name(void) {    
   // ModeDesc не хранит имя — таблица по ModeId (порядок = enum в mode_iface.h)    
   static const char* kNames[MODE_COUNT] = {    
-    "JTTY", "RTTY", "RSID", "CW", "SEQ", "HELL", "WHELL"    
+    "JTTY", "RTTY", "RSID", "CW", "SEQ", "HELL", "WHELL", "AX25"    
   };    
   return (s_text_mode < MODE_COUNT) ? kNames[s_text_mode] : "?";    
-}    
+}
   
 // ----------------------------------------------------------------------------  
 // Код RSID по умолчанию для моды задачи.  
@@ -89,10 +91,11 @@ static uint8_t rsid_code_for_mode(uint8_t mode_id) {
     case MODE_RTTY: return RSID_RTTY_45;   // 39  
     case MODE_CW:   return RSID_CW;        // 26
     case MODE_HELL: return RSID_FELD_HELL; // 104
+    case MODE_AX25: return 70;              // RSID_AX25 (fldigi rsid_defs)
     // case MODE_JTTY:  return <код JTTY>;  
     default:        return 0;  
   }  
-}  
+}
   
 // ----------------------------------------------------------------------------  
 // Парсер  
@@ -264,6 +267,7 @@ static bool seg_begin(uint8_t i) {
         case MODE_JTTY: ok = jtty_load_message(buf);        break;
         case MODE_HELL: ok = hell_load_message(buf);        break;
         case MODE_WHELL: ok = whell_load_message(buf);      break;
+        case MODE_AX25: ok = ax25_load_message(buf);        break;
         default: break;    
       }
       if (!ok) {  
@@ -272,6 +276,13 @@ static bool seg_begin(uint8_t i) {
         return false;  
       }  
       s_sub = mode_by_id(s_text_mode);  
+      // AX.25: сетка из 2 тонов с разносом 200 Гц вокруг центральной частоты.
+      // Готовим через ax25_prepare_frequencies (mark = freq-100, space = freq+100),
+      // а не через vfo_prepare_grid с d->step_mHz — иначе тон 0 встанет на freq,
+      // а не на mark.
+      if (s_text_mode == MODE_AX25) {
+        ax25_prepare_frequencies(s_freq_hz, hw_cfg.ax25_invert);
+      }
       break;  
     }  
   
@@ -284,7 +295,7 @@ static bool seg_begin(uint8_t i) {
       if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + d->base_offset_mHz,    
                             d->step_mHz, d->ntones, false)) return false;    
       s_sub = m;    
-      s_sub->start(time_us_64());  
+      s_sub->start(time_us_64());    
       led_tx(true);                    // RSID-маркер — несущая есть  
       return true;    
     }
@@ -303,9 +314,13 @@ static bool seg_begin(uint8_t i) {
       // точно на марке — snap утащил бы её с марка (наблюдалось -245 Гц).    
       // Для CW (и прочих OOK с car_off == 0) snap разрешён: несущая    
       // притягивается к тому же чистому узлу, что и текст, — тоны совпадают.    
-      if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + car_off, 0, 1,    
-                            car_off == 0))    
-        return false;  
+      // AX.25: сетка из 2 тонов уже подготовлена ax25_prepare_frequencies();
+      // vfo_prepare_grid(1 тон) её разрушит. Несущая = mark-тон, ключ уже поднят.
+      if (s_text_mode != MODE_AX25) {
+        if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + car_off, 0, 1,    
+                              car_off == 0))    
+          return false;
+      }
       s_seg_end_us = (int64_t)time_us_64() + (int64_t)sg->arg * 1000000LL;  
       led_tx(true);                    // несущая есть    
       return true;  
@@ -320,14 +335,18 @@ static bool seg_begin(uint8_t i) {
   }  
   
   if (!s_sub) return false;  
-  
+
   // Пересборка grid под дескриптор под-моды  
   const ModeDesc* d = s_sub->desc();  
-  if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + d->base_offset_mHz,  
-                      d->step_mHz, d->ntones)) {
-    Serial.println("[SEQ] vfo_prepare_grid failed");  
-    return false;  
-  }  
+  // AX.25: сетка уже подготовлена ax25_prepare_frequencies() в SEG_TEXT —
+  // vfo_prepare_grid с d->step_mHz поставил бы тон 0 на freq_hz, а не на mark.
+  if (s_text_mode != MODE_AX25) {
+    if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + d->base_offset_mHz,  
+                        d->step_mHz, d->ntones)) {
+      Serial.println("[SEQ] vfo_prepare_grid failed");  
+      return false;  
+    }
+  }
   s_sub->start(time_us_64());  
   return true;  
 }  

@@ -52,7 +52,12 @@ struct HwConfig {
   uint16_t key_tone_hz;       // тон самоконтроля, Гц        [KEY_TONE_HZ]    
   uint16_t key_wd_s;          // сторож нажатия, с           [KEY_WD_S]    
   uint32_t key_freq_hz;       // частота работы ключом, Гц   [KEY_FREQ]    
-                              // 0 = последняя CW-частота расписания    
+                              // 0 = последняя CW-частота расписания
+
+  // AX.25 / APRS
+  String  ax25_dest_call;     // позывной назначения [AX25_DEST_CALL] (по умолч. "APRS")
+  uint8_t ax25_dest_ssid;     // SSID назначения 0..15 [AX25_DEST_SSID]
+  bool    ax25_invert;        // инверсия mark/space [AX25_INVERT]
 };  
   
 // ----------------------------------------------------------------------------  

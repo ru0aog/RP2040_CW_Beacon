@@ -115,6 +115,9 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->key_tone_hz    = DEF_KEY_TONE_HZ;  
   hw->key_wd_s       = DEF_KEY_WD_S;    
   hw->key_freq_hz    = DEF_KEY_FREQ_HZ;    
+  hw->ax25_dest_call = DEF_AX25_DEST_CALL;
+  hw->ax25_dest_ssid = DEF_AX25_DEST_SSID;
+  hw->ax25_invert    = (DEF_AX25_INVERT != 0);
 
   tx->callsign     = "NOCALL";    
   tx->qth          = "XX00XX";    
@@ -215,8 +218,17 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
       (hw->pin_key_dit < 0 || hw->pin_key_dah < 0)) {    
     Serial.println(F("[CFG] режим требует обеих педалей (DIT+DAH) — ключ отключён"));    
     hw->key_mode = 0;    
-  }    
+  } 
 
+  // --- AX.25 / APRS ---
+  if (find_tag(t, len, "AX25_DEST_CALL", &s)) {
+    s.toUpperCase();
+    if (s.length() > 6) s = s.substring(0, 6);   // AX.25 callsign — до 6 символов
+    hw->ax25_dest_call = s;
+  }
+  if (find_tag(t, len, "AX25_DEST_SSID", &s))
+    hw->ax25_dest_ssid = (uint8_t)constrain(s.toInt(), 0, 15);
+  if (find_tag(t, len, "AX25_INVERT", &s)) hw->ax25_invert = (s.toInt() != 0);
   // Страховка: поля, читаемые солвером PDDS, всегда в валидном диапазоне —  
   // даже если hw пришёл с мусором (бинарный restore, пропущенный cfg_defaults).  
   hw->pdds_snap_range_hz = (uint16_t)constrain((int)hw->pdds_snap_range_hz, 0, 5000);  
@@ -227,8 +239,9 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
 // ----------------------------------------------------------------------------  
 // Парсер TX.TXT  
 // Формат задачи: [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ,ЧАСТОТА[,ПАРАМ[,БОД[,РАЗНОС]]]      
-//   МОДА      — CW | JTTY | RTTY | RSID | HELL
-//   ПАРАМ     — опционально: CW — WPM; RSID — код моды (напр. 39 = RTTY-45)      
+//   МОДА      — CW | JTTY | RTTY | RSID | HELL | WHELL | AX25
+//   ПАРАМ     — опционально: CW — WPM; RSID — код моды (напр. 39 = RTTY-45);
+//               AX25 — не используется
 //   БОД       — только RTTY: скорость в бодах (45, 45.45, 50); 0/пропуск = 45.45  
 //   РАЗНОС    — только RTTY: Гц со знаком; <0 = инверсия; 0/пропуск = 170
 //   ДНИ       — 1,3,5 или DAILY  
@@ -270,6 +283,7 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     else if (f[0].equalsIgnoreCase("RSID")) it->mode = MODE_RSID;
     else if (f[0].equalsIgnoreCase("HELL")) it->mode = MODE_HELL;
     else if (f[0].equalsIgnoreCase("WHELL")) it->mode = MODE_WHELL;
+    else if (f[0].equalsIgnoreCase("AX25"))  it->mode = MODE_AX25;
     else continue;
       
     it->active = true;   // только после успешного разбора моды
@@ -373,6 +387,13 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[KEY_TONE_HZ]=700\r\n"  
     "[KEY_WD_S]=60\r\n"  
     "[KEY_FREQ]=14065000\r\n"  
+    ";--- AX.25 / APRS ---\r\n"
+    ";[AX25_DEST_CALL] — позывной назначения (по умолч. APRS)\r\n"
+    ";[AX25_DEST_SSID] — SSID назначения 0..15\r\n"
+    ";[AX25_INVERT] — инверсия mark/space (0/1)\r\n"
+    "[AX25_DEST_CALL]=APRS\r\n"
+    "[AX25_DEST_SSID]=0\r\n"
+    "[AX25_INVERT]=0\r\n"
   );
 }  
   
@@ -380,7 +401,7 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
   *out_len = put_str(buf,    
     "; Расписание передач\r\n"    
     "; [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ,ЧАСТОТА_ГЦ[,ПАРАМ]\r\n"        
-    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | HELL | WHELL | OFF\r\n"
+    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | HELL | WHELL | AX25 | OFF\r\n"
     "; ИНТЕРВАЛ: минуты — сетка от СТАРТ (ленивый маяк);\r\n"  
     ";           Sxx — пауза xx сек от конца предыдущей TX (активный маяк)\r\n"  
     "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"    
@@ -414,7 +435,7 @@ void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {
     "SHEM.GIF — схема подключения\r\n"      
     "\r\n"      
     "Моды: CW (5-40 WPM), RTTY 45.45 бод/170 Гц, JTTY,\r\n"  
-    "HELL (Feld Hell 122.5 бод, только латиница).\r\n"
+    "HELL (Feld Hell 122.5 бод, только латиница), AX25 (APRS, 300 бод).\r\n"
     "Кириллица UTF-8 поддерживается в CW/RTTY/JTTY.\r\n"
     "Макросы [MSG]: {CALL} {LOC} {FREQ} {MODE} {WPM} {SEQ}\r\n"  
     "{TIME} {DATE} {UP} {TEMP}; секвенсор: {CAR=с}\r\n"  
