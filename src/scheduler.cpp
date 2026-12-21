@@ -286,7 +286,11 @@ void scheduler_print() {
                      (t->mode == MODE_OLIVIA) ? "OLIVIA" :
                      (t->mode == MODE_CONTESTIA) ? "CONTESTIA" :
                      (t->mode == MODE_MFSK16) ? "MFSK16" :
-                     (t->mode == MODE_THOR) ? "THOR" : "?";
+                     (t->mode == MODE_THOR) ? "THOR" :
+                     (t->mode == MODE_THOR8) ? "THOR8" :
+                     (t->mode == MODE_DOMINOEX) ? "DOMINOEX" :
+                     (t->mode == MODE_FSQ) ? "FSQ" :
+                     (t->mode == MODE_IFKP) ? "IFKP" : "?";
     if (t->interval_sec)    
       Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "      
                     "int=S%lus freq=%lu Hz param=%u\n",      

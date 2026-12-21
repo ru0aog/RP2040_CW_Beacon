@@ -19,6 +19,9 @@
 #include "../modes/contestia.h"
 #include "../modes/mfsk16.h"
 #include "../modes/thor.h"
+#include "../modes/dominoex.h"
+#include "../modes/fsq.h"
+#include "../modes/ifkp.h"
 #include "../storage/config_parser.h"  // hw_cfg.ax25_invert
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
 
@@ -81,7 +84,8 @@ const char* tx_seq_mode_name(void) {
   // ModeDesc не хранит имя — таблица по ModeId (порядок = enum в mode_iface.h)    
   static const char* kNames[MODE_COUNT] = {    
     "JTTY", "RTTY", "RSID", "CW", "SEQ", "HELL", "WHELL", "AX25",
-    "OLIVIA", "CONTESTIA", "MFSK16", "THOR"
+    "OLIVIA", "CONTESTIA", "MFSK16", "THOR",
+    "DOMINOEX", "FSQ", "IFKP", "THOR8"
   };
   return (s_text_mode < MODE_COUNT) ? kNames[s_text_mode] : "?";    
 }
@@ -91,7 +95,7 @@ const char* tx_seq_mode_name(void) {
 // Таблица fldigi: RTTY45=39, RTTY50=37. CW/JTTY — сверить с референсом,  
 // пока 0 = «нет кода» → ошибка парсинга для {RSID} без номера.  
 // ----------------------------------------------------------------------------  
-static uint8_t rsid_code_for_mode(uint8_t mode_id) {  
+static uint16_t rsid_code_for_mode(uint8_t mode_id) {  
   switch (mode_id) {  
     case MODE_RTTY: return RSID_RTTY_45;   // 39  
     case MODE_CW:   return RSID_CW;        // 26
@@ -101,6 +105,10 @@ static uint8_t rsid_code_for_mode(uint8_t mode_id) {
     case MODE_CONTESTIA:return 49;          // RSID_CODE_CONTESTIA_8_250
     case MODE_MFSK16:   return 57;          // MFSK16_RSID_CODE
     case MODE_THOR:     return 143;         // THOR11_RSID_CODE
+    case MODE_THOR8:    return 86;          // THOR8_RSID_CODE (если есть в fldigi; иначе 0)
+    case MODE_DOMINOEX: return 86;          // DOMINOEX_8_RSID_CODE
+    case MODE_FSQ:      return 114;         // FSQ_RSID_CODE
+    case MODE_IFKP:     return 1171;        // RSID_IFKP (второй набор — ESCAPE)
     // case MODE_JTTY:  return <код JTTY>;  
     default:        return 0;  
   }  
@@ -162,7 +170,7 @@ static uint16_t seq_encode(const char* msg, uint8_t* /*tones*/, uint16_t /*cap*/
       if ((nl = mac_name(p + 1, "RSID")) &&  
           mac_arg(p + 1 + nl, false, &val, &end)) {  
         // {RSID} → код по моде задачи; {RSID=N} → явный; fallback — param задачи  
-        long code = (val >= 0) ? val : rsid_code_for_mode(s_text_mode);    
+        long code = (val >= 0) ? val : (long)rsid_code_for_mode(s_text_mode);    
         // s_param НЕ используем: у CW-задач param = WPM, уйдёт как код RSID     
         if (code <= 0 || code > 0x0FFF) {    // RSID-код — 12 бит  
           if (Serial)    
@@ -281,6 +289,10 @@ static bool seg_begin(uint8_t i) {
         case MODE_CONTESTIA:ok = contestia_load_message(buf);break;
         case MODE_MFSK16:   ok = mfsk16_load_message(buf);   break;
         case MODE_THOR:     ok = thor_load_message(buf);     break;
+        case MODE_THOR8:    ok = thor8_load_message(buf);    break;
+        case MODE_DOMINOEX: ok = dominoex_load_message(buf); break;
+        case MODE_FSQ:      ok = fsq_load_message(buf);      break;
+        case MODE_IFKP:     ok = ifkp_load_message(buf);     break;
         default: break;    
       }
       if (!ok) {  

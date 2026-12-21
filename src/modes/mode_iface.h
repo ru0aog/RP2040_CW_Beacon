@@ -24,6 +24,10 @@ enum ModeId : uint8_t {
   MODE_CONTESTIA,   // Contestia 8/250
   MODE_MFSK16,      // MFSK16
   MODE_THOR,        // THOR 11
+  MODE_THOR8,       // THOR 8
+  MODE_DOMINOEX,    // DominoEX 8
+  MODE_FSQ,         // FSQ-4.5
+  MODE_IFKP,        // IFKP
   MODE_COUNT
 };
   
@@ -79,6 +83,10 @@ const Mode* mode_olivia(void);   // Olivia 8/250 (modes/olivia.cpp)
 const Mode* mode_contestia(void);// Contestia 8/250 (modes/contestia.cpp)
 const Mode* mode_mfsk16(void);   // MFSK16 (modes/mfsk16.cpp)
 const Mode* mode_thor(void);     // THOR 11 (modes/thor.cpp)
+const Mode* mode_thor8(void);    // THOR 8 (modes/thor.cpp)
+const Mode* mode_dominoex(void); // DominoEX 8 (modes/dominoex.cpp)
+const Mode* mode_fsq(void);      // FSQ-4.5 (modes/fsq.cpp)
+const Mode* mode_ifkp(void);     // IFKP (modes/ifkp.cpp)
   
 // Доступ к мода по id (для scheduler: task->mode)  
 const Mode* mode_by_id(uint8_t id);  

@@ -60,7 +60,9 @@ static void tpl_emit(TplW* w, uint8_t mid, const TxTplCtx* ctx) {
     case M_MODE: {    
       const Mode* m = mode_by_id(ctx->mode_id);    
       // имён у Mode нет — короткие литералы по id (порядок = enum ModeId)    
-      static const char* const mn[] = {"JTTY","RTTY","RSID","CW","SEQ","HELL","WHELL"};
+      static const char* const mn[] = {"JTTY","RTTY","RSID","CW","SEQ","HELL","WHELL",
+                                       "AX25","OLIVIA","CONTESTIA","MFSK16","THOR",
+                                       "DOMINOEX","FSQ","IFKP","THOR8"};
       tw_puts(w, (ctx->mode_id < MODE_COUNT) ? mn[ctx->mode_id] : "?");    
       (void)m;    
       break;    
