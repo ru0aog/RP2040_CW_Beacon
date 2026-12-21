@@ -30,7 +30,7 @@ static const ModeDesc s_desc = {
   .ntones          = CONTESTIA_TONES,
   .step_mHz        = CONTESTIA_STEP_MHZ,
   .symbol_us       = CONTESTIA_SYMBOL_US,
-  .narrowband      = true,
+  .narrowband      = false,         // MASH нужен: step даёт разнос тонов
   .max_msg_len     = CONTESTIA_MAX_MSG,
   .base_offset_mHz = -109375,
 };

@@ -34,7 +34,7 @@ static const ModeDesc s_desc = {
   .ntones          = OLIVIA_TONES,
   .step_mHz        = OLIVIA_STEP_MHZ,
   .symbol_us       = OLIVIA_SYMBOL_US,
-  .narrowband      = true,
+  .narrowband      = false,         // MASH нужен: step даёт разнос тонов
   .max_msg_len     = OLIVIA_MAX_MSG,
   .base_offset_mHz = -109375,       // -3.5 * 31.25 Гц — центр полосы
 };

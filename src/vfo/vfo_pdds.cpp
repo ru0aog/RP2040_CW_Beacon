@@ -59,7 +59,7 @@ struct PddsMetricBreakdown {
 // Прототипы  
 // ----------------------------------------------------------------------------  
 static void __not_in_flash_func(pdds_detach_peripheral_clock)(void);  
-static void __not_in_flash_func(pdds_set_clk_sys)(const PddsPllConfig& cfg, uint32_t vsel);  
+static bool __not_in_flash_func(pdds_set_clk_sys)(const PddsPllConfig& cfg, uint32_t vsel);
 static PddsToneParams pdds_calc_params_mhz(uint64_t clk_sys_hz, uint64_t mhz_target);  
 static uint64_t pdds_pll_metric_verbose(uint64_t clk_sys_hz, uint64_t target_mhz,  
                                         PddsMetricBreakdown *b, PddsToneParams *out);  
@@ -88,6 +88,7 @@ PddsToneParams __attribute__((section(".time_critical.pdds_tones")))
     pdds_tones[PDDS_TONES_COUNT];  
   
 static uint8_t          pdds_active_tone = PDDS_TONE_NONE;  
+static uint8_t          pdds_active_pin  = 255;   // 255 = не сконфигурирован
 static volatile bool    pdds_tone_changed = false;  
 static volatile bool    pdds_dither_reset_pending = false;  
   
@@ -147,8 +148,8 @@ static void __not_in_flash_func(pdds_detach_peripheral_clock)(void) {
 // Перестройка pll_sys + vreg (двухранговый сдвиг, BAUDR-fix, LOCK-мониторинг,  
 // самопроверка с ре-секвенсом — как в референсе)  
 // ----------------------------------------------------------------------------  
-static void __not_in_flash_func(pdds_set_clk_sys)(const PddsPllConfig& cfg_in,  
-                                                uint32_t vsel) {  
+static bool __not_in_flash_func(pdds_set_clk_sys)(const PddsPllConfig& cfg_in,  
+                                                  uint32_t vsel) {  
     PddsPllConfig cfg = cfg_in;  
     if (cfg.refdiv == 0) cfg.refdiv = 1;  
     if (cfg.p1 < 2) cfg = pdds_pll_nominal;  
@@ -178,10 +179,22 @@ static void __not_in_flash_func(pdds_set_clk_sys)(const PddsPllConfig& cfg_in,
     uint32_t vco_nominal_hz = (uint32_t)(ref_hz * (uint64_t)cfg.fbdiv);  
   
     pll_init(pll_sys, cfg.refdiv, vco_nominal_hz, cfg.p1, cfg.p2);  
-  
     uint32_t timeout = 20000;  
-    while (!(pll_sys_hw->cs & PLL_CS_LOCK_BITS) && --timeout)  
-        tight_loop_contents();  
+    while (!(pll_sys_hw->cs & PLL_CS_LOCK_BITS) && --timeout) {
+        tight_loop_contents();
+        if ((timeout & 0x3FF) == 0) watchdog_update();   // кормить WD каждые ~1024 итерации
+    }
+    if (timeout == 0) {
+        // PLL не захватил LOCK — не переключаем clk_sys на PLL_SYS
+        // (остаёмся на XOSC, возвращаем номинал)
+        clock_configure(clk_sys,
+            CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLKSRC_CLK_SYS_AUX,
+            CLOCKS_CLK_SYS_CTRL_AUXSRC_VALUE_XOSC_CLKSRC,
+            xosc, xosc);
+        pdds_current_clk_sys_hz = xosc;   // реально на XOSC, не номинал
+        restore_interrupts(ints_status);
+        return false;
+    }
   
     const uint32_t FLASH_SAFE_MAX_HZ = 48000000u;  
     uint32_t ssi_baud = (target_clk_hz + FLASH_SAFE_MAX_HZ - 1) / FLASH_SAFE_MAX_HZ;  
@@ -218,13 +231,26 @@ static void __not_in_flash_func(pdds_set_clk_sys)(const PddsPllConfig& cfg_in,
             xosc, xosc);  
         pll_init(pll_sys, cfg.refdiv, vco_nominal_hz, cfg.p1, cfg.p2);  
         timeout = 20000;  
-        while (!(pll_sys_hw->cs & PLL_CS_LOCK_BITS) && --timeout)  
-            tight_loop_contents();  
+        while (!(pll_sys_hw->cs & PLL_CS_LOCK_BITS) && --timeout) {
+            tight_loop_contents();
+            if ((timeout & 0x3FF) == 0) watchdog_update();   // кормить WD
+        }
+        if (timeout == 0) {
+            // PLL не захватил LOCK — остаёмся на XOSC
+            clock_configure(clk_sys,
+                CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLKSRC_CLK_SYS_AUX,
+                CLOCKS_CLK_SYS_CTRL_AUXSRC_VALUE_XOSC_CLKSRC,
+                xosc, xosc);
+            restore_interrupts(ints2);
+            pdds_current_clk_sys_hz = pdds_pll_nominal.clk_sys_hz;
+            return false;
+        }
         clock_configure(clk_sys,  
             CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLKSRC_CLK_SYS_AUX,  
             CLOCKS_CLK_SYS_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS,  
             target_clk_hz, target_clk_hz);  
         restore_interrupts(ints2);  
+        wd_report(WD_CH_MAIN_LOOP);   // кормить WD после каждой попытки
     }  
   
     if (!locked_ok) {  
@@ -240,15 +266,21 @@ static void __not_in_flash_func(pdds_set_clk_sys)(const PddsPllConfig& cfg_in,
         timeout = 20000;  
         while (!(pll_sys_hw->cs & PLL_CS_LOCK_BITS) && --timeout)  
             tight_loop_contents();  
+        if (timeout == 0) {
+            // Даже номинал не захватил LOCK — остаёмся на XOSC
+            clock_configure(clk_sys,
+                CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLKSRC_CLK_SYS_AUX,
+                CLOCKS_CLK_SYS_CTRL_AUXSRC_VALUE_XOSC_CLKSRC,
+                xosc, xosc);
+            pdds_current_clk_sys_hz = pdds_pll_nominal.clk_sys_hz;
+            return false;
+        }
         clock_configure(clk_sys,  
             CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLKSRC_CLK_SYS_AUX,  
             CLOCKS_CLK_SYS_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS,  
             pdds_pll_nominal.clk_sys_hz, pdds_pll_nominal.clk_sys_hz);  
-        clock_configure(clk_peri, 0,  
-            CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB,  
-            48000000u, 48000000u);  
-        pdds_current_clk_sys_hz = pdds_pll_nominal.clk_sys_hz;  
-        return;  
+        pdds_current_clk_sys_hz = pdds_pll_nominal.clk_sys_hz;
+        return false;  
     }  
   
     if (!is_overclocking) {  
@@ -261,14 +293,15 @@ static void __not_in_flash_func(pdds_set_clk_sys)(const PddsPllConfig& cfg_in,
         CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB,  
         48000000u, 48000000u);  
   
-    pdds_current_clk_sys_hz = cfg.clk_sys_hz;  
-}  
+    pdds_current_clk_sys_hz = cfg.clk_sys_hz;
+    return true;
+}
   
 // ----------------------------------------------------------------------------  
 // Тело дизера — из loop1() на Core 1. MASH-1-1 + RPDF + TPDF.  
 // ----------------------------------------------------------------------------  
 void __not_in_flash_func(vfo_pdds_poll)(void) {  
-    static int32_t  l_step  = 0;  
+    static uint32_t l_step  = 0;  
     static int32_t  l_int   = 8;  
     static int32_t  l_frac  = 0;  
     static uint32_t l_dmask = 0;  
@@ -292,7 +325,7 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
     // до 64 мкс — декодер терял синхронизацию по битам.    
     if (__builtin_expect(pdds_tone_changed && pdds_spin_lock != nullptr, 0)) {    
         uint32_t save = spin_lock_blocking(pdds_spin_lock);    
-        l_step  = (int32_t)pdds_step;    
+        l_step  = pdds_step;    
         l_int   = (int32_t)pdds_target_pio_int;    
         l_frac  = (int32_t)pdds_target_pio_frac;    
         l_dmask = pdds_frac_dither_mask;    
@@ -327,16 +360,16 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
     loc_rand_state ^= loc_rand_state << 5;  
   
     int32_t r_bits = (int32_t)(loc_rand_state & 0x0Fu);  
-    int32_t step = l_step + ((r_bits << 1) - 15);  
+    uint32_t step = l_step + (uint32_t)((r_bits << 1) - 15);  
   
     int32_t total_correction = 0;  
   
     if (l_dmask == 0u) {  
         uint32_t old_acc = loc_acc1;  
-        loc_acc1 += (uint32_t)step;  
+        loc_acc1 += step;  
         total_correction = (loc_acc1 < old_acc);  
     } else {  
-        uint32_t carry1 = __builtin_add_overflow(loc_acc1, (uint32_t)step,  
+        uint32_t carry1 = __builtin_add_overflow(loc_acc1, step,  
                                                  &loc_acc1) ? 1u : 0u;  
         uint32_t carry2 = __builtin_add_overflow(loc_acc2, loc_acc1,  
                                                  &loc_acc2) ? 1u : 0u;  
@@ -422,18 +455,20 @@ static PddsToneParams pdds_calc_params_mhz(uint64_t clk_sys_hz,
     params.pio_frac = frac8;  
     params.target_freq_chz = (uint32_t)(mhz_target / 10ULL);  
   
-    if (params.pio_int < 2) {  
-        params.pio_int  = 2;  
-        params.pio_frac = 0;  
-    }  
-  
-    uint64_t clk_sys_rem   = ((clk_sys_hz * 256ULL) * 1000ULL) % vfo_denom;  
-    uint64_t intermediate  = (clk_sys_rem << 16) / vfo_denom;  
-    uint64_t remainder_low = (clk_sys_rem << 16) % vfo_denom;  
-    params.dds_step = (uint32_t)((intermediate << 16) +  
-                               ((remainder_low << 16) / vfo_denom));  
-  
-    if (params.dds_step != 0) params.dds_step |= 1u;  
+    // НЕ маскируем pio_int<2 — возвращаем невалидные параметры,
+    // солвер отбросит кандидата (test.pio_int < 2 → continue).
+    // Принудительное pio_int=2 искажало частоту.
+    if (params.pio_int >= 2) {
+        uint64_t clk_sys_rem   = ((clk_sys_hz * 256ULL) * 1000ULL) % vfo_denom;
+        uint64_t intermediate  = (clk_sys_rem << 16) / vfo_denom;
+        uint64_t remainder_low = (clk_sys_rem << 16) % vfo_denom;
+        params.dds_step = (uint32_t)((intermediate << 16) +
+                                   ((remainder_low << 16) / vfo_denom));
+        if (params.dds_step != 0) params.dds_step |= 1u;
+    } else {
+        params.pio_frac = 0;
+        params.dds_step = 0;
+    }
   
     return params;  
 }  
@@ -793,14 +828,24 @@ bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz,
                    bool allow_clean_snap) { 
     pdds_inited = false;  
     bool parked = core_sync_park_core1(0);  
+    if (!parked) {
+        Serial.println(F("[PDDS] init: Core 1 не припаркован — abort"));
+        pdds_running = false;
+        pdds_active_tone = PDDS_TONE_NONE;
+        return false;
+    }
   
     uint8_t pin = (uint8_t)hw_cfg.pin_freq_out;  
   
     if (pdds_sm >= 0) {  
         pio_sm_set_enabled(pdds_pio, pdds_sm, false);  
-        pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm, pin, 1, false);
-        gpio_pull_down(pin);
-    }  
+        // Освободить СТАРЫЙ пин (если был), а не текущий hw_cfg
+        if (pdds_active_pin < 30) {
+            pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm, pdds_active_pin, 1, false);
+            gpio_pull_down(pdds_active_pin);
+        }
+    }
+    pdds_active_pin = pin;   // запомнить новый
   
     pdds_active_tone = PDDS_TONE_NONE;  
     pdds_xorshift_state = PDDS_RAND_SEED_INIT + time_us_32();  
@@ -822,18 +867,15 @@ bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz,
     }  
   
     if (target_pll.clk_sys_hz != pdds_current_clk_sys_hz) {    
-        pdds_set_clk_sys(target_pll, selected_vsel);    
-        // Fallback внутри set_clk_sys молча возвращает номинал —    
-        // проверяем, что clk_sys реально на цели, иначе таблица    
-        // тонов строится под чужой clk и сигнал уезжает/размазывается.    
-        if (pdds_current_clk_sys_hz != target_pll.clk_sys_hz) {    
+        bool clk_ok = pdds_set_clk_sys(target_pll, selected_vsel);
+        if (!clk_ok || pdds_current_clk_sys_hz != target_pll.clk_sys_hz) {    
             Serial.printf("[PDDS] clk_sys mismatch: want=%llu got=%llu — init fail\n",    
                           (unsigned long long)target_pll.clk_sys_hz,    
                           (unsigned long long)pdds_current_clk_sys_hz);    
             if (parked) core_sync_unpark_core1();    
             return false;    
         }    
-    }    
+    }
     pdds_clk_boosted = (target_pll.clk_sys_hz != pdds_pll_nominal.clk_sys_hz);  
   
     if (!pdds_pio_loaded) {    
@@ -929,7 +971,8 @@ void __not_in_flash_func(vfo_pdds_dither_reset)(void) {
   
 void __not_in_flash_func(vfo_pdds_operation_set)(bool key_down) {    
     if (pdds_sm < 0) { pdds_running = false; return; }    
-    uint8_t pin = (uint8_t)hw_cfg.pin_freq_out;  
+    uint8_t pin = pdds_active_pin;
+    if (pin >= 30) { pdds_running = false; return; }
     if (key_down) {  
         gpio_disable_pulls(pin);
     }  
@@ -944,6 +987,25 @@ void vfo_pdds_set_narrowband(bool on) {
     if (pdds_spin_lock == nullptr) { pdds_narrowband_mode = on ? 1u : 0u; return; }  
     uint32_t save = spin_lock_blocking(pdds_spin_lock);  
     pdds_narrowband_mode = on ? 1u : 0u;  
+    // Пересчитать dmask для активного тона — иначе narrowband не применится
+    // до следующей смены тона (vfo_pdds_set_tone_instant).
+    if (pdds_active_tone < PDDS_TONES_COUNT) {
+        uint32_t pi = pdds_tones[pdds_active_tone].pio_int;
+        uint32_t pf = pdds_tones[pdds_active_tone].pio_frac;
+        uint32_t ps = pdds_tones[pdds_active_tone].dds_step;
+        if (pdds_narrowband_mode || ps == 0u) {
+            pdds_frac_dither_mask = 0x00u;
+        } else if (pf == 0u) {
+            pdds_frac_dither_mask = 0x00u;
+        } else if (pi >= 38) {
+            pdds_frac_dither_mask = 0x03u;
+        } else if (pi >= 19) {
+            pdds_frac_dither_mask = 0x01u;
+        } else {
+            pdds_frac_dither_mask = 0x00u;
+        }
+    }
+    pdds_tone_changed = true;   // Core 1 применит новый dmask
     spin_unlock(pdds_spin_lock, save);  
 }  
   
@@ -975,17 +1037,24 @@ void vfo_pdds_clk_boost_enter(unsigned int target_freq_hz) {
     }  
   
     bool parked = core_sync_park_core1(0);  
+    if (!parked) {
+        Serial.println(F("[PDDS] boost: Core 1 не припаркован — abort"));
+        return;
+    }
   
     uint32_t vsel = opt.vsel;  
     if (vsel == 0 || vsel < (uint32_t)VREG_VOLTAGE_1_10) {  
         vsel = (uint32_t)pdds_vsel_for(opt.clk_sys_hz);  
     }  
-    pdds_set_clk_sys(opt, vsel);  
-  
+    bool clk_ok = pdds_set_clk_sys(opt, vsel);
+    if (!clk_ok) {
+        Serial.println(F("[PDDS] boost: set_clk_sys fail — abort"));
+        if (parked) core_sync_unpark_core1();
+        return;   // не выставляем pdds_clk_boosted
+    }
     pdds_rebuild_tone_table(pdds_base_mhz, pdds_step_mhz);  
     vfo_pdds_set_tone_instant(0);  
     pdds_tone_changed = true;  
-  
     if (parked) core_sync_unpark_core1();  
     pdds_clk_boosted = true;  
 }  
@@ -993,7 +1062,15 @@ void vfo_pdds_clk_boost_enter(unsigned int target_freq_hz) {
 void vfo_pdds_clk_boost_exit(void) {      
     if (!pdds_clk_boosted) return;  
     bool parked = core_sync_park_core1(0);    
-    pdds_set_clk_sys(pdds_pll_nominal, VREG_VOLTAGE_DEFAULT);  
+    if (!parked) {
+        Serial.println(F("[PDDS] boost_exit: Core 1 не припаркован — abort"));
+        return;
+    }
+    if (!pdds_set_clk_sys(pdds_pll_nominal, VREG_VOLTAGE_DEFAULT)) {
+        Serial.println(F("[PDDS] boost_exit: set_clk_sys fail"));
+        if (parked) core_sync_unpark_core1();
+        return;   // pdds_clk_boosted остаётся true — следующая попытка
+    }
     if (pdds_inited) {   // сетка жива — перестраиваем под номинальный clk;    
                          // после release таблица мертва, не трогаем    
         pdds_rebuild_tone_table(pdds_base_mhz, pdds_step_mhz);    
@@ -1011,18 +1088,33 @@ void vfo_pdds_clk_boost_exit(void) {
 void vfo_pdds_release(void) {        
     bool parked = core_sync_park_core1(0);   // poll на Core1 пишет clkdiv —    
                                            // не трогаем SM под ним    
+    if (!parked) {
+        Serial.println(F("[PDDS] release: Core 1 не припаркован — abort"));
+        // Всё равно остановить SM и пин — иначе меандр в эфире
+        if (pdds_sm >= 0) {
+            pio_sm_set_enabled(pdds_pio, pdds_sm, false);
+            if (pdds_active_pin < 30) {
+                pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm, pdds_active_pin, 1, false);
+                gpio_pull_down(pdds_active_pin);
+            }
+        }
+        pdds_running = false;
+        pdds_inited = false;
+        pdds_active_tone = PDDS_TONE_NONE;
+        return;
+    }
     if (pdds_sm >= 0) {        
         pio_sm_set_enabled(pdds_pio, pdds_sm, false);   // SM стоп — дизер замолкает      
-        pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm,        
-                                       (uint8_t)hw_cfg.pin_freq_out, 1, false);        
-        gpio_pull_down((uint8_t)hw_cfg.pin_freq_out);   // Hi-Z + ноль после TX      
+        if (pdds_active_pin < 30) {
+            pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm, pdds_active_pin, 1, false);        
+            gpio_pull_down(pdds_active_pin);   // Hi-Z + ноль после TX      
+        }
     }        
     pdds_running     = false;        
-    pdds_inited      = false;   // кэш сетки в prepare_grid инвалидируется →      
-                              // следующая сессия делает полный init (solver+snap)      
+    pdds_inited      = false;   
     pdds_active_tone = PDDS_TONE_NONE;    
     if (parked) core_sync_unpark_core1();    
-}  
+}
   
 // ----------------------------------------------------------------------------  
 // Диагностика  
@@ -1070,19 +1162,27 @@ static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t 
         } else {    
             vfo_pdds_set_tone_instant(0);    
     }
-    Serial.printf("[PDDS] init: pin=%d base=%lu step=%lu inited=%u clk_sys=%llu\n",    
-                  (int)hw_cfg.pin_freq_out,  
-                  (unsigned long)base_hz, (unsigned long)step_hz,      
-                  (unsigned)pdds_inited,      
-                  (unsigned long long)pdds_current_clk_sys_hz);
-    for (uint8_t i = 0; i < ntones && i < PDDS_TONES_COUNT; i++) {      
+    if (hw_cfg.debug_flag) {
+        Serial.printf("[PDDS] init: pin=%d base=%lu step=%lu inited=%u clk_sys=%llu\n",    
+                      (int)hw_cfg.pin_freq_out,  
+                      (unsigned long)base_hz, (unsigned long)step_hz,      
+                      (unsigned)pdds_inited,      
+                      (unsigned long long)pdds_current_clk_sys_hz);
+        for (uint8_t i = 0; i < ntones && i < PDDS_TONES_COUNT; i++) {
         const PddsToneParams& t = pdds_tones[i];      
+        uint32_t dm;
+        if (pdds_narrowband_mode || t.dds_step == 0u) dm = 0x00u;
+        else if (t.pio_frac == 0u)                     dm = 0x00u;
+        else if (t.pio_int >= 38)                      dm = 0x03u;
+        else if (t.pio_int >= 19)                      dm = 0x01u;
+        else                                           dm = 0x00u;
         Serial.printf("[PDDS] tone%u: int=%u frac=%u step=%lu dmask=%lu swing=%lu Hz/frac\n",  
                       i, (unsigned)t.pio_int, (unsigned)t.pio_frac,  
                       (unsigned long)t.dds_step,  
-                      (unsigned long)pdds_frac_dither_mask,  
+                      (unsigned long)dm,  
                       (unsigned long)pdds_dither_swing_hz(i));
-    }      
+        }      
+    }
     // Фактическая несущая tone0: при clean-snap отличается от запрошенной      
     // (f_out = clk/(2·int_d) точно, без усечения до целых Гц).      
     {  

@@ -35,7 +35,7 @@ static const ModeDesc s_desc = {
   .ntones          = MFSK16_NUMTONES,
   .step_mHz        = MFSK16_STEP_MHZ,
   .symbol_us       = MFSK16_SYMBOL_US,
-  .narrowband      = true,
+  .narrowband      = false,         // MASH нужен: step даёт разнос тонов
   .max_msg_len     = MFSK16_MAX_MSG,
   .base_offset_mHz = -117187,       // -7.5 * 15.625 Гц — центр полосы
 };
@@ -128,13 +128,15 @@ static bool fec_send_code(const char* code, uint8_t* out, uint16_t* n) {
 // ----------------------------------------------------------------------------
 // Кодирование: текст -> тоны (FEC + перемежитель + Gray + преамбула)
 // ----------------------------------------------------------------------------
+static uint8_t  s_mfsk16_out[MFSK16_MAX_MSG * 24];   // статический — не на стеке
+
 static uint16_t mfsk16_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
   (void)tones; (void)buf_size;
   s_total = 0;
   fec_reset();
 
   uint16_t n = 0;
-  uint8_t  out[MFSK16_MAX_MSG * 24];
+  uint8_t* out = s_mfsk16_out;
 
   // Преамбула: 107 нулевых бит (clearbits) + preamble/3 нулевых бит (в эфир)
   for (int i = 0; i < MFSK16_PREAMBLE; i++) {

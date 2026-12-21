@@ -19,7 +19,10 @@ extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);
 #define RSID_NSYMS      15
   
 // ----------------------------------------------------------------------------  
-static uint8_t  s_tones[RSID_NSYMS];  
+#define RSID_ESCAPE_CODE  6     // ESCAPE-бёрст для второго набора (коды > 255)
+#define RSID_MAX_SYMS     (2 * RSID_NSYMS)   // 30 — до двух бёрстов
+
+static uint8_t  s_tones[RSID_MAX_SYMS];  
 static uint16_t s_total;  
 static uint16_t s_pos;  
 static uint64_t s_t0;  
@@ -123,8 +126,20 @@ bool rsid_load_code(uint16_t code) {
     Serial.printf("[RSID] code=%u вне диапазона (max 4095)\n", (unsigned)code);
     return false;
   }
-  s_total = rsid_encode(code, s_tones, sizeof(s_tones));
-  Serial.printf("[RSID] code=%u tones=%u:", (unsigned)code, (unsigned)s_total);
+  s_total = 0;
+  if (code > 255) {
+    // Второй набор RSID (fldigi RSID_LIST2): ESCAPE-бёрст, потом код
+    uint16_t n1 = rsid_encode(RSID_ESCAPE_CODE, s_tones, sizeof(s_tones));
+    if (n1 == 0) return false;
+    uint16_t n2 = rsid_encode(code, s_tones + n1, sizeof(s_tones) - n1);
+    if (n2 == 0) return false;
+    s_total = n1 + n2;
+    Serial.printf("[RSID] ESCAPE=%u + code=%u tones=%u:", (unsigned)RSID_ESCAPE_CODE,
+                  (unsigned)code, (unsigned)s_total);
+  } else {
+    s_total = rsid_encode(code, s_tones, sizeof(s_tones));
+    Serial.printf("[RSID] code=%u tones=%u:", (unsigned)code, (unsigned)s_total);
+  }
   for (uint16_t i = 0; i < s_total; i++)
     Serial.printf(" %u", (unsigned)s_tones[i]);
   Serial.println();
