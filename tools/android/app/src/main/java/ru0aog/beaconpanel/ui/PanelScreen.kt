@@ -86,8 +86,8 @@ fun PanelScreen(
   
         // --- прогресс-бар ---  
         LinearProgressIndicator(  
-            progress = { if (state.progMax > 0) state.progValue / state.progMax.toFloat() else 0f },  
-            modifier = Modifier.fillMaxWidth()  
+            progress = { if (state.progMax > 0) state.progValue.toFloat() / state.progMax else 0f },  
+            modifier = Modifier.fillMaxWidth().height(6.dp)  
         )  
   
         // --- эхо передаваемого текста ---  
@@ -142,17 +142,31 @@ fun PanelScreen(
             modifier = Modifier.fillMaxWidth()  
         )  
   
-        // --- кнопки ---  
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {  
-            Button(onClick = {    
-                val f = freq.toLongOrNull() ?: return@Button    
-                val p = if (paramEnabled) param.ifBlank { null } else null      
-                if (text.isNotBlank()) onSend(Protocol.buildGtx(mode, f, p, text.trim()))    
-            }) { Text("Передача") }    
-            OutlinedButton(onClick = { onSend(Protocol.CMD_TXSTOP) }) { Text("Стоп") }  
-        }  
-  
-        // --- лог ---  
+        // --- кнопки ---    
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {    
+            Button(onClick = {      
+                val f = freq.toLongOrNull() ?: return@Button      
+                val p = if (paramEnabled) param.ifBlank { null } else null        
+                if (text.isNotBlank()) onSend(Protocol.buildGtx(mode, f, p, text.trim()))      
+            }) { Text("Передача") }      
+            OutlinedButton(onClick = { onSend(Protocol.CMD_TXSTOP) }) { Text("Стоп") }    
+        }    
+    
+        // --- командная строка ---    
+        var cmd by remember { mutableStateOf("") }    
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),    
+            verticalAlignment = Alignment.CenterVertically) {    
+            OutlinedTextField(    
+                value = cmd, onValueChange = { cmd = it },    
+                label = { Text("Команда") }, singleLine = true,    
+                modifier = Modifier.weight(1f)    
+            )    
+            OutlinedButton(onClick = {    
+                if (cmd.isNotBlank()) { onSend(cmd.trim()); cmd = "" }    
+            }) { Text(">") }    
+        }    
+    
+        // --- лог ---    
         val listState = rememberLazyListState()  
         LaunchedEffect(state.log.size) { if (state.log.isNotEmpty()) listState.animateScrollToItem(state.log.size - 1) }  
         LazyColumn(  
