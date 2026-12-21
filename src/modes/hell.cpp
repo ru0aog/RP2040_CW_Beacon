@@ -260,7 +260,7 @@ static const ModeDesc s_desc = {
   .ntones          = HELL_NTONES,  
   .step_mHz        = 0,                  // один тон, сетки нет  
   .symbol_us       = HELL_PIXEL_US,      // пиксель = 8163 мкс (122.5 бод)  
-  .narrowband      = false,  
+  .narrowband      = true,               // дизер выключен: чистый статический тон
   .max_msg_len     = HELL_MAX_MSG,  
   .base_offset_mHz = 0,                  // несущая ровно на freq_hz задачи  
 };  
