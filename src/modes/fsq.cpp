@@ -149,14 +149,18 @@ static uint16_t fsq_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
 // ----------------------------------------------------------------------------
 static bool fsq_service(void) {
   if (s_finished) return true;
+
   uint64_t now = time_us_64();
   uint64_t t_slot = s_t0 + (uint64_t)s_pos * FSQ_SYMBOL_US;
+
   if (now < t_slot) return true;
 
+  // Последний тон уже выдержан полный интервал.
   if (s_pos >= s_total) {
     s_finished = true;
     vfo_key(false);
     led_tx(false);
+
     if (Serial) Serial.println('"');
     disp_putc('\n');
     return true;
@@ -164,18 +168,16 @@ static bool fsq_service(void) {
 
   if (!vfo_tone(s_tones[s_pos])) {
     diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
-    led_tx(false);
-    return false;
-  }
-  led_tx(true);
-  s_pos++;
-  if (s_pos >= s_total) {
+
     s_finished = true;
     vfo_key(false);
     led_tx(false);
-    if (Serial) Serial.println('"');
-    disp_putc('\n');
+    return false;
   }
+
+  led_tx(true);
+  s_pos++;
+
   return true;
 }
 
@@ -183,7 +185,26 @@ static void fsq_start(uint64_t t0_us) {
   s_t0 = t0_us;
   s_pos = 0;
   s_finished = (s_total == 0);
+
+  if (s_finished) {
+    vfo_key(false);
+    led_tx(false);
+    return;
+  }
+
   vfo_key(true);
+
+  if (!vfo_tone(s_tones[0])) {
+    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+    s_finished = true;
+    vfo_key(false);
+    led_tx(false);
+    return;
+  }
+
+  // Первый тон уже установлен.
+  s_pos = 1;
+
   led_tx(true);
   disp_putc('>');
 }

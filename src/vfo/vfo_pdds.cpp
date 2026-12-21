@@ -68,8 +68,12 @@ static uint64_t pdds_pll_metric(uint64_t clk_sys_hz, uint64_t target_mhz,
 static float    pdds_frac_spur_level_db(uint16_t pio_int, uint8_t pio_frac);  
 static uint64_t pdds_frac_spur_min_off_hz(uint16_t pio_int, uint8_t pio_frac,  
                                           uint64_t clk_sys_hz);  
-static void     pdds_rebuild_tone_table(uint64_t base_mhz, uint64_t step_mhz);  
-static vreg_voltage pdds_vsel_for(uint64_t clk_hz);  
+static void     pdds_rebuild_tone_table(uint64_t base_mhz, uint64_t step_mhz);
+static vreg_voltage pdds_vsel_for(uint64_t clk_hz);
+
+static bool vfo_pdds_init_mhz(uint64_t base_mHz,
+                              uint64_t step_mHz,
+                              bool allow_clean_snap);
   
 // ----------------------------------------------------------------------------  
 // Состояние  
@@ -241,8 +245,8 @@ static bool __not_in_flash_func(pdds_set_clk_sys)(const PddsPllConfig& cfg_in,
                 CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLKSRC_CLK_SYS_AUX,
                 CLOCKS_CLK_SYS_CTRL_AUXSRC_VALUE_XOSC_CLKSRC,
                 xosc, xosc);
+            pdds_current_clk_sys_hz = xosc;
             restore_interrupts(ints2);
-            pdds_current_clk_sys_hz = pdds_pll_nominal.clk_sys_hz;
             return false;
         }
         clock_configure(clk_sys,  
@@ -272,7 +276,7 @@ static bool __not_in_flash_func(pdds_set_clk_sys)(const PddsPllConfig& cfg_in,
                 CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLKSRC_CLK_SYS_AUX,
                 CLOCKS_CLK_SYS_CTRL_AUXSRC_VALUE_XOSC_CLKSRC,
                 xosc, xosc);
-            pdds_current_clk_sys_hz = pdds_pll_nominal.clk_sys_hz;
+            pdds_current_clk_sys_hz = xosc;
             return false;
         }
         clock_configure(clk_sys,  
@@ -824,9 +828,19 @@ static void pdds_rebuild_tone_table(uint64_t base_mhz, uint64_t step_mhz) {
 // ----------------------------------------------------------------------------  
 // Инициализация: автотюн pll_sys + PIO SM на hw_cfg.pin_freq_out + сетка  
 // ----------------------------------------------------------------------------  
-bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz,  
-                   bool allow_clean_snap) { 
-    pdds_inited = false;  
+bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz,
+                   bool allow_clean_snap) {
+    uint64_t base_mHz = (uint64_t)base_freq_hz * 1000ULL;
+    uint64_t step_mHz = (uint64_t)(step_hz * 1000.0 + 0.5);
+
+    return vfo_pdds_init_mhz(base_mHz, step_mHz, allow_clean_snap);
+}
+
+static bool vfo_pdds_init_mhz(uint64_t base_mHz,
+                              uint64_t step_mHz,
+                              bool allow_clean_snap) {
+    pdds_inited = false;
+    uint32_t base_freq_hz = (uint32_t)((base_mHz + 500ULL) / 1000ULL);
     bool parked = core_sync_park_core1(0);  
     if (!parked) {
         Serial.println(F("[PDDS] init: Core 1 не припаркован — abort"));
@@ -902,14 +916,18 @@ bool vfo_pdds_init(unsigned long base_freq_hz, double step_hz,
     pio_sm_init(pdds_pio, pdds_sm, pdds_pio_offset, &c);  
     pio_sm_set_enabled(pdds_pio, pdds_sm, true);  
   
-    // Если солвер снапнул на чистый узел — сетка строится на f_out,      
-    // тогда calc_params даст frac=0, step=0 (статический тон без дизера).      
-    uint64_t eff_base_hz = (pdds_clean_snap_fout_hz != 0)        
-                           ? pdds_clean_snap_fout_hz : (uint64_t)base_freq_hz;      
-    bool clean_snapped = (pdds_clean_snap_fout_hz != 0);  
-    pdds_clean_snap_fout_hz = 0;      
-    pdds_base_mhz = eff_base_hz * 1000ULL;      
-    pdds_step_mhz = (uint64_t)(step_hz * 1000.0);      
+    // Сохраняем исходную точность сетки в мГц.
+    // Если солвер выбрал clean-snap, заменяем только базовую частоту.
+    bool clean_snapped = (pdds_clean_snap_fout_hz != 0);
+
+    pdds_base_mhz = clean_snapped
+                ? pdds_clean_snap_fout_hz * 1000ULL
+                : base_mHz;
+
+    pdds_step_mhz = step_mHz;
+
+    pdds_clean_snap_fout_hz = 0;
+
     pdds_rebuild_tone_table(pdds_base_mhz, pdds_step_mhz);    
     if (clean_snapped && pdds_clean_snap_int_d >= 2) {  
         // Чистый узел: clkdiv = int_d.0 напрямую — f_out = clk/(2·int_d)  
@@ -1141,10 +1159,8 @@ static bool pdds_eng_init(void) {
     return true;   // PIO/спинлок лениво поднимаются в prepare_grid  
 }  
   
-static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
+static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,
                                   bool allow_snap) {
-    uint32_t base_hz = (uint32_t)(base_mHz / 1000ULL);  
-    double step_hz   = (double)step_mHz / 1000.0;  
   
     // Кэш сеток: секвенсор вызывает prepare_grid на каждый сегмент
     static uint64_t c_base = 0, c_step = 0, c_clk = 0;    
@@ -1157,19 +1173,25 @@ static bool pdds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t 
     if (!(pdds_inited && c_base == base_mHz && c_step == step_mHz &&    
           c_nt == ntones && c_clk == pdds_current_clk_sys_hz &&  
           c_snap == allow_snap)) {    
-        ok = vfo_pdds_init(base_hz, step_hz,    
-                           ntones == 1 && allow_snap && hw_cfg.pdds_clean_snap);  
+            ok = vfo_pdds_init_mhz(
+                base_mHz,
+                step_mHz,
+                ntones == 1 && allow_snap && hw_cfg.pdds_clean_snap
+            );
         if (ok) { c_base = base_mHz; c_step = step_mHz; c_nt = ntones;    
                   c_clk = pdds_current_clk_sys_hz; c_snap = allow_snap; }  
         } else {    
             vfo_pdds_set_tone_instant(0);    
     }
     if (hw_cfg.debug_flag) {
-        Serial.printf("[PDDS] init: pin=%d base=%lu step=%lu inited=%u clk_sys=%llu\n",    
-                      (int)hw_cfg.pin_freq_out,  
-                      (unsigned long)base_hz, (unsigned long)step_hz,      
-                      (unsigned)pdds_inited,      
-                      (unsigned long long)pdds_current_clk_sys_hz);
+    Serial.printf("[PDDS] init: pin=%d base=%llu.%03llu Hz step=%llu.%03llu Hz inited=%u clk_sys=%llu\n",
+                (int)hw_cfg.pin_freq_out,
+                (unsigned long long)(base_mHz / 1000ULL),
+                (unsigned long long)(base_mHz % 1000ULL),
+                (unsigned long long)(step_mHz / 1000ULL),
+                (unsigned long long)(step_mHz % 1000ULL),
+                (unsigned)pdds_inited,
+                (unsigned long long)pdds_current_clk_sys_hz);
         for (uint8_t i = 0; i < ntones && i < PDDS_TONES_COUNT; i++) {
         const PddsToneParams& t = pdds_tones[i];      
         uint32_t dm;

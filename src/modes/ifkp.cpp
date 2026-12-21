@@ -18,9 +18,9 @@
 // Параметры IFKP
 // ----------------------------------------------------------------------------
 #define IFKP_NUMTONES      33
-#define IFKP_STEP_MHZ      11697ULL      // 386/33 = 11.697 Гц
-#define IFKP_SYMBOL_US     500000UL
-#define IFKP_MAX_MSG       128
+#define IFKP_STEP_MHZ      11697ULL      // 11.697 Гц, округлённый шаг сетки
+#define IFKP_SYMBOL_US     256000UL      // 256 мс, 4096 отсчётов при 16 кГц
+#define IFKP_MAX_MSG       128           // максимальная длина UTF-8 строки в байтах
 
 static const ModeDesc s_desc = {
   .id              = MODE_IFKP,
@@ -37,7 +37,7 @@ static const ModeDesc* ifkp_desc(void) { return &s_desc; }
 // ----------------------------------------------------------------------------
 // Состояние сеанса
 // ----------------------------------------------------------------------------
-static uint8_t  s_tones[IFKP_MAX_MSG * 6];   // до 4 дельт на символ
+static uint8_t  s_tones[IFKP_MAX_MSG * 6 + 1]; // +1 начальный опорный тон
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
@@ -217,8 +217,6 @@ static void ifkp_send_char(char c, uint8_t* out, uint16_t* n) {
   else if (c == ']') {
     ifkp_push_delta(3 + 1, out, n);
     ifkp_push_delta(31 + 1, out, n);
-    ifkp_push_delta(4 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
   }
   else if (c == '_') {
     ifkp_push_delta(5 + 1, out, n);
@@ -270,22 +268,32 @@ static void ifkp_send_char(char c, uint8_t* out, uint16_t* n) {
 // Кодирование: текст -> тоны (инкрементальный сдвиг)
 // ----------------------------------------------------------------------------
 static uint16_t ifkp_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
-  (void)tones; (void)buf_size;
+  (void)tones;
+  (void)buf_size;
+
   s_total = 0;
   s_current_tone = 0;
+
+  if (!msg || !*msg) return 0;
+
+  // Ограничиваем длину исходной UTF-8 строки.
+  uint16_t msg_len = 0;
+  while (msg_len <= IFKP_MAX_MSG && msg[msg_len] != '\0') {
+    msg_len++;
+  }
+
+  if (msg_len == 0 || msg_len > IFKP_MAX_MSG) {
+    return 0;
+  }
 
   uint16_t n = 0;
   static uint8_t out[IFKP_MAX_MSG * 6];
 
-  // 2 пробела на старте для синхронизации такта (без лишнего out[n++] = 0)
-  ifkp_send_char(' ', out, &n);
-  ifkp_send_char(' ', out, &n);
-
-  for (int i = 0; msg[i] != '\0'; i++) {
+  for (uint16_t i = 0; i < msg_len; i++) {
     uint8_t b1 = (uint8_t)msg[i];
     char clean_ascii = ' ';
 
-    if ((b1 == 0xD0 || b1 == 0xD1) && msg[i + 1] != '\0') {
+    if ((b1 == 0xD0 || b1 == 0xD1) && (i + 1) < msg_len) {
       uint8_t b2 = (uint8_t)msg[++i];
       uint16_t combined = ((uint16_t)b1 << 8) | b2;
       clean_ascii = trans_utf8_to_ifkp_char(combined);
@@ -296,46 +304,56 @@ static uint16_t ifkp_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
     ifkp_send_char(clean_ascii, out, &n);
   }
 
-  // Завершающий пробел — выталкивает последний символ из буфера декодера
-  ifkp_send_char(' ', out, &n);
-
-
-  // Копия в s_tones
+  // Копируем сформированную последовательность абсолютных номеров тонов.
   for (uint16_t i = 0; i < n; i++) {
-    if (s_total >= IFKP_MAX_MSG * 6) return 0;
-    s_tones[s_total++] = out[i];
+    s_tones[i] = out[i];
   }
+
+  s_total = n;
   return s_total;
 }
 
 // ----------------------------------------------------------------------------
 // Сервис: выдать тон по абсолютному расписанию
 // ----------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// Сервис: выдать тон по абсолютному расписанию
+// ----------------------------------------------------------------------------
 static bool ifkp_service(void) {
   if (s_finished) return true;
+
   uint64_t now = time_us_64();
   uint64_t t_slot = s_t0 + (uint64_t)s_pos * IFKP_SYMBOL_US;
+
   if (now < t_slot) return true;
 
+  // s_pos указывает на следующий тон.
+
+  // Последний тон уже выдержан полный интервал.
   if (s_pos >= s_total) {
     s_finished = true;
     vfo_key(false);
     led_tx(false);
-    if (Serial) Serial.println('"');
+
+    if (Serial) Serial.println(F("[IFKP] TX complete"));
     disp_putc('\n');
     return true;
   }
 
   if (!vfo_tone(s_tones[s_pos])) {
     diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+
+    s_finished = true;
+    vfo_key(false);
     led_tx(false);
+
     return false;
   }
+
   led_tx(true);
   s_pos++;
 
   // Последний тон удерживается до следующего слота.
-  // Завершение выполняется верхней проверкой s_pos >= s_total.
 
   return true;
 }
@@ -344,23 +362,46 @@ static void ifkp_start(uint64_t t0_us) {
   s_t0 = t0_us;
   s_pos = 0;
   s_finished = (s_total == 0);
+
+  if (s_finished) {
+    vfo_key(false);
+    led_tx(false);
+    return;
+  }
+
+  // Включаем VFO: vfo_tone() требует состояния s_keyed.
   vfo_key(true);
+
+  // Сразу задаём первый информационный тон.
+  if (!vfo_tone(s_tones[0])) {
+    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+    s_finished = true;
+    vfo_key(false);
+    led_tx(false);
+    return;
+  }
+
+  // Первый тон уже установлен. Следующий — в слоте №1.
+  s_pos = 1;
+
   led_tx(true);
   disp_putc('>');
 }
 
 static void ifkp_abort(void) {
   s_finished = true;
+  s_pos = s_total;
+
   vfo_key(false);
   led_tx(false);
-  if (Serial) Serial.println(F("\" (abort)"));
+
+  if (Serial) Serial.println(F("[IFKP] TX aborted"));
   disp_putc('\n');
 }
 
 static bool ifkp_is_finished(void) { return s_finished; }
 
 bool ifkp_load_message(const char* msg) {
-  if (!msg || !*msg) return false;
   return ifkp_encode(msg, nullptr, 0) > 0;
 }
 
