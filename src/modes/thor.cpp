@@ -1,6 +1,8 @@
 // ============================================================================
-// src/modes/thor.cpp — мода THOR 11 (18 тонов, 10.7666 Гц, 92879 мкс,
-// FEC K=7, перемежитель 4×10, IFK+ +2, преамбула 4, хвост 8).
+// src/modes/thor.cpp — режимы THOR 11/8 (18 тонов).
+// THOR 11: 10.7666015625 Гц, 92879 мкс; THOR 8: 15.625 Гц, 128000 мкс.
+// FEC K=7, перемежитель 4×10, IFK+ +2.
+// Преамбула 16 символов, START/END и FLUSH по схеме fldigi.
 // Неблокирующий Mode-контракт. Порт из thor_modem.cpp (RP2040_beacon).
 // ============================================================================
 
@@ -19,8 +21,8 @@
 // Общие параметры THOR 8/11
 // ----------------------------------------------------------------------------
 #define THOR_NUMTONES      18
-#define THOR_PREAMBLE_CHARS 4
-#define THOR_FLUSH_CHARS    8
+#define THOR_PREAMBLE_SYMBOLS 16
+#define THOR_FLUSH_CHARS       4
 #define THOR_MAX_MSG       128
 
 #define THOR_POLY1         0x6d
@@ -28,8 +30,8 @@
 #define THOR_IL_SIZE       4
 #define THOR_IL_DEPTH      10
 
-// THOR 11: 10.7666 Гц, 92879 мкс, RSID 143
-#define THOR11_STEP_MHZ    10766ULL     // 11025/1024
+// THOR 11: 10.7666015625 Гц, 92879 мкс, RSID 143
+#define THOR11_STEP_MHZ    10767ULL     // round(11025/1024 * 1000)
 #define THOR11_SYMBOL_US   92879UL
 
 // THOR 8: 15.625 Гц, 128000 мкс, RSID 86
@@ -119,9 +121,12 @@ static inline uint8_t thor_encode_bit(uint8_t bit) {
 
 // Выдача 4-битного символа после перемежителя: IFK+ +2, тон → s_tones[]
 static bool thor_emit_sym(uint8_t sym, uint8_t* out, uint16_t* n) {
+  if (*n >= THOR_MAX_MSG * 24)
+    return false;
+
   uint8_t tone = (uint8_t)((s_prevtone + sym + 2) % THOR_NUMTONES);
   s_prevtone = tone;
-  if (*n < THOR_MAX_MSG * 24) out[(*n)++] = tone;
+  out[(*n)++] = tone;
   return true;
 }
 
@@ -132,7 +137,9 @@ static bool fec_send_bit(uint8_t bit, uint8_t* out, uint16_t* n) {
     fec_bitstate++;
     if (fec_bitstate == THOR_IL_SIZE) {
       il_bits(&fec_bitshreg);
-      thor_emit_sym((uint8_t)(fec_bitshreg & 0x0F), out, n);
+      if (!thor_emit_sym((uint8_t)(fec_bitshreg & 0x0F), out, n))
+        return false;
+
       fec_bitstate = 0;
       fec_bitshreg = 0;
     }
@@ -156,8 +163,18 @@ static bool thor_send_coded(uint8_t c, int sec, uint8_t* out, uint16_t* n) {
 }
 
 // Общий энкодер для THOR 8/11 (разница только в symbol_us и numtones)
-static uint16_t thor_encode_common(const char* msg, uint8_t* tones, uint16_t buf_size) {
-  (void)tones; (void)buf_size;
+static uint16_t thor_encode_common(const char* msg,
+                                   uint8_t* tones,
+                                   uint16_t buf_size) {
+  if (!msg || !*msg)
+    return 0;
+
+  if (strlen(msg) > THOR_MAX_MSG)
+    return 0;
+
+  (void)tones;
+  (void)buf_size;
+
   s_total = 0;
   fec_reset();
   s_prevtone = 0;
@@ -165,19 +182,69 @@ static uint16_t thor_encode_common(const char* msg, uint8_t* tones, uint16_t buf
   uint16_t n = 0;
   static uint8_t out[THOR_MAX_MSG * 24];
 
-  for (int i = 0; i < THOR_PREAMBLE_CHARS; i++)
-    if (!thor_send_coded(0, 0, out, &n)) return 0;
-
-  for (const char* p = msg; *p; p++)
-    if (!thor_send_coded((uint8_t)*p, 0, out, &n)) return 0;
-
-  for (int i = 0; i < THOR_FLUSH_CHARS; i++)
-    if (!thor_send_coded(0, 0, out, &n)) return 0;
-
-  for (uint16_t i = 0; i < n; i++) {
-    if (s_total >= THOR_MAX_MSG * 24) return 0;
-    s_tones[s_total++] = out[i];
+  // ----------------------------------------------------------
+  // PREAMBLE:
+  // 16 прямых нулевых символов IFK+.
+  // В FEC и перемежитель эти символы не поступают.
+  // ----------------------------------------------------------
+  for (int i = 0; i < THOR_PREAMBLE_SYMBOLS; i++) {
+    if (!thor_emit_sym(0, out, &n))
+      return 0;
   }
+
+  // Один кодированный NUL — sendidle().
+  if (!thor_send_coded(0, 0, out, &n))
+    return 0;
+
+  // ----------------------------------------------------------
+  // START: CR STX CR
+  // ----------------------------------------------------------
+  if (!thor_send_coded('\r', 0, out, &n))
+    return 0;
+
+  if (!thor_send_coded(2, 0, out, &n))
+    return 0;
+
+  if (!thor_send_coded('\r', 0, out, &n))
+    return 0;
+
+  // ----------------------------------------------------------
+  // DATA
+  // ----------------------------------------------------------
+  for (const char* p = msg; *p; p++) {
+    if (!thor_send_coded((uint8_t)*p, 0, out, &n))
+      return 0;
+  }
+
+  // ----------------------------------------------------------
+  // END: CR EOT CR
+  // ----------------------------------------------------------
+  if (!thor_send_coded('\r', 0, out, &n))
+    return 0;
+
+  if (!thor_send_coded(4, 0, out, &n))
+    return 0;
+
+  if (!thor_send_coded('\r', 0, out, &n))
+    return 0;
+
+  // ----------------------------------------------------------
+  // FLUSH: четыре кодированных NUL
+  // ----------------------------------------------------------
+  for (int i = 0; i < THOR_FLUSH_CHARS; i++) {
+    if (!thor_send_coded(0, 0, out, &n))
+      return 0;
+  }
+
+  // ----------------------------------------------------------
+  // Сохранение последовательности тонов
+  // ----------------------------------------------------------
+  if (n > sizeof(s_tones))
+    return 0;
+
+  memcpy(s_tones, out, n);
+  s_total = n;
+
   return s_total;
 }
 
@@ -203,25 +270,26 @@ static bool thor_service_common(uint32_t symbol_us) {
     s_finished = true;
     vfo_key(false);
     led_tx(false);
-    if (Serial) Serial.println('"');
+    if (Serial) Serial.println(F("[THOR] TX complete"));
     disp_putc('\n');
     return true;
   }
 
   if (!vfo_tone(s_tones[s_pos])) {
     diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+    s_finished = true;
+    vfo_key(false);
     led_tx(false);
     return false;
   }
   led_tx(true);
   s_pos++;
-  if (s_pos >= s_total) {
-    s_finished = true;
-    vfo_key(false);
-    led_tx(false);
-    if (Serial) Serial.println('"');
-    disp_putc('\n');
-  }
+
+  // Не завершаем передачу здесь:
+  // последний тон должен прозвучать полный symbol_us.
+  // Завершение произойдёт в начале следующего вызова service(),
+  // после наступления следующего временного слота.
+
   return true;
 }
 
@@ -242,6 +310,7 @@ static void thor8_start(uint64_t t0_us) { thor_start_common(t0_us); }
 
 static void thor_abort(void) {
   s_finished = true;
+  s_pos = s_total;
   vfo_key(false);
   led_tx(false);
   if (Serial) Serial.println(F("\" (abort)"));

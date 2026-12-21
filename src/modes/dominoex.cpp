@@ -124,9 +124,12 @@ const uint8_t domino_varicode[512][3] = {
 // IFK+ +2: тон = (prev + nibble + 2) % 18
 // ----------------------------------------------------------------------------
 static bool dominoex_emit_sym(uint8_t sym, uint8_t* out, uint16_t* n) {
+  if (*n >= DOMEX_MAX_MSG * 6)
+    return false;
+
   uint8_t tone = (uint8_t)((s_prevtone + sym + 2) % DOMEX_NUMTONES);
   s_prevtone = tone;
-  if (*n < DOMEX_MAX_MSG * 6) out[(*n)++] = tone;
+  out[(*n)++] = tone;
   return true;
 }
 
@@ -149,7 +152,15 @@ static bool dominoex_send_idle(uint8_t* out, uint16_t* n) {
 // Кодирование: текст -> тоны (idle, START, payload, END, FLUSH)
 // ----------------------------------------------------------------------------
 static uint16_t dominoex_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
-  (void)tones; (void)buf_size;
+  (void)tones;
+  (void)buf_size;
+
+  if (!msg)
+    return 0;
+
+  if (strlen(msg) > DOMEX_MAX_MSG)
+    return 0;
+
   s_total = 0;
   s_prevtone = 0;
 
