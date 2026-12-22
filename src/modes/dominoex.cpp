@@ -37,13 +37,13 @@ void dominoex_set_submode(uint32_t submode) {
   switch (submode) {
     case 4:
       s_desc.step_mHz = 7812ULL;  s_desc.symbol_us = 256000UL;
-      s_desc.base_offset_mHz = -66402;  s_desc.narrowband = true;  break;
+      s_desc.base_offset_mHz = -66402;  s_desc.narrowband = true;  break; // медленная мода - узкий тон включен
     case 5:
-      s_desc.step_mHz = 10766ULL; s_desc.symbol_us = 185760UL;
-      s_desc.base_offset_mHz = -91511;  s_desc.narrowband = true;  break;
+      s_desc.step_mHz = 10767ULL; s_desc.symbol_us = 185760UL;
+      s_desc.base_offset_mHz = -91516;  s_desc.narrowband = true;  break; // медленная мода - узкий тон включен
     case 11:
-      s_desc.step_mHz = 10766ULL; s_desc.symbol_us = 92880UL;
-      s_desc.base_offset_mHz = -91511;  s_desc.narrowband = true;  break;
+      s_desc.step_mHz = 10767ULL; s_desc.symbol_us = 92880UL;
+      s_desc.base_offset_mHz = -91516;  s_desc.narrowband = true;  break; // медленная мода - узкий тон включен
     case 16:
       s_desc.step_mHz = 15625ULL; s_desc.symbol_us = 64000UL;
       s_desc.base_offset_mHz = -132812; s_desc.narrowband = false; break;

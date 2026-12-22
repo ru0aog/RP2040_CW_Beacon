@@ -27,7 +27,7 @@ static ModeDesc s_desc = {
   .ntones          = IFKP_NUMTONES,
   .step_mHz        = IFKP_STEP_MHZ,
   .symbol_us       = IFKP_SYMBOL_US,
-  .narrowband      = true,
+  .narrowband      = false,         // MASH нужен для точного шага 11.719 Гц на ВЧ
   .max_msg_len     = IFKP_MAX_MSG,
   .base_offset_mHz = -187500,       // -16 * 11.71875 Гц — центр полосы
 };

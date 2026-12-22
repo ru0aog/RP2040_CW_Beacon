@@ -31,9 +31,10 @@ HB_FLASH_MS   = 120             # длительность вспышки лам
 LOG_FILE      = "beacon_panel_log.jsonl"   # TODO: JSONL-лог сессии (пока не используется)    
   
 MODES = [
-    "CW", "JTTY", "RTTY", "HELL", "WHELL", "RSID",
-    "AX25", "OLIVIA", "CONTESTIA", "MFSK16",
-    "THOR", "THOR8", "DOMINOEX", "FSQ", "IFKP",
+    "CW", "RTTY",
+    "AX25", "CONTESTIA", "DOMINOEX", "FSQ", "HELL",
+    "IFKP", "JTTY", "MFSK16", "OLIVIA", "THOR", "WHELL",
+    "RSID",
 ]
 PARAM_HINT = {
     "CW": "WPM", "RTTY": "бод", "RSID": "код",
@@ -41,7 +42,7 @@ PARAM_HINT = {
     "THOR": "Подмода", "DOMINOEX": "Подмода",
     "OLIVIA": "Тон/Полоса", "CONTESTIA": "Тон/Полоса",
     "JTTY": "", "HELL": "", "WHELL": "",
-    "AX25": "", "MFSK16": "", "THOR8": "",
+    "AX25": "", "MFSK16": "",
 }
 CW_WPM_PRESETS = ("12", "15", "18", "20", "25", "30", "35", "40")
 
@@ -95,7 +96,7 @@ RSID_PRESETS = tuple(RSID_NAMES.keys())
 MODE_TO_RSID = {
     "CW": 26, "RTTY": 39, "HELL": 104,
     "OLIVIA": 69, "CONTESTIA": 49, "MFSK16": 57,
-    "THOR": 143, "THOR8": 137, "DOMINOEX": 86,
+    "THOR": 143, "DOMINOEX": 86,
     "IFKP": 1171,
 }
   
@@ -604,6 +605,7 @@ class BeaconPanel(tk.Tk):
             main_cmd = " ".join(parts)
 
         # Если стоит галочка RSID — сначала шлём RSID-маркер, а main_cmd ставим в очередь
+        rsid_code = 0
         if self.use_rsid_var.get() and mode in MODE_TO_RSID:
             rsid_code = MODE_TO_RSID[mode]
             if mode in SUBMODE_MAP:
@@ -616,11 +618,13 @@ class BeaconPanel(tk.Tk):
                     rsid_code = 40
                 elif b_val == 75:
                     rsid_code = 41
+
+        if rsid_code > 0:
             self._pending_gtx = main_cmd
             self._rsid_seen_tx = False
             self._send(f"GTX RSID {freq} {rsid_code}")
         else:
-            self._send(main_cmd)    
+            self._send(main_cmd)
   
     def _drain_queue(self):  
         try:  
