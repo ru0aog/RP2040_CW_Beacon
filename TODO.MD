@@ -58,21 +58,25 @@
 - [x] WPM-override для ручных посылок: CWTX/GTX с явным WPM играют  
      один раз на своей скорости, расписание возвращается к  
      g_cw_wpm/t->param (g_tx_wpm_override, сброс в st_tx_stop).  
-- [x] Панель: коды тонов RSID с расшифровкой (26/39/40/41/104),  
-     прогресс-бар по факту [ST] (интерполяция убрана), индикация  
-     работы ключа ([ST] mode=KEY → ON AIR).
+- [x] Панель: коды тонов RSID с расшифровкой, автоотправка RSID перед посылкой  
+     (чекбокс `RSID` с учётом подрежима), автоподбор сдвига/RSID для RTTY,  
+     кнопка `REV` (`GREV`), сохранение частоты (`GFREQ`), прогресс-бар по факту [ST],  
+     индикация работы ключа ([ST] mode=KEY → ON AIR).
+- [x] PIO-DDS: разделение контуров дизера (`pdds_cw_mode`): плотный цикл в `loop1()`,  
+     64-итерационный 24-бит TPDF для CW + полуцелые статические узлы (`frac=128`, `step=0`);  
+     эталонный RPDF для цифровых мод и RSID.
+- [x] Автоматическая переэнумерация USB (`detach/attach` в `setup()`) для стабильного  
+     подъёма виртуального диска `CWBEACON` после прошивки.
+
 
 
 ## Открытые задачи  
   
 ### Надёжность  
   
-- [ ] **{RSID} — watchdog reset на 16-тоновой сетке.** Зависание в  
-      `vfo_prepare_grid` (minimax, 32 якоря × find_nearest). `wd_report`  
-      в цикле refdiv есть, но reset остаётся — проверить канал  
-      WD_CH_MAIN_LOOP и зависание вне find_nearest. Диагностика:  
-      printf-бисект в seg_begin (SEG_RSID). Таблица Squares/indices  
-      и коды (RTTY_45=39, CW=26) — готовы, сверены с fldigi rsid_defs.cxx.  
+- [x] **{RSID} — watchdog reset на 16-тоновой сетке** (для PIO-DDS исправлено  
+      кормлением `wd_report(WD_CH_MAIN_LOOP)` в цикле `refdiv` солвера `vfo_pdds`;  
+      для GPOUT-DDS остаётся актуальным только при `PIN_FREQ_OUT` = GPOUT).  
 - [ ] **RTC unavailable во время TX** — пропускать rtc_poll и рендер  
       дисплея при rt.is_transmitting (I2C-наводки от ВЧ), плюс retry  
       вместо мгновенного сброса time_valid.  
