@@ -298,7 +298,6 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     else if (f[0].equalsIgnoreCase("CONTESTIA"))it->mode = MODE_CONTESTIA;
     else if (f[0].equalsIgnoreCase("MFSK16"))   it->mode = MODE_MFSK16;
     else if (f[0].equalsIgnoreCase("THOR"))     it->mode = MODE_THOR;
-    else if (f[0].equalsIgnoreCase("THOR8"))    it->mode = MODE_THOR8;
     else if (f[0].equalsIgnoreCase("DOMINOEX")) it->mode = MODE_DOMINOEX;
     else if (f[0].equalsIgnoreCase("FSQ"))      it->mode = MODE_FSQ;
     else if (f[0].equalsIgnoreCase("IFKP"))     it->mode = MODE_IFKP;
@@ -423,7 +422,7 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
   *out_len = put_str(buf,    
     "; Расписание передач\r\n"    
     "; [TASK_XX]=МОДА,ДНИ,СТАРТ,СТОП,ИНТЕРВАЛ,ЧАСТОТА_ГЦ[,ПАРАМ]\r\n"        
-    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | HELL | WHELL | AX25 | OLIVIA | CONTESTIA | MFSK16 | THOR | THOR8 | DOMINOEX | FSQ | IFKP | OFF\r\n" 
+    "; МОДА: CW(WPM в ПАРАМ) | JTTY | RTTY | HELL | WHELL | AX25 | OLIVIA | CONTESTIA | MFSK16 | THOR | DOMINOEX | FSQ | IFKP | OFF\r\n" 
     "; ИНТЕРВАЛ: минуты — сетка от СТАРТ (ленивый маяк);\r\n"  
     ";           Sxx — пауза xx сек от конца предыдущей TX (активный маяк)\r\n"  
     "; например [TASK_00]=CW,DAILY,08:00,20:00,60,14097000,15\r\n"    

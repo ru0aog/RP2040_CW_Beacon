@@ -33,7 +33,7 @@
 #include "src/modes/olivia.h"      // olivia_load_message
 #include "src/modes/contestia.h"   // contestia_load_message
 #include "src/modes/mfsk16.h"      // mfsk16_load_message
-#include "src/modes/thor.h"        // thor_load_message, thor8_load_message
+#include "src/modes/thor.h"        // thor_load_message
 #include "src/modes/dominoex.h"    // dominoex_load_message
 #include "src/modes/fsq.h"         // fsq_load_message
 #include "src/modes/ifkp.h"        // ifkp_load_message
@@ -333,7 +333,6 @@ static void st_tx_prepare() {
       case MODE_CONTESTIA: load_ok = contestia_load_message(msg); break;
       case MODE_MFSK16:    load_ok = mfsk16_load_message(msg); break;
       case MODE_THOR:      load_ok = thor_load_message(msg); break;
-      case MODE_THOR8:     load_ok = thor8_load_message(msg); break;
       case MODE_DOMINOEX:  load_ok = dominoex_load_message(msg); break;
       case MODE_FSQ:       load_ok = fsq_load_message(msg); break;
       case MODE_IFKP:      load_ok = ifkp_load_message(msg); break;

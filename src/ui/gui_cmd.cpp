@@ -194,7 +194,6 @@ void gui_cmd_gtx(char* arg) {
     else if (!strcmp(mode_s, "CONTESTIA"))mode = MODE_CONTESTIA;
     else if (!strcmp(mode_s, "MFSK16"))   mode = MODE_MFSK16;
     else if (!strcmp(mode_s, "THOR"))     mode = MODE_THOR;
-    else if (!strcmp(mode_s, "THOR8"))    mode = MODE_THOR8;
     else if (!strcmp(mode_s, "DOMINOEX")) mode = MODE_DOMINOEX;
     else if (!strcmp(mode_s, "FSQ"))      mode = MODE_FSQ;
     else if (!strcmp(mode_s, "IFKP"))     mode = MODE_IFKP;
@@ -231,7 +230,7 @@ void gui_cmd_gtx(char* arg) {
         g_tx_submode = (param > 0) ? (uint32_t)param : 0;
         break;
     default:  
-        break;   // HELL/WHELL/JTTY/AX25/MFSK16/THOR8 — без параметров  
+        break;   // HELL/WHELL/JTTY/AX25/MFSK16/THOR — без параметров  
     }  
   
     strncpy(g_tx_text, arg, sizeof(g_tx_text) - 1);  

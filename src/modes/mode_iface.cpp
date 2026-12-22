@@ -19,7 +19,6 @@ const Mode* mode_by_id(uint8_t id) {
     case MODE_CONTESTIA:return mode_contestia();
     case MODE_MFSK16:   return mode_mfsk16();
     case MODE_THOR:     return mode_thor();
-    case MODE_THOR8:    return mode_thor8();
     case MODE_DOMINOEX: return mode_dominoex();
     case MODE_FSQ:      return mode_fsq();
     case MODE_IFKP:     return mode_ifkp();

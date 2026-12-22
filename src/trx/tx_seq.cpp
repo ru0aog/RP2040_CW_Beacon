@@ -105,7 +105,6 @@ static uint16_t rsid_code_for_mode(uint8_t mode_id) {
     case MODE_CONTESTIA:return 49;          // RSID_CODE_CONTESTIA_8_250
     case MODE_MFSK16:   return 57;          // MFSK16_RSID_CODE
     case MODE_THOR:     return 143;         // THOR11_RSID_CODE
-    case MODE_THOR8:    return 86;          // THOR8_RSID_CODE (если есть в fldigi; иначе 0)
     case MODE_DOMINOEX: return 86;          // DOMINOEX_8_RSID_CODE
     case MODE_FSQ:      return 114;         // FSQ_RSID_CODE
     case MODE_IFKP:     return 1171;        // RSID_IFKP (второй набор — ESCAPE)
@@ -289,7 +288,6 @@ static bool seg_begin(uint8_t i) {
         case MODE_CONTESTIA:ok = contestia_load_message(buf);break;
         case MODE_MFSK16:   ok = mfsk16_load_message(buf);   break;
         case MODE_THOR:     ok = thor_load_message(buf);     break;
-        case MODE_THOR8:    ok = thor8_load_message(buf);    break;
         case MODE_DOMINOEX: ok = dominoex_load_message(buf); break;
         case MODE_FSQ:      ok = fsq_load_message(buf);      break;
         case MODE_IFKP:     ok = ifkp_load_message(buf);     break;

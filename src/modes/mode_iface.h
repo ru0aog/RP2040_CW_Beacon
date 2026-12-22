@@ -23,8 +23,8 @@ enum ModeId : uint8_t {
   MODE_OLIVIA,      // Olivia 8/250
   MODE_CONTESTIA,   // Contestia 8/250
   MODE_MFSK16,      // MFSK16
-  MODE_THOR,        // THOR 11
-  MODE_THOR8,       // THOR 8
+  MODE_THOR,        // THOR
+  MODE_NAVTEX,      // зарезервирован под NAVTEX (пока не реализован)
   MODE_DOMINOEX,    // DominoEX 8
   MODE_FSQ,         // FSQ-4.5
   MODE_IFKP,        // IFKP
@@ -82,8 +82,7 @@ const Mode* mode_ax25(void);     // AX.25 UI-кадр, AFSK Bell 202 (modes/ax25
 const Mode* mode_olivia(void);   // Olivia 8/250 (modes/olivia.cpp)
 const Mode* mode_contestia(void);// Contestia 8/250 (modes/contestia.cpp)
 const Mode* mode_mfsk16(void);   // MFSK16 (modes/mfsk16.cpp)
-const Mode* mode_thor(void);     // THOR 11 (modes/thor.cpp)
-const Mode* mode_thor8(void);    // THOR 8 (modes/thor.cpp)
+const Mode* mode_thor(void);     // THOR (modes/thor.cpp)
 const Mode* mode_dominoex(void); // DominoEX 8 (modes/dominoex.cpp)
 const Mode* mode_fsq(void);      // FSQ-4.5 (modes/fsq.cpp)
 const Mode* mode_ifkp(void);     // IFKP (modes/ifkp.cpp)

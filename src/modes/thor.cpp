@@ -34,10 +34,6 @@
 #define THOR11_STEP_MHZ    10767ULL     // round(11025/1024 * 1000)
 #define THOR11_SYMBOL_US   92879UL
 
-// THOR 8: 15.625 Гц, 128000 мкс, RSID 86
-#define THOR8_STEP_MHZ     15625ULL     // 8000*2/1024
-#define THOR8_SYMBOL_US    128000UL
-
 static ModeDesc s_desc_thor11 = {
   .id              = MODE_THOR,
   .ntones          = THOR_NUMTONES,
@@ -50,40 +46,29 @@ static ModeDesc s_desc_thor11 = {
 
 void thor_set_submode(uint32_t submode) {
   switch (submode) {
-    case 4:
-      s_desc_thor11.step_mHz = 3906ULL;  s_desc_thor11.symbol_us = 256000UL;
-      s_desc_thor11.base_offset_mHz = -33201;  s_desc_thor11.narrowband = true;  break;
-    case 5:
-      s_desc_thor11.step_mHz = 5383ULL;  s_desc_thor11.symbol_us = 185760UL;
-      s_desc_thor11.base_offset_mHz = -45756;  s_desc_thor11.narrowband = true;  break;
-    case 8:
-      s_desc_thor11.step_mHz = 7812ULL;  s_desc_thor11.symbol_us = 128000UL;
+    case 4:  // SR=8000, symlen=2048, doublespaced=2 -> step=7.8125 Гц, 256 мс
+      s_desc_thor11.step_mHz = 7812ULL;  s_desc_thor11.symbol_us = 256000UL;
       s_desc_thor11.base_offset_mHz = -66402;  s_desc_thor11.narrowband = true;  break;
-    case 16:
+    case 5:  // SR=11025, symlen=2048, doublespaced=2 -> step=10.7666 Гц, 185.76 мс
+      s_desc_thor11.step_mHz = 10767ULL; s_desc_thor11.symbol_us = 185760UL;
+      s_desc_thor11.base_offset_mHz = -91516;  s_desc_thor11.narrowband = true;  break;
+    case 8:  // SR=8000, symlen=1024, doublespaced=2 -> step=15.625 Гц, 128 мс
+      s_desc_thor11.step_mHz = 15625ULL; s_desc_thor11.symbol_us = 128000UL;
+      s_desc_thor11.base_offset_mHz = -132812; s_desc_thor11.narrowband = false; break;
+    case 16: // SR=8000, symlen=512, doublespaced=1 -> step=15.625 Гц, 64 мс
       s_desc_thor11.step_mHz = 15625ULL; s_desc_thor11.symbol_us = 64000UL;
       s_desc_thor11.base_offset_mHz = -132812; s_desc_thor11.narrowband = false; break;
-    case 22:
+    case 22: // SR=11025, symlen=512, doublespaced=1 -> step=21.533 Гц, 46.44 мс
       s_desc_thor11.step_mHz = 21533ULL; s_desc_thor11.symbol_us = 46440UL;
       s_desc_thor11.base_offset_mHz = -183031; s_desc_thor11.narrowband = false; break;
     case 11:
-    default:
+    default: // SR=11025, symlen=1024, doublespaced=1 -> step=10.7666 Гц, 92.88 мс
       s_desc_thor11.step_mHz = THOR11_STEP_MHZ; s_desc_thor11.symbol_us = THOR11_SYMBOL_US;
       s_desc_thor11.base_offset_mHz = -91516;   s_desc_thor11.narrowband = true;  break;
   }
 }
 
-static const ModeDesc s_desc_thor8 = {
-  .id              = MODE_THOR8,
-  .ntones          = THOR_NUMTONES,
-  .step_mHz        = THOR8_STEP_MHZ,
-  .symbol_us       = THOR8_SYMBOL_US,
-  .narrowband      = true,          // дизер выключен (как mfsk_tx_begin в оригинале)
-  .max_msg_len     = THOR_MAX_MSG,
-  .base_offset_mHz = -132812,      // -8.5 * 15.625 Гц — центр полосы
-};
-
 static const ModeDesc* thor_desc(void)  { return &s_desc_thor11; }
-static const ModeDesc* thor8_desc(void) { return &s_desc_thor8; }
 
 // ----------------------------------------------------------------------------
 // Состояние сеанса
@@ -297,10 +282,6 @@ static uint16_t thor_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   return thor_encode_common(msg, tones, buf_size);
 }
 
-static uint16_t thor8_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
-  return thor_encode_common(msg, tones, buf_size);
-}
-
 // ----------------------------------------------------------------------------
 // Сервис: выдать тон по абсолютному расписанию
 // ----------------------------------------------------------------------------
@@ -341,7 +322,6 @@ static bool thor_service_common(uint32_t symbol_us) {
 }
 
 static bool thor_service(void)  { return thor_service_common(s_desc_thor11.symbol_us); }
-static bool thor8_service(void) { return thor_service_common(THOR8_SYMBOL_US); }
 
 static void thor_start_common(uint64_t t0_us) {
   s_t0 = t0_us;
@@ -355,7 +335,6 @@ static void thor_start_common(uint64_t t0_us) {
 }
 
 static void thor_start(uint64_t t0_us)  { thor_start_common(t0_us); }
-static void thor8_start(uint64_t t0_us) { thor_start_common(t0_us); }
 
 static void thor_abort(void) {
   s_finished = true;
@@ -373,11 +352,6 @@ bool thor_load_message(const char* msg) {
   return thor_encode(msg, nullptr, 0) > 0;
 }
 
-bool thor8_load_message(const char* msg) {
-  if (!msg || !*msg) return false;
-  return thor8_encode(msg, nullptr, 0) > 0;
-}
-
 static const Mode s_thor = {
   .desc        = thor_desc,
   .encode      = thor_encode,
@@ -387,15 +361,4 @@ static const Mode s_thor = {
   .is_finished = thor_is_finished,
 };
 
-static const Mode s_thor8 = {
-  .desc        = thor8_desc,
-  .encode      = thor8_encode,
-  .start       = thor8_start,
-  .service     = thor8_service,
-  .abort       = thor_abort,
-  .is_finished = thor_is_finished,
-};
-
 const Mode* mode_thor(void)  { return &s_thor; }
-const Mode* mode_thor8(void) { return &s_thor8; }
-

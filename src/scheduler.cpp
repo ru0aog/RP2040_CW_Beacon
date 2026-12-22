@@ -287,7 +287,6 @@ void scheduler_print() {
                      (t->mode == MODE_CONTESTIA) ? "CONTESTIA" :
                      (t->mode == MODE_MFSK16) ? "MFSK16" :
                      (t->mode == MODE_THOR) ? "THOR" :
-                     (t->mode == MODE_THOR8) ? "THOR8" :
                      (t->mode == MODE_DOMINOEX) ? "DOMINOEX" :
                      (t->mode == MODE_FSQ) ? "FSQ" :
                      (t->mode == MODE_IFKP) ? "IFKP" : "?";

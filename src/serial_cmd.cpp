@@ -256,7 +256,6 @@ static const char* sched_mode_name(uint8_t m) {
     case MODE_CONTESTIA: return "CONTESTIA";
     case MODE_MFSK16: return "MFSK16";
     case MODE_THOR: return "THOR";
-    case MODE_THOR8: return "THOR8";
     case MODE_DOMINOEX: return "DOMINOEX";
     case MODE_FSQ: return "FSQ";
     case MODE_IFKP: return "IFKP";
