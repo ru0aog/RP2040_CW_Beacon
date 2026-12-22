@@ -99,7 +99,8 @@ void vfo_pdds_release(void);
 /* Диагностика */  
 bool     vfo_pdds_running(void);  
 bool     vfo_pdds_inited(void);  
-extern uint64_t pdds_current_clk_sys_hz;  
+extern uint64_t      pdds_current_clk_sys_hz;  
+extern volatile bool pdds_cw_mode;
   
 /* VfoEngine-обёртка для vfo.cpp */  
 const VfoEngine* vfo_engine_pdds(void);

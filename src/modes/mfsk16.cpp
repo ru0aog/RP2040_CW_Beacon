@@ -135,8 +135,6 @@ static bool fec_send_code(const char* code, uint8_t* out, uint16_t* n) {
 // ----------------------------------------------------------------------------
 // Кодирование: текст -> тоны (FEC + перемежитель + Gray + преамбула)
 // ----------------------------------------------------------------------------
-static uint8_t  s_mfsk16_out[MFSK16_MAX_MSG * 24];   // статический — не на стеке
-
 static uint16_t mfsk16_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
   (void)tones; (void)buf_size;
   s_total = 0;
@@ -145,7 +143,6 @@ static uint16_t mfsk16_encode(const char* msg, uint8_t* tones, uint16_t buf_size
   s_cur_ci = 0;
 
   uint16_t n = 0;
-  uint8_t* out = s_mfsk16_out;
 
   // Преамбула: 107 нулевых бит (clearbits) + preamble/3 нулевых бит (в эфир)
   for (int i = 0; i < MFSK16_PREAMBLE; i++) {
@@ -161,13 +158,13 @@ static uint16_t mfsk16_encode(const char* msg, uint8_t* tones, uint16_t buf_size
     }
   }
   for (int i = 0; i < MFSK16_PREAMBLE / 3; i++) {
-    if (!fec_send_bit(0, out, &n)) return 0;
+    if (!fec_send_bit(0, s_tones, &n)) return 0;
   }
 
   // START: CR STX CR
-  if (!fec_send_code(mfsk_varicode['\r'], out, &n)) return 0;
-  if (!fec_send_code(mfsk_varicode[2],   out, &n)) return 0;   // STX
-  if (!fec_send_code(mfsk_varicode['\r'], out, &n)) return 0;
+  if (!fec_send_code(mfsk_varicode['\r'], s_tones, &n)) return 0;
+  if (!fec_send_code(mfsk_varicode[2],   s_tones, &n)) return 0;   // STX
+  if (!fec_send_code(mfsk_varicode['\r'], s_tones, &n)) return 0;
 
   // Полезная нагрузка: для каждого символа — varicode
   uint8_t cp_cnt = 1;
@@ -181,33 +178,32 @@ static uint16_t mfsk16_encode(const char* msg, uint8_t* tones, uint16_t buf_size
         s_msg_cp[cp_cnt] = ucp;
         s_cur_ci = cp_cnt++;
       }
-      if (!fec_send_code(mfsk_varicode[b1], out, &n)) return 0;
-      if (!fec_send_code(mfsk_varicode[b2], out, &n)) return 0;
+      if (!fec_send_code(mfsk_varicode[b1], s_tones, &n)) return 0;
+      if (!fec_send_code(mfsk_varicode[b2], s_tones, &n)) return 0;
     } else {
       if (cp_cnt <= MFSK16_MAX_MSG) {
         s_msg_cp[cp_cnt] = ucp;
         s_cur_ci = cp_cnt++;
       }
-      if (!fec_send_code(mfsk_varicode[b1], out, &n)) return 0;
+      if (!fec_send_code(mfsk_varicode[b1], s_tones, &n)) return 0;
     }
   }
   s_cur_ci = 0;
 
   // FLUSH: CR EOT CR + 1 + preamble нулей
-  if (!fec_send_code(mfsk_varicode['\r'], out, &n)) return 0;
-  if (!fec_send_code(mfsk_varicode[4],   out, &n)) return 0;   // EOT
-  if (!fec_send_code(mfsk_varicode['\r'], out, &n)) return 0;
-  if (!fec_send_bit(1, out, &n)) return 0;
+  if (!fec_send_code(mfsk_varicode['\r'], s_tones, &n)) return 0;
+  if (!fec_send_code(mfsk_varicode[4],   s_tones, &n)) return 0;   // EOT
+  if (!fec_send_code(mfsk_varicode['\r'], s_tones, &n)) return 0;
+  if (!fec_send_bit(1, s_tones, &n)) return 0;
   for (int i = 0; i < MFSK16_PREAMBLE; i++) {
-    if (!fec_send_bit(0, out, &n)) return 0;
+    if (!fec_send_bit(0, s_tones, &n)) return 0;
   }
 
-  // Gray-маппинг и упаковка в s_tones
+  // Gray-маппинг на месте в s_tones
   for (uint16_t i = 0; i < n; i++) {
-    uint8_t tone = mfsk16_grayencode(out[i] & (MFSK16_NUMTONES - 1));
-    if (s_total >= MFSK16_MAX_MSG * 24) return 0;
-    s_tones[s_total++] = tone;
+    s_tones[i] = mfsk16_grayencode(s_tones[i] & (MFSK16_NUMTONES - 1));
   }
+  s_total = n;
   return s_total;
 }
 

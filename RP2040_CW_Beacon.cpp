@@ -254,6 +254,7 @@ static void st_tx_prepare() {
   // AX.25: сетка из 2 тонов с разносом 200 Гц вокруг центральной частоты
   // (mark = freq-100, space = freq+100). vfo_prepare_grid с md->step_mHz
   // поставил бы тон 0 на freq, а не на mark — используем ax25_prepare_frequencies().
+  pdds_cw_mode = (mode_id == MODE_CW);
   bool grid_ok;
   if (mode_id == MODE_AX25) {
     ax25_prepare_frequencies(freq_hz, hw_cfg.ax25_invert);
@@ -262,6 +263,7 @@ static void st_tx_prepare() {
     grid_ok = vfo_prepare_grid(base_mHz, md->step_mHz, md->ntones);
   }
   if (!grid_ok) {
+    pdds_cw_mode = false;
     diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);      
     s_tx_task = -1;      
     beacon_tx_release(TX_OWNER_SCHED);
@@ -270,6 +272,7 @@ static void st_tx_prepare() {
   }      
   // Узкополосный режим для MFSK-мод: дизер выключен (чистый тон)
   vfo_set_narrowband(md->narrowband);
+
   // «Последняя CW частота» для внешнего ключа при [KEY_FREQ]=0    
   if (mode_id == MODE_CW) keyer_note_cw_freq(freq_hz);     
   
@@ -391,6 +394,7 @@ static void st_tx_stop() {
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
   vfo_key(false);
   led_tx(false);              // TX-индикатор в тишину — единая точка гашения
+  pdds_cw_mode = false;
   vfo_set_narrowband(false);  // вернуть штатный дизер
   vfo_dds_release();          // gpout off + running=false (no-op, если DDS не бежал)
   vfo_pdds_release();         // SM off + running=false (no-op, если PIO-DDS не бежал)

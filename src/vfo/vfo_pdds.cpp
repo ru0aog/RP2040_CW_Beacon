@@ -103,6 +103,7 @@ static volatile uint32_t pdds_target_pio_int  = 8;
 static volatile uint32_t pdds_target_pio_frac = 0;  
 static volatile uint32_t pdds_frac_dither_mask = 0x03u;  
 volatile uint8_t pdds_narrowband_mode = 0;  
+volatile bool    pdds_cw_mode = false;
   
 static volatile bool pdds_running = false;  
 static volatile bool pdds_inited  = false;  
@@ -113,6 +114,7 @@ static volatile uint32_t pdds_xorshift_state = PDDS_RAND_SEED_INIT;
 uint64_t pdds_current_clk_sys_hz = 0;
 static uint64_t pdds_clean_snap_fout_hz = 0;   // f_out чистого узла, 0 = нет snap  
 static uint32_t pdds_clean_snap_int_d   = 0;   // целый делитель чистого узла
+static uint8_t  pdds_clean_snap_frac    = 0;   // 0 (целый) или 128 (полуцелый 1/2)
 static uint64_t pdds_base_mhz = 0;  
 static uint64_t pdds_step_mhz = 0;  
   
@@ -359,32 +361,47 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
         return;    
     }  
 
-    // Сверхплотный цикл в SRAM для узкополосного режима / ВЧ (l_dmask == 0):
-    // крутится 64 итерации подряд без выхода из функции и без ветвлений.
+    // Два независимых 64-итерационных контура TPDF в SRAM при l_dmask == 0:
+    // 1) pdds_cw_mode == true  -> 24-битный TPDF (выделенный путь CW, без изменений);
+    // 2) pdds_cw_mode == false -> 25-битный TPDF (цифровые моды и RSID: убирает хрип, не размывая FFT).
     if (l_dmask == 0u) {
         uint32_t base_div = ((uint32_t)l_int << 16) | ((uint32_t)l_frac << 8);
-        uint32_t inc_div  = base_div + 0x100u; // +1 к frac (перенос в int учтён автоматически!)
+        uint32_t inc_div  = base_div + 0x100u;
         uint32_t r = loc_rand_state;
         uint32_t a = loc_acc1;
-        for (uint32_t k = 0; k < 64u; k++) {
-            r ^= r << 13;
-            r ^= r >> 17;
-            r ^= r << 5;
-            // Широкий симметричный TPDF (сумма двух RPDF по 24 бит, матожидание = 0):
-            // полностью подавляет тональные спуры возле любых дробей p/q (7/8, 6/7, 8/9 и др.).
-            int32_t r1 = (int32_t)(r & 0x00FFFFFFu);
-            int32_t r2 = (int32_t)((r >> 8) & 0x00FFFFFFu);
-            int32_t dither = (r1 + r2) - 0x00FFFFFF;
-            uint32_t s = l_step + (uint32_t)dither;
-            uint32_t old_a = a;
-            a += s;
-            *clkdiv_reg = (a < old_a) ? inc_div : base_div;
+        if (pdds_cw_mode) {
+            // телеграфный путь
+            for (uint32_t k = 0; k < 64u; k++) {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                int32_t r1 = (int32_t)(r & 0x00FFFFFFu);
+                int32_t r2 = (int32_t)((r >> 8) & 0x00FFFFFFu);
+                int32_t dither = (r1 + r2) - 0x00FFFFFF;
+                uint32_t s = l_step + (uint32_t)dither;
+                uint32_t old_a = a;
+                a += s;
+                *clkdiv_reg = (a < old_a) ? inc_div : base_div;
+            }
+        } else {
+            // цифровой путь
+            for (uint32_t k = 0; k < 64u; k++) {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                int32_t r1 = (int32_t)(r & 0x03FFFFFFu);
+                int32_t r2 = (int32_t)((r >> 6) & 0x03FFFFFFu);
+                int32_t dither = (r1 + r2) - 0x03FFFFFF;
+                uint32_t s = l_step + (uint32_t)dither;
+                uint32_t old_a = a;
+                a += s;
+                *clkdiv_reg = (a < old_a) ? inc_div : base_div;
+            }
         }
         loc_rand_state = r;
         loc_acc1 = a;
         return;
     }
-
 
     
     loc_rand_state ^= loc_rand_state << 13; 
@@ -394,49 +411,66 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
     int32_t r_bits = (int32_t)(loc_rand_state & 0x0Fu);  
     uint32_t step = l_step + (uint32_t)((r_bits << 1) - 15);  
   
-    uint32_t carry1 = __builtin_add_overflow(loc_acc1, step,  
-                                             &loc_acc1) ? 1u : 0u;  
-    uint32_t carry2 = __builtin_add_overflow(loc_acc2, loc_acc1,  
-                                             &loc_acc2) ? 1u : 0u;  
-    int32_t total_correction = (int32_t)carry1 + (int32_t)carry2 -  
-                               (int32_t)loc_m2_carry_prev;  
-    loc_m2_carry_prev = carry2;  
+    int32_t total_correction = 0;  
+  
+    if (l_dmask == 0u) {  
+        uint32_t old_acc = loc_acc1;  
+        loc_acc1 += step;  
+        total_correction = (loc_acc1 < old_acc);  
+    } else {  
+        uint32_t carry1 = __builtin_add_overflow(loc_acc1, step,  
+                                                 &loc_acc1) ? 1u : 0u;  
+        uint32_t carry2 = __builtin_add_overflow(loc_acc2, loc_acc1,  
+                                                 &loc_acc2) ? 1u : 0u;  
+        total_correction = (int32_t)carry1 + (int32_t)carry2 -  
+                           (int32_t)loc_m2_carry_prev;  
+        loc_m2_carry_prev = carry2;  
+    }  
   
     int32_t current_frac = l_frac + total_correction;  
     int32_t current_int  = l_int;  
   
-    uint32_t r1 = (loc_rand_state >> 8)  & l_dmask;  
-    uint32_t r2 = (loc_rand_state >> 16) & l_dmask;  
-    current_frac += (int32_t)(r1 + r2) - (int32_t)l_dmask;  
+    if (l_dmask != 0u) {  
+        uint32_t r1 = (loc_rand_state >> 8)  & l_dmask;  
+        uint32_t r2 = (loc_rand_state >> 16) & l_dmask;  
+        current_frac += (int32_t)(r1 + r2) - (int32_t)l_dmask;  
+    }  
   
     current_int  += (current_frac >> 8);  
     current_frac &= 0xFF;  
   
     *clkdiv_reg = ((uint32_t)current_int << 16) |  
                   ((uint32_t)current_frac << 8);  
-}
+}  
   
 // ----------------------------------------------------------------------------  
 // Метрика кандидата автотюна  
 // ----------------------------------------------------------------------------  
-static uint32_t pdds_step_min_dist_to_rationals(uint32_t step) {  
-    // Все несократимые дроби p/q для q = 2..8 в масштабе 2^32 (плюс 0)
-    static const uint32_t ANCHORS[] = {
-        0x00000000u, 0x20000000u, 0x24924925u, 0x2AAAAAABu, 0x33333333u,
-        0x40000000u, 0x49249249u, 0x55555555u, 0x60000000u, 0x66666666u,
-        0x6DB6DB6Eu, 0x80000000u, 0x92492492u, 0x9999999Au, 0xA0000000u,
-        0xAAAAAAABu, 0xB6DB6DB7u, 0xC0000000u, 0xCCCCCCCDu, 0xD5555555u,
-        0xDB6DB6DBu, 0xE0000000u
-    };
-    uint32_t best = 0xFFFFFFFFu;
-    for (uint32_t i = 0; i < (sizeof(ANCHORS) / sizeof(ANCHORS[0])); i++) {
-        uint32_t a = ANCHORS[i];
-        uint32_t d = (step >= a) ? (step - a) : (a - step);
-        if (d > 0x80000000u) d = 0u - d;
-        if (d < best) best = d;
+static uint32_t pdds_step_min_dist_to_k8(uint32_t step) {  
+    uint32_t best = (1u << 28);  
+    for (uint32_t k = 0; k < 8; k++) {  
+        uint32_t a = k << 29;  
+        uint32_t d = step - a;  
+        if (d > 0x80000000u) d = 0u - d;  
+        if (d < best) best = d;  
+    }  
+    // Для цифрового пути (pdds_cw_mode == false) дополнительно отсекаем якоря 1/3, 2/3, 2/7, 5/7
+    // с расширенной зоной отталкивания, не затрагивая метрику телеграфного пути.
+    if (!pdds_cw_mode) {
+        static const uint32_t DIGI_ANCHORS[4] = {
+            0x55555555u, 0xAAAAAAABu, // 1/3, 2/3
+            0x49249249u, 0xB6DB6DB7u  // 2/7, 5/7
+        };
+        for (int i = 0; i < 4; i++) {
+            uint32_t d = step - DIGI_ANCHORS[i];
+            if (d > 0x80000000u) d = 0u - d;
+            d >>= 1; // удваиваем эффективный пояс вокруг 1/3 и 2/7 для многотоновых сеток
+            if (d < best) best = d;
+        }
     }
-    return best;
-}
+
+    return best;  
+}  
   
 static uint64_t pdds_frac_spur_power_pen(uint16_t pio_int, uint8_t pio_frac) {  
     if (pio_frac == 0) return 0;  
@@ -567,10 +601,10 @@ static uint64_t pdds_pll_metric_verbose(uint64_t clk_sys_hz, uint64_t target_mhz
     }  
   
     if (test.dds_step != 0) { 
-        uint32_t dist_rat = pdds_step_min_dist_to_rationals(test.dds_step);  
-        b->center_dist = dist_rat;  
-        if (dist_rat < PDDS_K8_BELT) {  
-            uint64_t deficit = (uint64_t)(PDDS_K8_BELT - dist_rat);  
+        uint32_t dist_k8 = pdds_step_min_dist_to_k8(test.dds_step);  
+        b->center_dist = dist_k8;  
+        if (dist_k8 < PDDS_K8_BELT) {  
+            uint64_t deficit = (uint64_t)(PDDS_K8_BELT - dist_k8);  
             b->mash_penalty = (deficit * deficit) >> 14;  
         }  
         b->total_metric += b->mash_penalty;  
@@ -639,10 +673,11 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
     uint64_t f0_metric = UINT64_MAX;    
     uint32_t f0_int    = 0;
 
-    // чистый узел: frac=0 && dds_step=0 — точное целое попадание,      
-    // статический тон без дизера. Snap в пределах ±PDDS_CLEAN_SNAP_HZ.      
+    // чистый узел: frac=0 (целый) или frac=128 (полуцелый 1/2) и dds_step=0 —
+    // статический тон без дизера. Snap в пределах ±PDDS_SNAP_RANGE.      
     bool          clean_found = false;      
     uint64_t      clean_err   = UINT64_MAX;      
+    uint64_t      clean_cost  = UINT64_MAX;
     PddsPllConfig clean_pll   = best_pll;      
     uint64_t      clean_fout  = 0;
 
@@ -669,30 +704,34 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
                                                 &brk, &test);  
                     if (test.pio_int < 2) continue;    
   
-                    // чистый узел: ближайший ЦЕЛЫЙ делитель int_d для этого        
-                    // clk_sys. f_out = clk/(2·int_d) — статический тон        
+                    // чистый узел: целый делитель (2*pi, frac=0) или полуцелый (2*pi+1, frac=128)
+                    // f_out = clk / half_div — статический тон без программного дизера.
                     {  
-                        uint64_t tgt   = target_mhz / 1000ULL;  
-                        uint64_t int_d = (clk_sys_hz + tgt) / (2ULL * tgt);  
-                        // ближайший целый делитель ±1 — уплотняет сетку узлов  
-                        for (int64_t d = (int64_t)int_d - 1;  
-                             d <= (int64_t)int_d + 1; d++) {  
-                            if (d < 2 || d > 0xFFFF) continue;  
-                            uint64_t f_out = clk_sys_hz / (2ULL * (uint64_t)d);  
+                        uint64_t tgt      = target_mhz / 1000ULL;  
+                        uint64_t half_mid = (clk_sys_hz + tgt / 2ULL) / tgt;  
+                        for (int64_t hd = (int64_t)half_mid - 2;  
+                             hd <= (int64_t)half_mid + 2; hd++) {  
+                            if (hd < 4 || hd > 131070) continue;  
+                            uint32_t pi    = (uint32_t)(hd >> 1);
+                            uint8_t  pf    = (hd & 1) ? 128u : 0u;
+                            uint64_t f_out = clk_sys_hz / (uint64_t)hd;  
                             uint64_t err   = (f_out > tgt) ? f_out - tgt  
                                                            : tgt - f_out;  
-                            if (err < clean_err) {  
-                                clean_err          = err;  
-                                clean_found        = true;  
-                                clean_fout         = f_out;  
-                                pdds_clean_snap_int_d = (uint32_t)d;  
-                                clean_pll.fbdiv    = fbdiv;  
-                                clean_pll.p1       = p1;  
-                                clean_pll.p2       = p2;  
-                                clean_pll.refdiv   = refdiv;  
-                                clean_pll.clk_sys_hz = clk_sys_hz;  
-                                clean_pll.vsel     = (uint32_t)pdds_vsel_for(clk_sys_hz);  
-                                clean_pll.is_oc    = (clk_sys_hz > PDDS_CLK_SYS_NOMINAL_HZ);  
+                            uint64_t cost  = err + (pf ? 10ULL : 0ULL); // приоритет frac=0
+                            if (cost < clean_cost) {  
+                                clean_cost            = cost;
+                                clean_err             = err;  
+                                clean_found           = true;  
+                                clean_fout            = f_out;  
+                                pdds_clean_snap_int_d = pi;  
+                                pdds_clean_snap_frac  = pf;
+                                clean_pll.fbdiv       = fbdiv;  
+                                clean_pll.p1          = p1;  
+                                clean_pll.p2          = p2;  
+                                clean_pll.refdiv      = refdiv;  
+                                clean_pll.clk_sys_hz  = clk_sys_hz;  
+                                clean_pll.vsel        = (uint32_t)pdds_vsel_for(clk_sys_hz);  
+                                clean_pll.is_oc       = (clk_sys_hz > PDDS_CLK_SYS_NOMINAL_HZ);  
                             }  
                         }  
                     }
@@ -956,12 +995,13 @@ static bool vfo_pdds_init_mhz(uint64_t base_mHz,
 
     pdds_rebuild_tone_table(pdds_base_mhz, pdds_step_mhz);    
     if (clean_snapped && pdds_clean_snap_int_d >= 2) {  
-        // Чистый узел: clkdiv = int_d.0 напрямую — f_out = clk/(2·int_d)  
-        // точно, без усечения до целых Гц и без дизера.  
+        // Чистый узел: clkdiv = int_d.0 или int_d.128 напрямую —
+        // f_out = clk/(2·int_d + frac/128) точно и без дизера.  
         pdds_tones[0].pio_int  = (uint16_t)pdds_clean_snap_int_d;  
-        pdds_tones[0].pio_frac = 0;  
+        pdds_tones[0].pio_frac = pdds_clean_snap_frac;  
         pdds_tones[0].dds_step = 0;  
         pdds_clean_snap_int_d  = 0;  
+        pdds_clean_snap_frac   = 0;
     }
     vfo_pdds_set_tone_instant(0);  
     vfo_pdds_dither_reset();  
