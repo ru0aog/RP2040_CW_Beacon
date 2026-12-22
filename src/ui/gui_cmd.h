@@ -10,4 +10,6 @@ void gui_cmd_gtx(char* arg);
 void gui_cmd_stmon(char* arg);
 // GREV [0|1] — вкл/выкл глобальное зеркалирование тонов всех многотоновых мод (LSB/USB)
 void gui_cmd_grev(char* arg);
+// GFREQ [freq_hz] — чтение/сохранение рабочей частоты [FREQ_PANEL] в SET.TXT
+void gui_cmd_gfreq(char* arg);
 

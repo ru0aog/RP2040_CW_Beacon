@@ -98,6 +98,8 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->vfo_backend    = 0;           // AUTO
   hw->vfo_reverse    = false;       // 0 = обычный порядок тонов (USB)
   hw->si5351_clk_out = 0;  
+  hw->panel_freq_hz  = 14075300UL;  // рабочая частота панели по умолчанию
+
   hw->debug_flag     = true;  
   hw->led_enable     = true;  
   hw->xosc_corr_ppb  = 0;  
@@ -168,6 +170,11 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
     hw->si5351_clk_out = (uint8_t)constrain(s.toInt(), 0, 2);
   if (find_tag(t, len, "REVERSE", &s))  
     hw->vfo_reverse = (s.toInt() != 0);
+  if (find_tag(t, len, "FREQ_PANEL", &s)) {
+    unsigned long f = strtoul(s.c_str(), NULL, 10);
+    if (f >= 8000UL && f <= 256000000UL)
+      hw->panel_freq_hz = (uint32_t)f;
+  }
   if (find_tag(t, len, "SCAN_EXCLUDE", &s)) hw->scan_exclude = s;  
   if (find_tag(t, len, "DEBUG", &s))        hw->debug_flag = (s.toInt() != 0);  
   if (find_tag(t, len, "LED_ENABLE", &s))   hw->led_enable = (s.toInt() != 0);  
@@ -367,6 +374,8 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[SI5351_CLK_OUT]=0\r\n"
     ";[REVERSE] — зеркалирование тонов всех многотоновых мод: 0=USB (норма), 1=LSB (инверсия)\r\n"  
     "[REVERSE]=0\r\n"
+    ";[FREQ_PANEL] — рабочая частота ручной передачи (панель управления), Гц\r\n"
+    "[FREQ_PANEL]=14065000\r\n"
     "[SCAN_EXCLUDE]=16,25\r\n"
     "[DEBUG]=1\r\n"  
     "[LED_ENABLE]=1\r\n"

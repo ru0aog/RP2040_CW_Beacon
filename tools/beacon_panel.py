@@ -52,10 +52,17 @@ RSID_NAMES = {
     "26": "CW", "39": "RTTY45", "40": "RTTY50", "41": "RTTY75",
     "104": "FELD_HELL",
     "70": "AX25", "69": "OLIVIA_8_250", "49": "CONTESTIA_8_250",
-    "57": "MFSK16", "143": "THOR11", "86": "THOR8/DOMINOEX_8",
+    "57": "MFSK16", "137": "THOR8", "143": "THOR11", "86": "DOMINOEX_8",
     "114": "FSQ", "1171": "IFKP",
 }
-RSID_PRESETS = tuple(RSID_NAMES.keys()) 
+RSID_PRESETS = tuple(RSID_NAMES.keys())
+
+MODE_TO_RSID = {
+    "CW": 26, "RTTY": 39, "HELL": 104, "AX25": 70,
+    "OLIVIA": 69, "CONTESTIA": 49, "MFSK16": 57,
+    "THOR": 143, "THOR8": 137, "DOMINOEX": 86,
+    "FSQ": 114, "IFKP": 1171,
+}
   
 ST_RE = re.compile(    
     r"\[ST\]\s+state=(\d+)"    
@@ -194,8 +201,14 @@ class BeaconPanel(tk.Tk):
         self._prog_idx = 0         # последний подтверждённый [ST] индекс    
         self._prog_total = 0    
         self._prog_sym_ms = 0.0    # длительность символа, мс (RTTY)      
-        self._stmon_on = False     # STMON: телеметрия [ST] вкл/выкл  
+        self._stmon_on = False     # STMON: телеметрия [ST] вкл/выкл
+        self._rev_on = False       # GREV: глобальное зеркалирование тонов (LSB)
+        self._beacon_freq = None   # последняя известная частота [FREQ_PANEL] маяка
+        self._pending_gtx = None   # отложенная команда основной моды после RSID
+        self._rsid_seen_tx = False # флаг: RSID уже вошёл в TX_ACTIVE (state=7)
+        self._pending_job = None   # after-таймер паузы между RSID и модой
         self.after(50, self._drain_queue)        
+
         self.protocol("WM_DELETE_WINDOW", self._on_close)  
   
     # --- виджеты -----------------------------------------------------------  
@@ -287,8 +300,13 @@ class BeaconPanel(tk.Tk):
         self.stmon_btn = ttk.Button(row3, text="STMON", width=7,    
                                     command=self._toggle_stmon)    
         self.stmon_btn.pack(side="left", padx=2)    
+        # REV — глобальное зеркалирование тонов (GREV): «REV*» = включено (LSB)    
+        self.rev_btn = ttk.Button(row3, text="REV", width=6,    
+                                  command=self._toggle_rev)    
+        self.rev_btn.pack(side="left", padx=2)    
         ttk.Button(row3, text="HELP", width=7,  
                    command=lambda: self._send("HELP")).pack(side="right", padx=2)  
+
   
         # окно передаваемого текста — накапливает ch=U+XXXX из [ST]    
         txf = ttk.LabelFrame(self, text="Передаётся")    
@@ -299,68 +317,71 @@ class BeaconPanel(tk.Tk):
         self._tx_chars = []          # накопленные символы текущей посылки      
         self._last_idx = None        # последний обработанный sym-индекс      
     
-        # панель передачи      
+        # панель передачи (фиксированная сетка: 2 строки управления + строка текста)
         tx = ttk.LabelFrame(self, text="Передача (GTX)")    
         tx.pack(fill="x", padx=6, pady=4)  
   
-        ttk.Label(tx, text="Мода:").grid(row=0, column=0, sticky="w")    
+        # --- Строка 0: Мода | Частота | Чекбокс RSID ---
+        ttk.Label(tx, text="Мода:").grid(row=0, column=0, sticky="w", pady=(2, 2))    
         self.mode_var = tk.StringVar(value="CW")    
         self.mode_box = ttk.Combobox(tx, textvariable=self.mode_var,    
-                                     values=MODES, width=7, state="readonly")    
-        self.mode_box.grid(row=0, column=1, padx=(2, 8), sticky="w")    
+                                     values=MODES, width=9, state="readonly")    
+        self.mode_box.grid(row=0, column=1, padx=(2, 10), pady=(2, 2), sticky="w")    
         self.mode_box.bind("<<ComboboxSelected>>", self._on_mode)    
     
-        ttk.Label(tx, text="Частота, Гц:").grid(row=0, column=2, sticky="w")    
+        ttk.Label(tx, text="Частота, Гц:").grid(row=0, column=2, sticky="w", pady=(2, 2))    
         self.freq_var = tk.StringVar(value="14065000")    
         self.freq_ent = ttk.Entry(tx, textvariable=self.freq_var, width=12)    
-        self.freq_ent.grid(row=0, column=3, padx=(2, 8), sticky="w")    
+        self.freq_ent.grid(row=0, column=3, padx=(2, 10), pady=(2, 2), sticky="w")    
         self._entry_menu(self.freq_ent)    
+
+        self.use_rsid_var = tk.BooleanVar(value=False)
+        self.use_rsid_chk = ttk.Checkbutton(tx, text="RSID", variable=self.use_rsid_var)
+        self.use_rsid_chk.grid(row=0, column=4, columnspan=2, padx=(2, 4), pady=(2, 2), sticky="w")
     
+        # --- Строка 1: Параметры выбранной моды (постоянная высота) ---
         self.param_lbl = ttk.Label(tx, text="WPM:")        
-        self.param_lbl.grid(row=0, column=4, sticky="w")        
+        self.param_lbl.grid(row=1, column=0, sticky="w", pady=(2, 4))        
         self.param_var = tk.StringVar(value="20")        
-        # Combobox: для RTTY — пресеты бод, для остальных мод работает как Entry      
-        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=6)    
-        self.param_ent.grid(row=0, column=5, sticky="w")    
+        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=9)    
+        self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")    
         self._entry_menu(self.param_ent)      
-        # расшифровка выбранного кода (RSID) — серая подсказка справа от поля;    
-        # создаём здесь, до первого вызова _on_mode — иначе AttributeError    
+
+        # подсказка RSID (или «Параметры: по умолчанию» для безпараметровых мод)
         self.param_tip_lbl = ttk.Label(tx, text="", foreground="gray")      
-        self.param_tip_lbl.grid(row=0, column=6, columnspan=3, sticky="w")      
-        # обновлять подсказку и на выбор из списка, и на ручной ввод      
+        self.param_tip_lbl.grid(row=1, column=2, columnspan=6, sticky="w", pady=(2, 4))      
         self.param_ent.bind("<<ComboboxSelected>>", self._on_param)      
         self.param_ent.bind("<KeyRelease>", self._on_param)      
     
-        # доп. параметры RTTY — отдельная строка 1 (видна только для RTTY):  
-        # бод (param_ent переезжает сюда), разнос, чекбокс инверсии  
-        self.rtty_baud_lbl = ttk.Label(tx, text="Бод:")  
+        # доп. параметры RTTY (разнос и чекбокс инверсии mark/space)
         self.rtty_shift_lbl = ttk.Label(tx, text="Разнос, Гц:")        
         self.rtty_shift_var = tk.StringVar(value="170")      
-        self.rtty_inv_var   = tk.BooleanVar(value=False)   # инверсия mark/space      
+        self.rtty_inv_var   = tk.BooleanVar(value=False)
         self.rtty_shift_ent = ttk.Entry(tx, textvariable=self.rtty_shift_var, width=6)        
         self._entry_menu(self.rtty_shift_ent)        
         self.rtty_inv_chk = ttk.Checkbutton(tx, text="Инверсия",      
                                           variable=self.rtty_inv_var)      
   
-        ttk.Label(tx, text="Текст:").grid(row=2, column=0, sticky="w")    
+        # --- Строка 2: Текст и кнопки ---
+        ttk.Label(tx, text="Текст:").grid(row=2, column=0, sticky="w", pady=(2, 2))    
         self.text_var = tk.StringVar(value="--- TEST RU0AOG/В ----")  
         self.text_ent = ttk.Entry(tx, textvariable=self.text_var, width=20)          
-        self.text_ent.grid(row=2, column=1, columnspan=8, sticky="we", padx=4)               
+        self.text_ent.grid(row=2, column=1, columnspan=8, sticky="we", padx=4, pady=(2, 2))               
         self._entry_menu(self.text_ent)      
       
-        # кнопки — под-фрейм в последней колонке 9, прижат вправо;    
-        # колонок за ней нет — улететь за край не могут    
         btn_fr = ttk.Frame(tx)    
-        btn_fr.grid(row=2, column=9, sticky="e", padx=4)    
+        btn_fr.grid(row=2, column=9, sticky="e", padx=4, pady=(2, 2))    
         ttk.Button(btn_fr, text="Передать", command=self._send_gtx).pack(side="left", padx=(0, 4))  
-        self.stop_btn = ttk.Button(btn_fr, text="СТОП", command=lambda: self._send("TXSTOP"))  
+        self.stop_btn = ttk.Button(btn_fr, text="СТОП", command=self._stop_tx)  
         self.stop_btn.pack(side="left")  
   
-        # вес на колонке 8 — она внутри спана поля «Текст»: лишняя ширина  
-        # окна уходит в поле, кнопки остаются прижатыми к правому краю  
         for c in range(0, 10):  
             tx.columnconfigure(c, weight=0)  
         tx.columnconfigure(8, weight=1)  
+
+        # инициализировать строку 1 под начальную моду (CW)
+        self._on_mode()
+
   
         # строка ручных команд  
         cmd = ttk.Frame(self)  
@@ -411,47 +432,61 @@ class BeaconPanel(tk.Tk):
     def _on_mode(self, _=None):    
         mode = self.mode_var.get()  
         hint = PARAM_HINT.get(mode, "")    
-        self.param_lbl.config(text=(hint + ":") if hint else "Парам:")    
-        self.param_ent.config(state="normal" if hint else "disabled")    
-        # RTTY: бод и разнос редактируемые — уходят в RTTYTX <freq> <baud_x100> <shift>;    
-        # чекбокс «Инверсия» делает разнос отрицательным (-170 = INV)        
+
+        # чекбокс RSID доступен только для мод, у которых есть код RSID (и не для самой RSID)
+        has_rsid = (mode in MODE_TO_RSID)
+        self.use_rsid_chk.config(state="normal" if has_rsid else "disabled")
+        if not has_rsid:
+            self.use_rsid_var.set(False)
+
         if mode == "RTTY":          
-            self.param_var.set("45.45")          
+            self.param_lbl.grid(row=1, column=0, sticky="w", pady=(2, 4))
+            self.param_lbl.config(text="Бод:")
+            self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")
             self.param_ent.config(state="normal",          
                                   values=("45.45", "50", "75", "100", "110", "150", "300"))            
-            # строка 1: Бод / Разнос / Инверсия — param_ent переезжает из строки 0    
-            self.param_lbl.grid_remove()                       # «WPM:» в строке 0 не нужен    
-            self.param_tip_lbl.grid_remove()                   # и подсказка тоже  
-            self.param_ent.grid(row=1, column=1, padx=(2, 8), sticky="w")    
-            self.rtty_baud_lbl.grid(row=1, column=0, sticky="w")  
-            self.rtty_shift_lbl.grid(row=1, column=2, sticky="w")          
-            self.rtty_shift_ent.grid(row=1, column=3, padx=(2, 8), sticky="w")          
-            self.rtty_inv_chk.grid(row=1, column=4, padx=(2, 0), sticky="w")          
-        else:                
-            # CW — пресеты WPM, RSID — пресеты кодов (оба редактируемые)    
-            self.param_ent.config(values=    
-                CW_WPM_PRESETS if mode == "CW" else    
-                RSID_PRESETS if mode == "RSID" else ())              
-            # дефолт параметра по моде — иначе в WPM остаётся "45.45" от RTTY            
-            self.param_var.set({"CW": "20", "RSID": "26"}.get(mode, ""))             
-            # param_ent возвращается в строку 0, строка 1 прячется    
-            self.param_lbl.grid(row=0, column=4, sticky="w")    
-            self.param_ent.grid(row=0, column=5, padx=(2, 8), sticky="w")  
-            # расшифровка выбранного кода — только для RSID    
+            self.param_var.set("45.45")          
+            self.param_tip_lbl.grid_remove()
+            self.rtty_shift_lbl.grid(row=1, column=2, sticky="w", pady=(2, 4))          
+            self.rtty_shift_ent.grid(row=1, column=3, padx=(2, 10), pady=(2, 4), sticky="w")          
+            self.rtty_inv_chk.grid(row=1, column=4, columnspan=2, padx=(2, 0), pady=(2, 4), sticky="w")          
+        elif hint:                
+            self.rtty_shift_lbl.grid_remove()  
+            self.rtty_shift_ent.grid_remove()            
+            self.rtty_inv_chk.grid_remove()            
+            self.param_lbl.grid(row=1, column=0, sticky="w", pady=(2, 4))
+            self.param_lbl.config(text=hint + ":")
+            self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")
+            self.param_ent.config(state="normal", values=(
+                CW_WPM_PRESETS if mode == "CW" else
+                RSID_PRESETS if mode == "RSID" else ()))
+            self.param_var.set({"CW": "20", "RSID": "143"}.get(mode, ""))
             if mode == "RSID":    
-                self.param_tip_lbl.grid(row=0, column=6, columnspan=3, sticky="w")    
+                self.param_tip_lbl.grid(row=1, column=2, columnspan=6, sticky="w", pady=(2, 4))    
                 self._on_param()    
             else:    
-                self.param_tip_lbl.grid_remove()    
-            self.rtty_baud_lbl.grid_remove()  
-            self.rtty_shift_lbl.grid_remove()            
+                self.param_tip_lbl.config(text="скорость передачи (5..40 WPM)")
+                self.param_tip_lbl.grid(row=1, column=2, columnspan=6, sticky="w", pady=(2, 4))
+        else:
+            # безпараметровая мода: оставляем строку 1 видимой с подписью-заглушкой
+            self.rtty_shift_lbl.grid_remove()  
             self.rtty_shift_ent.grid_remove()            
-            self.rtty_inv_chk.grid_remove()      
+            self.rtty_inv_chk.grid_remove()            
+            self.param_lbl.grid_remove()
+            self.param_ent.grid_remove()
+            self.param_tip_lbl.config(text="Параметры: по умолчанию")
+            self.param_tip_lbl.grid(row=1, column=0, columnspan=8, sticky="w", pady=(2, 4))
+
 
     def _toggle_stmon(self):      
         self._stmon_on = not self._stmon_on      
         self._send("STMON 1" if self._stmon_on else "STMON 0")      
         self.stmon_btn.config(text="STMON*" if self._stmon_on else "STMON")      
+
+    def _toggle_rev(self):      
+        self._rev_on = not self._rev_on      
+        self._send("GREV 1" if self._rev_on else "GREV 0")      
+        self.rev_btn.config(text="REV*" if self._rev_on else "REV")      
   
     def _sync_time(self):  
         """TIME: записать в RTC платы время ПК.  
@@ -469,7 +504,19 @@ class BeaconPanel(tk.Tk):
             self._log(">> " + cmd, "tx")    
         self.cmd_var.set("")    
   
+    def _cancel_pending_gtx(self):
+        self._pending_gtx = None
+        self._rsid_seen_tx = False
+        if self._pending_job:
+            self.after_cancel(self._pending_job)
+            self._pending_job = None
+
+    def _stop_tx(self):
+        self._cancel_pending_gtx()
+        self._send("TXSTOP")
+
     def _send_gtx(self):  
+        self._cancel_pending_gtx()
         mode = self.mode_var.get()  
         freq = self.freq_var.get().strip()  
         param = self.param_var.get().strip()  
@@ -477,6 +524,9 @@ class BeaconPanel(tk.Tk):
         if not freq.isdigit():  
             self._log("!! частота должна быть в Гц", "sys")  
             return  
+        if freq != self._beacon_freq:  
+            self._beacon_freq = freq  
+            self._send(f"GFREQ {freq}")  
         if mode == "RTTY":  
             try:  
                 baud = int(float(self.param_var.get().strip()) * 100)  
@@ -488,19 +538,35 @@ class BeaconPanel(tk.Tk):
                 shift = 170    
             if self.rtty_inv_var.get():    
                 shift = -shift    
-            # RTTYTX <freq> <baud_x100> <shift> <text>; shift<0 = INV    
-            self._send(f"RTTYTX {freq} {baud} {shift} {text}")    
-            return  
-        parts = ["GTX", mode, freq]      
-        if PARAM_HINT.get(mode) and param:      
-            try:    
-                param = str(int(float(param)))   # "45.45" → "45", мусор → пропуск    
-            except ValueError:    
-                param = ""    
-            if param:    
-                parts.append(param)      
-        parts.append(text)    
-        self._send(" ".join(parts))    
+            main_cmd = f"RTTYTX {freq} {baud} {shift} {text}"
+        else:
+            parts = ["GTX", mode, freq]      
+            if PARAM_HINT.get(mode) and param:      
+                try:    
+                    param = str(int(float(param)))
+                except ValueError:    
+                    param = ""    
+                if param:    
+                    parts.append(param)      
+            if text:
+                parts.append(text)    
+            main_cmd = " ".join(parts)
+
+        # Если стоит галочка RSID — сначала шлём RSID-маркер, а main_cmd ставим в очередь
+        if self.use_rsid_var.get() and mode in MODE_TO_RSID:
+            rsid_code = MODE_TO_RSID[mode]
+            if mode == "RTTY":
+                b_val = round(float(self.param_var.get().strip() or 45.45), 2)
+                if b_val == 50:
+                    rsid_code = 40
+                elif b_val == 75:
+                    rsid_code = 41
+            self._pending_gtx = main_cmd
+            self._rsid_seen_tx = False
+            self._send(f"GTX RSID {freq} {rsid_code}")
+        else:
+            self._send(main_cmd)    
+
   
     def _drain_queue(self):  
         try:  
@@ -521,6 +587,14 @@ class BeaconPanel(tk.Tk):
                     mver = re.search(r"RP2040_CW_Beacon\s+(\S+)\s+\((\d{4}-\d{2}-\d{2})\)", text)  
                     if mver:  
                         self.title(f"RP2040 Beacon Panel — v{mver.group(1)} ({mver.group(2)})")  
+                    mrev = re.match(r"^GREV=([01])$", text.strip())  
+                    if mrev:  
+                        self._rev_on = (mrev.group(1) == "1")  
+                        self.rev_btn.config(text="REV*" if self._rev_on else "REV")  
+                    mfreq = re.match(r"^GFREQ=(\d+)$", text.strip())  
+                    if mfreq:  
+                        self._beacon_freq = mfreq.group(1)  
+                        self.freq_var.set(self._beacon_freq)  
                     self._log(text)  
                 elif kind == "conn":            
                     self.status_var.set(f" подключено: {text}")            
@@ -533,6 +607,9 @@ class BeaconPanel(tk.Tk):
                     self.tx_q.put("STMON 1")   # телеметрия — автоматически            
                     self._stmon_on = True    
                     self.stmon_btn.config(text="STMON*")    
+                    self.tx_q.put("GREV")      # запросить текущее состояние [REVERSE] из SET.TXT  
+                    self.tx_q.put("GFREQ")     # запросить сохранённую частоту [FREQ_PANEL] из SET.TXT  
+
                     self._set_lamp("#00dd00", "READY")    
                     self.st_info_var.set("IDLE")        
                     # heartbeat: grace-период до первого PONG, запуск цикла    
@@ -551,7 +628,13 @@ class BeaconPanel(tk.Tk):
                     self._st_state = None        
                     self._stmon_on = False   # после реконнекта STMON в прошивке выкл    
                     self.stmon_btn.config(text="STMON")    
+                    self._rev_on = False    
+                    self.rev_btn.config(text="REV")    
+                    self._beacon_freq = None    
+                    self._cancel_pending_gtx()    
+
                     if self._flash_job:     # вспышка не должна вернуть цвет поверх OFFLINE    
+
                         self.after_cancel(self._flash_job)    
                         self._flash_job = None    
                     self._prog_stop()    
@@ -644,6 +727,16 @@ class BeaconPanel(tk.Tk):
         else:      
             self.prog["value"] = 0      
             self._prog_stop()      
+        # Двухступенчатая передача: после окончания RSID (state=7 -> state=2) запускаем основную моду
+        if self._pending_gtx:
+            if mode == "RSID" and st in (6, 7, 8):
+                self._rsid_seen_tx = True
+            elif st == 2 and self._rsid_seen_tx:
+                cmd_to_send = self._pending_gtx
+                self._cancel_pending_gtx()
+                # Пауза 2000 мс (2 сек) перед стартом основной моды
+                self._pending_job = self.after(2000, lambda c=cmd_to_send: self._send(c))
+
         # окно «Передаётся»: сброс на TX_PREPARE, накопление по смене idx    
         if st == 6:                              # TX_PREPARE — новая посылка    
             self._tx_chars = []    
