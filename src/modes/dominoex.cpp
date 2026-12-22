@@ -198,8 +198,8 @@ static uint16_t dominoex_encode(const char* msg, uint8_t* tones, uint16_t buf_si
   uint16_t n = 0;
   static uint8_t out[DOMEX_MAX_MSG * 6];
 
-  // PREAMBLE: 4× idle (secondary NUL, как в fldigi dominoex.cxx)
-  for (int i = 0; i < 4; i++)
+  // PREAMBLE: 8× idle (прогрев АРУ приёмника и захват тактов до первого символа текста)
+  for (int i = 0; i < 8; i++)
     if (!dominoex_send_idle(out, &n)) return 0;
 
   // START: CR STX CR
