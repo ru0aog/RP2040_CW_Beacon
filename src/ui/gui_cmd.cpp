@@ -24,6 +24,7 @@ extern uint32_t g_tx_freq_override;
 extern uint8_t  g_tx_mode_override;  
 extern uint8_t  g_cw_wpm;    
 extern uint8_t  g_tx_wpm_override;   // WPM из CWTX/GTX — одноразовый, сброс в st_tx_stop  
+extern uint32_t g_tx_submode;        // подрежим из GTX — одноразовый, сброс в st_tx_stop
 extern bool     g_rtty_invert;    
 extern uint16_t g_rtty_baud_x100;   // RTTY: бод x100 (RTTYTX/GTX)    
 extern int16_t  g_rtty_shift_hz;    // RTTY: разнос, <0 = INV    
@@ -221,8 +222,16 @@ void gui_cmd_gtx(char* arg) {
         if (param < 0 || param > 0x0FFF) { printf("ERR GTX: rsid code 0..4095\n"); return; }  
         g_rsid_code = (uint16_t)param;  
         break;  
+    case MODE_FSQ:
+    case MODE_IFKP:
+    case MODE_THOR:
+    case MODE_DOMINOEX:
+    case MODE_OLIVIA:
+    case MODE_CONTESTIA:
+        g_tx_submode = (param > 0) ? (uint32_t)param : 0;
+        break;
     default:  
-        break;   // HELL/WHELL/JTTY/AX25/OLIVIA/CONTESTIA/MFSK16/THOR/THOR8/DOMINOEX/FSQ/IFKP — без параметров  
+        break;   // HELL/WHELL/JTTY/AX25/MFSK16/THOR8 — без параметров  
     }  
   
     strncpy(g_tx_text, arg, sizeof(g_tx_text) - 1);  

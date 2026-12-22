@@ -182,6 +182,7 @@ int16_t  g_rtty_shift_hz  = 0;      // RTTYTX разнос, Гц; <0 = INV; 0 = 
 uint16_t g_rsid_code = 39;          // код из RSIDTX/GTX <код>; 39 = RTTY-45 по умолчанию
 uint8_t  g_cw_wpm = 20;             // скорость CW по умолчанию  
 uint8_t  g_tx_wpm_override = 0;     // WPM из CWTX/GTX — одноразовый, сброс в st_tx_stop  
+uint32_t g_tx_submode = 0;          // подрежим моды из GTX (одноразовый, сброс в st_tx_stop)
 uint32_t g_tx_seq = 0;              // счётчик успешных TX — макрос {SEQ}  
 
 static void st_tx_prepare() {        
@@ -224,16 +225,23 @@ static void st_tx_prepare() {
     return;      
   }      
 
-  // RTTY-параметры задачи ДО desc(): baud/shift/invert меняют сетку.  
-  // Для не-RTTY задач поля = 0 → дефолты 45.45/170, безопасно.  
-  if (mode_id == MODE_RTTY || mode_id == MODE_SEQ) {  
-    // Ручная команда (RTTYTX/GTX) — параметры из глобалов; иначе — из задачи  
-    bool manual = (g_tx_mode_override != 0xFF);  
-    rtty_set_params(manual ? g_rtty_baud_x100  
-                           : (t->active ? t->rtty_baud_x100 : 0),  
-                    manual ? g_rtty_shift_hz  
-                           : (t->active ? t->rtty_shift_hz  : 0));  
-  }  
+  // RTTY и подрежимы цифровых мод ДО desc(): меняют step_mHz, ntones, symbol_us и base_offset.
+  {
+    bool manual = (g_tx_mode_override != 0xFF);
+    uint32_t sub = manual ? g_tx_submode : (t->active ? (uint32_t)t->param : 0);
+    if (mode_id == MODE_RTTY || mode_id == MODE_SEQ) {
+      rtty_set_params(manual ? g_rtty_baud_x100
+                             : (t->active ? t->rtty_baud_x100 : 0),
+                      manual ? g_rtty_shift_hz
+                             : (t->active ? t->rtty_shift_hz  : 0));
+    }
+    if      (mode_id == MODE_FSQ)       fsq_set_submode(sub);
+    else if (mode_id == MODE_IFKP)      ifkp_set_submode(sub);
+    else if (mode_id == MODE_THOR)      thor_set_submode(sub);
+    else if (mode_id == MODE_DOMINOEX)  dominoex_set_submode(sub);
+    else if (mode_id == MODE_OLIVIA)    olivia_set_submode(sub);
+    else if (mode_id == MODE_CONTESTIA) contestia_set_submode(sub);
+  }
 
   // Сетка тонов: база = freq_hz + смещение мода        
   const ModeDesc* md = s_mode->desc();        
@@ -424,6 +432,7 @@ static void st_tx_stop() {
   g_tx_freq_override = 0;            // и принудительная частота          
   g_tx_mode_override = 0xFF;         // и мода        
   g_tx_wpm_override = 0;             // и WPM из CWTX/GTX — одноразовый  
+  g_tx_submode = 0;                  // и подрежим из GTX — одноразовый
   g_tx_text[0] = 0;                  // и текст      
   g_rtty_invert = false;        
   g_rsid_code = 39;                  // и код RSID — к умолчанию        

@@ -29,7 +29,10 @@
 #define OLIVIA_NSHIFT     13u
 #define OLIVIA_WRAP       (OLIVIA_SPB - 1u)
 
-static const ModeDesc s_desc = {
+static uint8_t s_olivia_tones = 8;
+static uint8_t s_olivia_bits  = 3;
+
+static ModeDesc s_desc = {
   .id              = MODE_OLIVIA,
   .ntones          = OLIVIA_TONES,
   .step_mHz        = OLIVIA_STEP_MHZ,
@@ -38,6 +41,26 @@ static const ModeDesc s_desc = {
   .max_msg_len     = OLIVIA_MAX_MSG,
   .base_offset_mHz = -109375,       // -3.5 * 31.25 Гц — центр полосы
 };
+
+void olivia_set_submode(uint32_t submode) {
+  uint16_t t = (uint16_t)(submode / 10000UL);
+  uint16_t bw = (uint16_t)(submode % 10000UL);
+  uint8_t bits = 3;
+  if      (t == 4)  bits = 2;
+  else if (t == 8)  bits = 3;
+  else if (t == 16) bits = 4;
+  else if (t == 32) bits = 5;
+  else { t = 8; bw = 250; bits = 3; }
+
+  if (bw != 125 && bw != 250 && bw != 500 && bw != 1000 && bw != 2000) bw = 250;
+
+  s_olivia_tones = (uint8_t)t;
+  s_olivia_bits  = bits;
+  s_desc.ntones  = (uint8_t)t;
+  s_desc.step_mHz = ((uint64_t)bw * 1000ULL) / t;
+  s_desc.symbol_us = (uint32_t)(1000000000ULL / s_desc.step_mHz);
+  s_desc.base_offset_mHz = -((int64_t)(t - 1) * (int64_t)s_desc.step_mHz) / 2;
+}
 
 static const ModeDesc* olivia_desc(void) { return &s_desc; }
 
@@ -83,18 +106,20 @@ static uint16_t olivia_encode(const char* msg, uint8_t* tones, uint16_t buf_size
   s_total = 0;
   s_msg_cp[0] = 0;
 
-  char block[OLIVIA_BITS];
-  uint8_t block_ci[OLIVIA_BITS] = {0};
+  char block[6];
+  uint8_t block_ci[6] = {0};
   uint8_t bc = 0;
+  const uint8_t nbits = s_olivia_bits;
+  const uint8_t ntones = s_olivia_tones;
 
   auto flush_block = [&]() -> bool {
     if (bc == 0) return true;
-    for (uint8_t p = bc; p < OLIVIA_BITS; p++) { block[p] = 0; block_ci[p] = 0; }
+    for (uint8_t p = bc; p < nbits; p++) { block[p] = 0; block_ci[p] = 0; }
 
     uint8_t out[OLIVIA_SPB];
     for (int t = 0; t < OLIVIA_SPB; t++) out[t] = 0;
 
-    for (uint8_t freqBit = 0; freqBit < OLIVIA_BITS; freqBit++) {
+    for (uint8_t freqBit = 0; freqBit < nbits; freqBit++) {
       uint16_t v = (uint8_t)block[freqBit] & 0x7Fu;
       uint16_t idx = v & OLIVIA_WRAP;
       uint8_t  inv = (v >= OLIVIA_SPB) ? 1 : 0;
@@ -106,8 +131,8 @@ static uint16_t olivia_encode(const char* msg, uint8_t* tones, uint16_t buf_size
         uint8_t neg = (uint8_t)((row >> (OLIVIA_WRAP - t)) & 1ULL);
         neg ^= (uint8_t)((OLIVIA_SCRAMBLE >> codeBit) & 1ULL);
         if (neg) {
-          uint8_t bit = freqBit + (uint8_t)(t % OLIVIA_BITS);
-          if (bit >= OLIVIA_BITS) bit -= OLIVIA_BITS;
+          uint8_t bit = freqBit + (uint8_t)(t % nbits);
+          if (bit >= nbits) bit -= nbits;
           out[t] |= (uint8_t)(1u << bit);
         }
         codeBit = (uint8_t)((codeBit + 1) & OLIVIA_WRAP);
@@ -115,9 +140,9 @@ static uint16_t olivia_encode(const char* msg, uint8_t* tones, uint16_t buf_size
     }
 
     for (int t = 0; t < OLIVIA_SPB; t++) {
-      uint8_t tone = to_gray(out[t]) & (OLIVIA_TONES - 1);
+      uint8_t tone = to_gray(out[t]) & (ntones - 1);
       if (s_total >= OLIVIA_MAX_MSG * OLIVIA_SPB) return false;
-      uint8_t slot_b = (uint8_t)((t * OLIVIA_BITS) / OLIVIA_SPB);
+      uint8_t slot_b = (uint8_t)((t * nbits) / OLIVIA_SPB);
       s_tone_ci[s_total] = block_ci[slot_b];
       s_tones[s_total++] = tone;
     }
@@ -126,9 +151,9 @@ static uint16_t olivia_encode(const char* msg, uint8_t* tones, uint16_t buf_size
   };
 
   // Преамбула — 6 блоков NUL
-  for (int i = 0; i < OLIVIA_BITS * 6; i++) {
+  for (int i = 0; i < nbits * 6; i++) {
     block[bc++] = 0;
-    if (bc >= OLIVIA_BITS) { if (!flush_block()) return 0; }
+    if (bc >= nbits) { if (!flush_block()) return 0; }
   }
   // Полезная нагрузка
   uint8_t cp_cnt = 1;
@@ -141,23 +166,22 @@ static uint16_t olivia_encode(const char* msg, uint8_t* tones, uint16_t buf_size
       uint8_t ci = (cp_cnt <= OLIVIA_MAX_MSG) ? cp_cnt++ : 0;
       if (ci) s_msg_cp[ci] = ucp;
       block_ci[bc] = ci; block[bc++] = (char)b1;
-      if (bc >= OLIVIA_BITS) { if (!flush_block()) return 0; }
+      if (bc >= nbits) { if (!flush_block()) return 0; }
       block_ci[bc] = ci; block[bc++] = (char)b2;
-      if (bc >= OLIVIA_BITS) { if (!flush_block()) return 0; }
+      if (bc >= nbits) { if (!flush_block()) return 0; }
     } else {
       uint8_t ci = (cp_cnt <= OLIVIA_MAX_MSG) ? cp_cnt++ : 0;
       if (ci) s_msg_cp[ci] = ucp;
       block_ci[bc] = ci; block[bc++] = (char)b1;
-      if (bc >= OLIVIA_BITS) { if (!flush_block()) return 0; }
+      if (bc >= nbits) { if (!flush_block()) return 0; }
     }
   }
   if (bc > 0) { if (!flush_block()) return 0; }
   // Постамбула — 2 блока NUL
-  for (int i = 0; i < OLIVIA_BITS * 2; i++) {
+  for (int i = 0; i < nbits * 2; i++) {
     block[bc++] = 0;
-    if (bc >= OLIVIA_BITS) { if (!flush_block()) return 0; }
+    if (bc >= nbits) { if (!flush_block()) return 0; }
   }
-  if (bc > 0) { if (!flush_block()) return 0; }
 
   return s_total;
 }
@@ -169,7 +193,7 @@ static bool olivia_service(void) {
   if (s_finished) return true;
 
   uint64_t now = time_us_64();
-  uint64_t t_slot = s_t0 + (uint64_t)s_pos * OLIVIA_SYMBOL_US;
+  uint64_t t_slot = s_t0 + (uint64_t)s_pos * s_desc.symbol_us;
 
   if (now < t_slot) return true;
 

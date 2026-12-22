@@ -25,7 +25,10 @@
 #define CONTESTIA_NSHIFT     5u
 #define CONTESTIA_WRAP       (CONTESTIA_SPB - 1u)
 
-static const ModeDesc s_desc = {
+static uint8_t s_cont_tones = 8;
+static uint8_t s_cont_bits  = 3;
+
+static ModeDesc s_desc = {
   .id              = MODE_CONTESTIA,
   .ntones          = CONTESTIA_TONES,
   .step_mHz        = CONTESTIA_STEP_MHZ,
@@ -34,6 +37,26 @@ static const ModeDesc s_desc = {
   .max_msg_len     = CONTESTIA_MAX_MSG,
   .base_offset_mHz = -109375,
 };
+
+void contestia_set_submode(uint32_t submode) {
+  uint16_t t = (uint16_t)(submode / 10000UL);
+  uint16_t bw = (uint16_t)(submode % 10000UL);
+  uint8_t bits = 3;
+  if      (t == 4)  bits = 2;
+  else if (t == 8)  bits = 3;
+  else if (t == 16) bits = 4;
+  else if (t == 32) bits = 5;
+  else { t = 8; bw = 250; bits = 3; }
+
+  if (bw != 125 && bw != 250 && bw != 500 && bw != 1000 && bw != 2000) bw = 250;
+
+  s_cont_tones = (uint8_t)t;
+  s_cont_bits  = bits;
+  s_desc.ntones  = (uint8_t)t;
+  s_desc.step_mHz = ((uint64_t)bw * 1000ULL) / t;
+  s_desc.symbol_us = (uint32_t)(1000000000ULL / s_desc.step_mHz);
+  s_desc.base_offset_mHz = -((int64_t)(t - 1) * (int64_t)s_desc.step_mHz) / 2;
+}
 
 static const ModeDesc* contestia_desc(void) { return &s_desc; }
 
@@ -82,18 +105,20 @@ static uint16_t contestia_encode_msg(const char* msg, uint8_t* tones, uint16_t b
   s_total = 0;
   s_msg_cp[0] = 0;
 
-  char block[CONTESTIA_BITS];
-  uint8_t block_ci[CONTESTIA_BITS] = {0};
+  char block[6];
+  uint8_t block_ci[6] = {0};
   uint8_t bc = 0;
+  const uint8_t nbits = s_cont_bits;
+  const uint8_t ntones = s_cont_tones;
 
   auto flush_block = [&]() -> bool {
     if (bc == 0) return true;
-    for (uint8_t p = bc; p < CONTESTIA_BITS; p++) { block[p] = 0; block_ci[p] = 0; }
+    for (uint8_t p = bc; p < nbits; p++) { block[p] = 0; block_ci[p] = 0; }
 
     uint8_t out[CONTESTIA_SPB];
     for (int t = 0; t < CONTESTIA_SPB; t++) out[t] = 0;
 
-    for (uint8_t freqBit = 0; freqBit < CONTESTIA_BITS; freqBit++) {
+    for (uint8_t freqBit = 0; freqBit < nbits; freqBit++) {
       uint16_t v = contestia_encode(block[freqBit]);
       uint16_t idx = v & CONTESTIA_WRAP;
       uint8_t  inv = (v >= CONTESTIA_SPB) ? 1 : 0;
@@ -105,8 +130,8 @@ static uint16_t contestia_encode_msg(const char* msg, uint8_t* tones, uint16_t b
         uint8_t neg = (uint8_t)((row >> (CONTESTIA_WRAP - t)) & 1ULL);
         neg ^= (uint8_t)((CONTESTIA_SCRAMBLE >> codeBit) & 1ULL);
         if (neg) {
-          uint8_t bit = freqBit + (uint8_t)(t % CONTESTIA_BITS);
-          if (bit >= CONTESTIA_BITS) bit -= CONTESTIA_BITS;
+          uint8_t bit = freqBit + (uint8_t)(t % nbits);
+          if (bit >= nbits) bit -= nbits;
           out[t] |= (uint8_t)(1u << bit);
         }
         codeBit = (uint8_t)((codeBit + 1) & CONTESTIA_WRAP);
@@ -114,9 +139,9 @@ static uint16_t contestia_encode_msg(const char* msg, uint8_t* tones, uint16_t b
     }
 
     for (int t = 0; t < CONTESTIA_SPB; t++) {
-      uint8_t tone = to_gray(out[t]) & (CONTESTIA_TONES - 1);
+      uint8_t tone = to_gray(out[t]) & (ntones - 1);
       if (s_total >= CONTESTIA_MAX_MSG * CONTESTIA_SPB) return false;
-      uint8_t slot_b = (uint8_t)((t * CONTESTIA_BITS) / CONTESTIA_SPB);
+      uint8_t slot_b = (uint8_t)((t * nbits) / CONTESTIA_SPB);
       s_tone_ci[s_total] = block_ci[slot_b];
       s_tones[s_total++] = tone;
     }
@@ -124,9 +149,9 @@ static uint16_t contestia_encode_msg(const char* msg, uint8_t* tones, uint16_t b
     return true;
   };
 
-  for (int i = 0; i < CONTESTIA_BITS * 6; i++) {
+  for (int i = 0; i < nbits * 6; i++) {
     block[bc++] = 0;
-    if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+    if (bc >= nbits) { if (!flush_block()) return 0; }
   }
   uint8_t cp_cnt = 1;
   for (const char* p = msg; *p; ) {
@@ -138,22 +163,21 @@ static uint16_t contestia_encode_msg(const char* msg, uint8_t* tones, uint16_t b
       uint8_t ci = (cp_cnt <= CONTESTIA_MAX_MSG) ? cp_cnt++ : 0;
       if (ci) s_msg_cp[ci] = ucp;
       block_ci[bc] = ci; block[bc++] = (char)b1;
-      if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+      if (bc >= nbits) { if (!flush_block()) return 0; }
       block_ci[bc] = ci; block[bc++] = (char)b2;
-      if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+      if (bc >= nbits) { if (!flush_block()) return 0; }
     } else {
       uint8_t ci = (cp_cnt <= CONTESTIA_MAX_MSG) ? cp_cnt++ : 0;
       if (ci) s_msg_cp[ci] = ucp;
       block_ci[bc] = ci; block[bc++] = (char)b1;
-      if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+      if (bc >= nbits) { if (!flush_block()) return 0; }
     }
   }
   if (bc > 0) { if (!flush_block()) return 0; }
-  for (int i = 0; i < CONTESTIA_BITS * 2; i++) {
+  for (int i = 0; i < nbits * 2; i++) {
     block[bc++] = 0;
-    if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+    if (bc >= nbits) { if (!flush_block()) return 0; }
   }
-  if (bc > 0) { if (!flush_block()) return 0; }
 
   return s_total;
 }
@@ -161,7 +185,7 @@ static uint16_t contestia_encode_msg(const char* msg, uint8_t* tones, uint16_t b
 static bool contestia_service(void) {
   if (s_finished) return true;
   uint64_t now = time_us_64();
-  uint64_t t_slot = s_t0 + (uint64_t)s_pos * CONTESTIA_SYMBOL_US;
+  uint64_t t_slot = s_t0 + (uint64_t)s_pos * s_desc.symbol_us;
   if (now < t_slot) return true;
 
   if (s_pos >= s_total) {

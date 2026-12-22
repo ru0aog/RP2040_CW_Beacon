@@ -7,8 +7,11 @@
 
 #include "mode_iface.h"
 
-const Mode* mode_thor(void);     // THOR 11 (по умолчанию)
+const Mode* mode_thor(void);     // THOR (подмода через thor_set_submode, дефолт THOR 11)
 const Mode* mode_thor8(void);    // THOR 8
+
+// Выбор подмоды THOR: 4, 5, 8, 11 (дефолт), 16, 22
+void thor_set_submode(uint32_t submode);
 
 // Загрузка текста и кодирование в последовательность тонов (до start()).
 bool thor_load_message(const char* msg);

@@ -22,7 +22,7 @@
 #define IFKP_SYMBOL_US     256000UL      // 256 мс, 4096 отсчётов при 16 кГц
 #define IFKP_MAX_MSG       128           // максимальная длина UTF-8 строки в байтах
 
-static const ModeDesc s_desc = {
+static ModeDesc s_desc = {
   .id              = MODE_IFKP,
   .ntones          = IFKP_NUMTONES,
   .step_mHz        = IFKP_STEP_MHZ,
@@ -31,6 +31,15 @@ static const ModeDesc s_desc = {
   .max_msg_len     = IFKP_MAX_MSG,
   .base_offset_mHz = -187500,       // -16 * 11.71875 Гц — центр полосы
 };
+
+void ifkp_set_submode(uint32_t submode) {
+  switch (submode) {
+    case 5:  s_desc.symbol_us = 512000UL; break; // IFKP 0.5
+    case 20: s_desc.symbol_us = 128000UL; break; // IFKP 2.0
+    case 10:
+    default: s_desc.symbol_us = 256000UL; break; // IFKP 1.0
+  }
+}
 
 static const ModeDesc* ifkp_desc(void) { return &s_desc; }
 
@@ -234,7 +243,7 @@ static bool ifkp_service(void) {
   if (s_finished) return true;
 
   uint64_t now = time_us_64();
-  uint64_t t_slot = s_t0 + (uint64_t)s_pos * IFKP_SYMBOL_US;
+  uint64_t t_slot = s_t0 + (uint64_t)s_pos * s_desc.symbol_us;
 
   if (now < t_slot) return true;
 

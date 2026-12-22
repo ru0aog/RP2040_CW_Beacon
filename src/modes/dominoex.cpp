@@ -23,7 +23,7 @@
 #define DOMEX_SYMBOL_US     128000UL
 #define DOMEX_MAX_MSG       128
 
-static const ModeDesc s_desc = {
+static ModeDesc s_desc = {
   .id              = MODE_DOMINOEX,
   .ntones          = DOMEX_NUMTONES,
   .step_mHz        = DOMEX_STEP_MHZ,
@@ -32,6 +32,30 @@ static const ModeDesc s_desc = {
   .max_msg_len     = DOMEX_MAX_MSG,
   .base_offset_mHz = -132812,       // -8.5 * 15.625 Гц — центр полосы
 };
+
+void dominoex_set_submode(uint32_t submode) {
+  switch (submode) {
+    case 4:
+      s_desc.step_mHz = 7812ULL;  s_desc.symbol_us = 256000UL;
+      s_desc.base_offset_mHz = -66402;  s_desc.narrowband = true;  break;
+    case 5:
+      s_desc.step_mHz = 10766ULL; s_desc.symbol_us = 185760UL;
+      s_desc.base_offset_mHz = -91511;  s_desc.narrowband = true;  break;
+    case 11:
+      s_desc.step_mHz = 10766ULL; s_desc.symbol_us = 92880UL;
+      s_desc.base_offset_mHz = -91511;  s_desc.narrowband = true;  break;
+    case 16:
+      s_desc.step_mHz = 15625ULL; s_desc.symbol_us = 64000UL;
+      s_desc.base_offset_mHz = -132812; s_desc.narrowband = false; break;
+    case 22:
+      s_desc.step_mHz = 21533ULL; s_desc.symbol_us = 46440UL;
+      s_desc.base_offset_mHz = -183031; s_desc.narrowband = false; break;
+    case 8:
+    default:
+      s_desc.step_mHz = 15625ULL; s_desc.symbol_us = 128000UL;
+      s_desc.base_offset_mHz = -132812; s_desc.narrowband = false; break;
+  }
+}
 
 static const ModeDesc* dominoex_desc(void) { return &s_desc; }
 
@@ -226,7 +250,7 @@ static uint16_t dominoex_encode(const char* msg, uint8_t* tones, uint16_t buf_si
 static bool dominoex_service(void) {
   if (s_finished) return true;
   uint64_t now = time_us_64();
-  uint64_t t_slot = s_t0 + (uint64_t)s_pos * DOMEX_SYMBOL_US;
+  uint64_t t_slot = s_t0 + (uint64_t)s_pos * s_desc.symbol_us;
   if (now < t_slot) return true;
 
   if (s_pos >= s_total) {

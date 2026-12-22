@@ -9,6 +9,9 @@
 
 const Mode* mode_ifkp(void);
 
+// Выбор скорости IFKP: 5 (0.5), 10 (1.0, дефолт), 20 (2.0)
+void ifkp_set_submode(uint32_t submode);
+
 // Загрузка текста и кодирование (до start()).
 bool ifkp_load_message(const char* msg);
 

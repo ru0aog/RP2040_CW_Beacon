@@ -38,7 +38,7 @@
 #define THOR8_STEP_MHZ     15625ULL     // 8000*2/1024
 #define THOR8_SYMBOL_US    128000UL
 
-static const ModeDesc s_desc_thor11 = {
+static ModeDesc s_desc_thor11 = {
   .id              = MODE_THOR,
   .ntones          = THOR_NUMTONES,
   .step_mHz        = THOR11_STEP_MHZ,
@@ -47,6 +47,30 @@ static const ModeDesc s_desc_thor11 = {
   .max_msg_len     = THOR_MAX_MSG,
   .base_offset_mHz = -91516,       // -8.5 * 10.7666 Гц — центр полосы
 };
+
+void thor_set_submode(uint32_t submode) {
+  switch (submode) {
+    case 4:
+      s_desc_thor11.step_mHz = 3906ULL;  s_desc_thor11.symbol_us = 256000UL;
+      s_desc_thor11.base_offset_mHz = -33201;  s_desc_thor11.narrowband = true;  break;
+    case 5:
+      s_desc_thor11.step_mHz = 5383ULL;  s_desc_thor11.symbol_us = 185760UL;
+      s_desc_thor11.base_offset_mHz = -45756;  s_desc_thor11.narrowband = true;  break;
+    case 8:
+      s_desc_thor11.step_mHz = 7812ULL;  s_desc_thor11.symbol_us = 128000UL;
+      s_desc_thor11.base_offset_mHz = -66402;  s_desc_thor11.narrowband = true;  break;
+    case 16:
+      s_desc_thor11.step_mHz = 15625ULL; s_desc_thor11.symbol_us = 64000UL;
+      s_desc_thor11.base_offset_mHz = -132812; s_desc_thor11.narrowband = false; break;
+    case 22:
+      s_desc_thor11.step_mHz = 21533ULL; s_desc_thor11.symbol_us = 46440UL;
+      s_desc_thor11.base_offset_mHz = -183031; s_desc_thor11.narrowband = false; break;
+    case 11:
+    default:
+      s_desc_thor11.step_mHz = THOR11_STEP_MHZ; s_desc_thor11.symbol_us = THOR11_SYMBOL_US;
+      s_desc_thor11.base_offset_mHz = -91516;   s_desc_thor11.narrowband = true;  break;
+  }
+}
 
 static const ModeDesc s_desc_thor8 = {
   .id              = MODE_THOR8,
@@ -316,7 +340,7 @@ static bool thor_service_common(uint32_t symbol_us) {
   return true;
 }
 
-static bool thor_service(void)  { return thor_service_common(THOR11_SYMBOL_US); }
+static bool thor_service(void)  { return thor_service_common(s_desc_thor11.symbol_us); }
 static bool thor8_service(void) { return thor_service_common(THOR8_SYMBOL_US); }
 
 static void thor_start_common(uint64_t t0_us) {

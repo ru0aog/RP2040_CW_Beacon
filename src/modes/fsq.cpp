@@ -24,7 +24,7 @@
 #define FSQ_SYMBOL_US     256000UL
 #define FSQ_MAX_MSG       128
 
-static const ModeDesc s_desc = {
+static ModeDesc s_desc = {
   .id              = MODE_FSQ,
   .ntones          = FSQ_NUMTONES,
   .step_mHz        = FSQ_STEP_MHZ,
@@ -33,6 +33,17 @@ static const ModeDesc s_desc = {
   .max_msg_len     = FSQ_MAX_MSG,
   .base_offset_mHz = -140625,       // -16 * 8.7890625 Гц — центр полосы
 };
+
+void fsq_set_submode(uint32_t submode) {
+  switch (submode) {
+    case 15: s_desc.symbol_us = 682667UL; break; // FSQ-1.5 (8192 / 12000)
+    case 20: s_desc.symbol_us = 512000UL; break; // FSQ-2.0 (6144 / 12000)
+    case 30: s_desc.symbol_us = 341333UL; break; // FSQ-3.0 (4096 / 12000)
+    case 60: s_desc.symbol_us = 170667UL; break; // FSQ-6.0 (2048 / 12000)
+    case 45:
+    default: s_desc.symbol_us = 256000UL; break; // FSQ-4.5 (3072 / 12000)
+  }
+}
 
 static const ModeDesc* fsq_desc(void) { return &s_desc; }
 
@@ -185,7 +196,7 @@ static bool fsq_service(void) {
   if (s_finished) return true;
 
   uint64_t now = time_us_64();
-  uint64_t t_slot = s_t0 + (uint64_t)s_pos * FSQ_SYMBOL_US;
+  uint64_t t_slot = s_t0 + (uint64_t)s_pos * s_desc.symbol_us;
 
   if (now < t_slot) return true;
 

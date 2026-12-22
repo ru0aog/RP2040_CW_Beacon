@@ -9,6 +9,9 @@
 
 const Mode* mode_fsq(void);
 
+// Выбор скорости FSQ: 15 (1.5), 20 (2.0), 30 (3.0), 45 (4.5, дефолт), 60 (6.0)
+void fsq_set_submode(uint32_t submode);
+
 // Загрузка текста и кодирование (до start()).
 bool fsq_load_message(const char* msg);
 

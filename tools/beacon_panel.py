@@ -35,33 +35,68 @@ MODES = [
     "AX25", "OLIVIA", "CONTESTIA", "MFSK16",
     "THOR", "THOR8", "DOMINOEX", "FSQ", "IFKP",
 ]
-# подпись параметра по моде: CW=WPM, RTTY=бод, RSID=код 0..255
 PARAM_HINT = {
     "CW": "WPM", "RTTY": "бод", "RSID": "код",
+    "FSQ": "Скорость", "IFKP": "Скорость",
+    "THOR": "Подмода", "DOMINOEX": "Подмода",
+    "OLIVIA": "Тон/Полоса", "CONTESTIA": "Тон/Полоса",
     "JTTY": "", "HELL": "", "WHELL": "",
-    "AX25": "", "OLIVIA": "", "CONTESTIA": "", "MFSK16": "",
-    "THOR": "", "THOR8": "", "DOMINOEX": "", "FSQ": "", "IFKP": "",
+    "AX25": "", "MFSK16": "", "THOR8": "",
 }
 CW_WPM_PRESETS = ("12", "15", "18", "20", "25", "30", "35", "40")
-# RSID-коды реализованных мод (src/modes/rsid.h + tx_seq.cpp rsid_code_for_mode):
-# CW=26, RTTY45=39, RTTY50=40, RTTY75=41, FELD_HELL=104,
-# AX25=70, OLIVIA_8_250=69, CONTESTIA_8_250=49, MFSK16=57,
-# THOR11=143, THOR8=86, DOMINOEX_8=86, FSQ=114, IFKP=1171 (второй набор).
-# JTTY кода в таблице нет — добавить при появлении.
+
+# Подрежимы для многорежимных мод: имя -> (числовой_param_GTX, код_RSID_по_rsid_defs.cxx)
+SUBMODE_MAP = {
+    "FSQ": {
+        "FSQ-1.5": (15, 0), "FSQ-2": (20, 0), "FSQ-3": (30, 0),
+        "FSQ-4.5": (45, 0), "FSQ-6": (60, 0),
+    },
+    "IFKP": {
+        "IFKP 0.5": (5, 1171), "IFKP 1.0": (10, 1171), "IFKP 2.0": (20, 1171),
+    },
+    "THOR": {
+        "THOR 4": (4, 136), "THOR 5": (5, 139), "THOR 8": (8, 137),
+        "THOR 11": (11, 143), "THOR 16": (16, 138), "THOR 22": (22, 145),
+    },
+    "DOMINOEX": {
+        "EX 4": (4, 84), "EX 5": (5, 85), "EX 8": (8, 86),
+        "EX 11": (11, 87), "EX 16": (16, 88), "EX 22": (22, 90),
+    },
+    "OLIVIA": {
+        "4/125": (40125, 203), "4/250": (40250, 75),
+        "8/250": (80250, 69), "8/500": (80500, 72),
+        "16/500": (160500, 70), "16/1000": (161000, 73), "32/1000": (321000, 71),
+    },
+    "CONTESTIA": {
+        "4/125": (40125, 204), "4/250": (40250, 55),
+        "8/250": (80250, 49), "8/500": (80500, 52),
+        "16/500": (160500, 50), "16/1000": (161000, 53), "32/1000": (321000, 51),
+    },
+}
+SUBMODE_DEFAULTS = {
+    "FSQ": "FSQ-4.5", "IFKP": "IFKP 1.0", "THOR": "THOR 11",
+    "DOMINOEX": "EX 8", "OLIVIA": "8/250", "CONTESTIA": "8/250",
+}
+
 RSID_NAMES = {
     "26": "CW", "39": "RTTY45", "40": "RTTY50", "41": "RTTY75",
-    "104": "FELD_HELL",
-    "70": "AX25", "69": "OLIVIA_8_250", "49": "CONTESTIA_8_250",
-    "57": "MFSK16", "137": "THOR8", "143": "THOR11", "86": "DOMINOEX_8",
-    "114": "FSQ", "1171": "IFKP",
+    "104": "FELD_HELL", "106": "HELL_80",
+    "203": "OLIVIA 4/125", "75": "OLIVIA 4/250", "69": "OLIVIA 8/250",
+    "72": "OLIVIA 8/500", "70": "OLIVIA 16/500", "73": "OLIVIA 16/1000", "71": "OLIVIA 32/1000",
+    "204": "CONTESTIA 4/125", "55": "CONTESTIA 4/250", "49": "CONTESTIA 8/250",
+    "52": "CONTESTIA 8/500", "50": "CONTESTIA 16/500", "53": "CONTESTIA 16/1000", "51": "CONTESTIA 32/1000",
+    "60": "MFSK8", "57": "MFSK16", "147": "MFSK32",
+    "136": "THOR 4", "139": "THOR 5", "137": "THOR 8", "143": "THOR 11", "138": "THOR 16", "145": "THOR 22",
+    "84": "DOMINOEX 4", "85": "DOMINOEX 5", "86": "DOMINOEX 8", "87": "DOMINOEX 11", "88": "DOMINOEX 16", "90": "DOMINOEX 22",
+    "1171": "IFKP",
 }
 RSID_PRESETS = tuple(RSID_NAMES.keys())
 
 MODE_TO_RSID = {
-    "CW": 26, "RTTY": 39, "HELL": 104, "AX25": 70,
+    "CW": 26, "RTTY": 39, "HELL": 104,
     "OLIVIA": 69, "CONTESTIA": 49, "MFSK16": 57,
     "THOR": 143, "THOR8": 137, "DOMINOEX": 86,
-    "FSQ": 114, "IFKP": 1171,
+    "IFKP": 1171,
 }
   
 ST_RE = re.compile(    
@@ -325,7 +360,7 @@ class BeaconPanel(tk.Tk):
         ttk.Label(tx, text="Мода:").grid(row=0, column=0, sticky="w", pady=(2, 2))    
         self.mode_var = tk.StringVar(value="CW")    
         self.mode_box = ttk.Combobox(tx, textvariable=self.mode_var,    
-                                     values=MODES, width=9, state="readonly")    
+                                     values=MODES, width=11, state="readonly")    
         self.mode_box.grid(row=0, column=1, padx=(2, 10), pady=(2, 2), sticky="w")    
         self.mode_box.bind("<<ComboboxSelected>>", self._on_mode)    
     
@@ -337,13 +372,13 @@ class BeaconPanel(tk.Tk):
 
         self.use_rsid_var = tk.BooleanVar(value=False)
         self.use_rsid_chk = ttk.Checkbutton(tx, text="RSID", variable=self.use_rsid_var)
-        self.use_rsid_chk.grid(row=0, column=4, columnspan=2, padx=(2, 4), pady=(2, 2), sticky="w")
+        self.use_rsid_chk.grid(row=0, column=4, columnspan=4, padx=(2, 4), pady=(2, 2), sticky="w")
     
         # --- Строка 1: Параметры выбранной моды (постоянная высота) ---
         self.param_lbl = ttk.Label(tx, text="WPM:")        
         self.param_lbl.grid(row=1, column=0, sticky="w", pady=(2, 4))        
         self.param_var = tk.StringVar(value="20")        
-        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=9)    
+        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=11)    
         self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")    
         self._entry_menu(self.param_ent)      
 
@@ -450,6 +485,18 @@ class BeaconPanel(tk.Tk):
             self.rtty_shift_lbl.grid(row=1, column=2, sticky="w", pady=(2, 4))          
             self.rtty_shift_ent.grid(row=1, column=3, padx=(2, 10), pady=(2, 4), sticky="w")          
             self.rtty_inv_chk.grid(row=1, column=4, columnspan=2, padx=(2, 0), pady=(2, 4), sticky="w")          
+        elif mode in SUBMODE_MAP:
+            self.rtty_shift_lbl.grid_remove()
+            self.rtty_shift_ent.grid_remove()
+            self.rtty_inv_chk.grid_remove()
+            self.param_lbl.grid(row=1, column=0, sticky="w", pady=(2, 4))
+            self.param_lbl.config(text=hint + ":")
+            self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")
+            opts = tuple(SUBMODE_MAP[mode].keys())
+            self.param_ent.config(state="readonly", values=opts)
+            self.param_var.set(SUBMODE_DEFAULTS[mode])
+            self.param_tip_lbl.config(text="выбор подрежима (скорость / полоса)")
+            self.param_tip_lbl.grid(row=1, column=2, columnspan=6, sticky="w", pady=(2, 4))
         elif hint:                
             self.rtty_shift_lbl.grid_remove()  
             self.rtty_shift_ent.grid_remove()            
@@ -540,22 +587,30 @@ class BeaconPanel(tk.Tk):
                 shift = -shift    
             main_cmd = f"RTTYTX {freq} {baud} {shift} {text}"
         else:
-            parts = ["GTX", mode, freq]      
-            if PARAM_HINT.get(mode) and param:      
-                try:    
+            parts = ["GTX", mode, freq]
+            if mode in SUBMODE_MAP:
+                sub_entry = SUBMODE_MAP[mode].get(param)
+                if sub_entry:
+                    parts.append(str(sub_entry[0]))
+            elif PARAM_HINT.get(mode) and param:
+                try:
                     param = str(int(float(param)))
-                except ValueError:    
-                    param = ""    
-                if param:    
-                    parts.append(param)      
+                except ValueError:
+                    param = ""
+                if param:
+                    parts.append(param)
             if text:
-                parts.append(text)    
+                parts.append(text)
             main_cmd = " ".join(parts)
 
         # Если стоит галочка RSID — сначала шлём RSID-маркер, а main_cmd ставим в очередь
         if self.use_rsid_var.get() and mode in MODE_TO_RSID:
             rsid_code = MODE_TO_RSID[mode]
-            if mode == "RTTY":
+            if mode in SUBMODE_MAP:
+                sub_entry = SUBMODE_MAP[mode].get(self.param_var.get().strip())
+                if sub_entry:
+                    rsid_code = sub_entry[1]
+            elif mode == "RTTY":
                 b_val = round(float(self.param_var.get().strip() or 45.45), 2)
                 if b_val == 50:
                     rsid_code = 40
@@ -566,7 +621,6 @@ class BeaconPanel(tk.Tk):
             self._send(f"GTX RSID {freq} {rsid_code}")
         else:
             self._send(main_cmd)    
-
   
     def _drain_queue(self):  
         try:  
