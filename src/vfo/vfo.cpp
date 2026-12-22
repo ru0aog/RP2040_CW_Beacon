@@ -25,7 +25,7 @@ static const VfoEngine* s_eng = nullptr;   // активный бэкенд
 static uint8_t          s_active = VFO_BACKEND_NONE;  
 static bool             s_keyed  = false;  // излучаем ли сейчас  
 static uint8_t          s_ntones = 1;      // число тонов текущей сетки
-static bool             s_reverse = true; // инверсия сетки тонов (LSB)
+static bool             s_reverse = false; // инверсия сетки тонов (LSB)
 
   
 // ----------------------------------------------------------------------------  

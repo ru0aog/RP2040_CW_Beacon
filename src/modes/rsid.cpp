@@ -31,6 +31,7 @@ static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint16_t s_applied = 0xFFFF;
+static bool     s_muted   = false;  // Переменная состояния паузы
 
 // ----------------------------------------------------------------------------
 // Кодирование по fldigi rsid.cxx Encode(): RS(15,3) над GF(16).
@@ -74,13 +75,18 @@ static uint16_t rsid_encode(uint16_t code, uint8_t* tones, uint16_t buf_size) {
   return RSID_NSYMS;
 }
 
+// Функция проверки второго списка
+static inline bool rsid_is_list2(uint16_t code) {
+  return code >= 450;
+}
+
 // ----------------------------------------------------------------------------
 static const ModeDesc s_desc = {
   .id              = MODE_RSID,
   .ntones          = RSID_NTONES,
   .step_mHz        = RSID_STEP_MILLIHZ,
   .symbol_us       = RSID_SYMBOL_US,
-  .narrowband      = true,
+  .narrowband      = false,     // узкая частота не даёт точности тона
   .max_msg_len     = 0,
   .base_offset_mHz = -75366,   // -7 × 10766.6
 };
@@ -91,6 +97,7 @@ static void rsid_start(uint64_t t0_us) {
   s_t0       = t0_us;
   s_pos      = 0;
   s_applied  = 0xFFFF;
+  s_muted    = false;   // Сброс флага паузы
   s_finished = (s_total == 0);
 }
 
@@ -115,11 +122,20 @@ static bool rsid_service(void) {
   if (vfo_active_backend() == VFO_BACKEND_SI5351)
     vfo_si5351_set_deadline(t_slot + RSID_SYMBOL_US);
 
-  if (s_tones[slot] == RSID_TONE_MUTE) {
-    // Пауза между ESCAPE и вторым бёрстом: гасим выход
-    vfo_key(false);
+  // Однократное переключение vfo_key() на границах паузы
+    if (s_tones[slot] == RSID_TONE_MUTE) {
+    if (!s_muted) {
+      vfo_key(false);
+      s_muted = true;
+    }
   } else {
-    vfo_key(true);
+    if (s_muted) {
+      if (!vfo_key(true)) {
+        diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+        return false;
+      }
+      s_muted = false;
+    }
     if (!vfo_tone(s_tones[slot])) {
       diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
       return false;
@@ -142,7 +158,8 @@ bool rsid_load_code(uint16_t code, bool reverse) {
   }
   s_total = 0;
 
-  if (code > 255 && code != RSID_EOT) {
+  // Условие выбора второго списка
+  if (rsid_is_list2(code)) {
     // Второй набор RSID (fldigi RSID_LIST2): ESCAPE + пауза 10 символов + код
     uint16_t n1 = rsid_encode(RSID_ESCAPE_CODE, s_tones, sizeof(s_tones));
     if (n1 == 0) return false;

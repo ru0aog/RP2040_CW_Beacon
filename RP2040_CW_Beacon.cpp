@@ -178,7 +178,7 @@ char     g_tx_text[1024] = {0};     // текст из RTTYTX <текст>; "" =
 bool     g_rtty_invert = false;     // RTTYTX INV — инверсия mark/space  
 uint16_t g_rtty_baud_x100 = 0;      // RTTYTX baud x100; 0 = из задачи/дефолт 45.45  
 int16_t  g_rtty_shift_hz  = 0;      // RTTYTX разнос, Гц; <0 = INV; 0 = дефолт 170  
-uint8_t  g_rsid_code = 39;          // код из RSIDTX <код>; 39 = RTTY-45 по умолчанию
+uint16_t g_rsid_code = 39;          // код из RSIDTX/GTX <код>; 39 = RTTY-45 по умолчанию
 uint8_t  g_cw_wpm = 20;             // скорость CW по умолчанию  
 uint8_t  g_tx_wpm_override = 0;     // WPM из CWTX/GTX — одноразовый, сброс в st_tx_stop  
 uint32_t g_tx_seq = 0;              // счётчик успешных TX — макрос {SEQ}  

@@ -8,4 +8,6 @@
 void gui_cmd_gtx(char* arg);  
 // STMON [0|1] — вкл/выкл телеметрию [ST]  
 void gui_cmd_stmon(char* arg);
+// GREV [0|1] — вкл/выкл глобальное зеркалирование тонов всех многотоновых мод (LSB/USB)
+void gui_cmd_grev(char* arg);
 

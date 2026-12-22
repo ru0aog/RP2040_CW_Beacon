@@ -37,7 +37,7 @@ extern uint32_t g_tx_freq_override; // 0 = частота задачи/дефо�
 extern uint8_t  g_tx_mode_override; // 0xFF = мода задачи/дефолт (главный файл)      
 extern bool     g_rtty_invert;      // инверсия mark/space для RTTY (главный файл)  
 extern char     g_tx_text[1024];    // текст посылки (главный файл, = CW_MAX_MSG)
-extern uint8_t  g_rsid_code;        // код RSID для RSIDTX (главный файл)    
+extern uint16_t g_rsid_code;        // код RSID для RSIDTX (главный файл)
 extern uint8_t  g_cw_wpm;           // скорость CW, WPM (главный файл)  
 extern uint8_t  g_tx_wpm_override;  // WPM из CWTX/GTX — одноразовый (главный файл)  
 extern uint16_t g_rtty_baud_x100; // RTTYTX baud x100 (главный файл)  
@@ -124,8 +124,9 @@ static void cmd_status() {
                 rt.usb_connected ? "YES" : "NO", (unsigned)rp2040.getFreeHeap());
   Serial.printf(" Время RTC валидно   : %-13s | Передача TX  : %s\r\n",
                 rt.rtc_time_valid ? "YES" : "NO", rt.is_transmitting ? "ACTIVE" : "IDLE");
-  Serial.printf(" VFO готов           : %-13s | Backend      : %d\r\n",
-                rt.vfo_ready ? "YES" : "NO", (int)rt.active_backend);
+  Serial.printf(" VFO готов           : %-13s | Backend/Rev  : %d / %s\r\n",
+                rt.vfo_ready ? "YES" : "NO", (int)rt.active_backend,
+                vfo_get_reverse() ? "INV" : "NORM");
   Serial.printf(" Датчики готовы      : %-13s | Лог (зап/пот): %lu / %lu\r\n",
                 rt.sensors_ready ? "YES" : "NO",
                 (unsigned long)log_ring_count(), (unsigned long)log_ring_dropped());
@@ -491,16 +492,17 @@ static void cmd_rsidtx(const char* args) {
   }  
   unsigned long f = 0; unsigned code = 0;
   if (sscanf(args, "%lu %u", &f, &code) != 2 ||
-      f < 8000UL || f > 256000000UL || code > 255) {
-    Serial.println(F("Формат: RSIDTX <freq_hz> <код 0..255>"));
+      f < 8000UL || f > 256000000UL || code > 0x0FFF) {
+    Serial.println(F("Формат: RSIDTX <freq_hz> <код 0..4095>"));
     return;
   }
-  g_rsid_code = (uint8_t)code;
+  g_rsid_code = (uint16_t)code;
   g_tx_freq_override = (uint32_t)f;
   g_tx_mode_override = MODE_RSID;
   Serial.printf("TX: RSID -> ST_TX_PREPARE f=%lu Hz code=%u\n", f, code);
   beacon_set_state(ST_TX_PREPARE);
 }
+
 
 // CWTX <freq_hz> [WPM] <текст> — одна CW-посылка (A1A, on-off keying)
 // WPM — скорость 5..40 на эту посылку (по умолчанию g_cw_wpm=20; не меняет дефолт)  
@@ -885,7 +887,11 @@ static void serial_cmd_exec(char* cmd) {
   else if (!strncmp(cmd, "STMON", 5) && (cmd[5] == ' ' || cmd[5] == 0)) {  
             const char* a = cmd + 5;  
             while (*a == ' ') a++;  
-            gui_cmd_stmon((char*)a); }  
+            gui_cmd_stmon((char*)a); }
+  else if (!strncmp(cmd, "GREV", 4) && (cmd[4] == ' ' || cmd[4] == 0)) {  
+            const char* a = cmd + 4;  
+            while (*a == ' ') a++;  
+            gui_cmd_grev((char*)a); }
   else if (!strcmp(cmd, "SCAN"))    { board_init(BI_FULL_SCAN); cmd_devtable(); }    
   else if (!strcmp(cmd, "DEVTABLE")) cmd_devtable();    
   else if (!strcmp(cmd, "DEVICES")) cmd_devices();  

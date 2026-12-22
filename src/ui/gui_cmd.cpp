@@ -5,7 +5,8 @@
 #include "gui_status.h"  
 #include "../beacon_state.h"  
 #include "../trx/tx_seq.h"  
-#include "../modes/mode_iface.h"  
+#include "../modes/mode_iface.h"
+#include "../vfo/vfo.h"
 #include "pico/stdlib.h"  
 #include <stdio.h>  
 #include <string.h>  
@@ -22,7 +23,7 @@ extern uint8_t  g_tx_wpm_override;   // WPM из CWTX/GTX — одноразов
 extern bool     g_rtty_invert;    
 extern uint16_t g_rtty_baud_x100;   // RTTY: бод x100 (RTTYTX/GTX)    
 extern int16_t  g_rtty_shift_hz;    // RTTY: разнос, <0 = INV    
-extern uint8_t  g_rsid_code;    
+extern uint16_t g_rsid_code;
 extern BeaconRuntime rt;   // rt.state — если не виден через beacon_state.h  
   
 // --- STMON ------------------------------------------------------------------  
@@ -31,7 +32,19 @@ void gui_cmd_stmon(char* arg) {
         gui_status_set_mon(atoi(arg) != 0);  
     printf("STMON=%d\n", gui_status_mon() ? 1 : 0);  
 }  
-  
+
+// --- GREV -------------------------------------------------------------------  
+void gui_cmd_grev(char* arg) {  
+    if (arg && *arg) {  
+        if (rt.state != ST_IDLE) {  
+            Serial.printf("ERR GREV: busy (state=%d) — send TXSTOP first\r\n", rt.state);  
+            return;  
+        }  
+        vfo_set_reverse(atoi(arg) != 0);  
+    }  
+    Serial.printf("GREV=%d\r\n", vfo_get_reverse() ? 1 : 0);  
+}
+
 // --- GTX --------------------------------------------------------------------  
 // GTX <мода> <freq_hz> [парам] <текст>  
 //   CW    — парам = WPM (5..40, опционально)  
@@ -63,21 +76,26 @@ void gui_cmd_gtx(char* arg) {
         return;  
     }  
   
-    // опциональный числовой парам перед текстом  
+    // опциональный числовой парам перед текстом (или в конце строки для RSID)  
     long param = -1;   // -1 = не задан  
-    char* sp = strchr(arg, ' ');  
-    if (sp) {  
-        *sp = 0;  
+    if (*arg) {
+        char* sp = strchr(arg, ' ');  
+        if (sp) *sp = 0;  
         char* end = NULL;  
         long v = strtol(arg, &end, 10);  
-        if (end && *end == 0 && *arg) { param = v; arg = sp + 1; }  
-        else *sp = ' ';   // не число — это начало текста  
+        if (end && *end == 0 && *arg) {  
+            param = v;  
+            arg = sp ? (sp + 1) : end;  
+        } else if (sp) {  
+            *sp = ' ';   // не число — это начало текста  
+        }  
         while (*arg == ' ') arg++;  
-    }  
+    }
     // текст обязателен для всех мод, кроме RSID (ему нужен только код)  
     if (!*arg && strcmp(mode_s, "RSID")) {   
         Serial.printf("ERR GTX: empty text\n"); return;   
     }  
+
   
     if (rt.state != ST_IDLE) {  
         printf("ERR GTX: busy (state=%d) — send TXSTOP first\n", rt.state);  
@@ -122,8 +140,8 @@ void gui_cmd_gtx(char* arg) {
         }    
         break;    
     case MODE_RSID:  
-        if (param < 0 || param > 255) { printf("ERR GTX: rsid code 0..255\n"); return; }  
-        g_rsid_code = (uint8_t)param;  
+        if (param < 0 || param > 0x0FFF) { printf("ERR GTX: rsid code 0..4095\n"); return; }  
+        g_rsid_code = (uint16_t)param;  
         break;  
     default:  
         break;   // HELL/WHELL/JTTY/AX25/OLIVIA/CONTESTIA/MFSK16/THOR/THOR8/DOMINOEX/FSQ/IFKP — без параметров  
