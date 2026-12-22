@@ -39,14 +39,15 @@ static const ModeDesc* fsq_desc(void) { return &s_desc; }
 // ----------------------------------------------------------------------------
 // Состояние сеанса
 // ----------------------------------------------------------------------------
-static uint8_t  s_tones[FSQ_MAX_MSG * 4];   // до 2 символов на байт + BOT/EOL
+#define FSQ_MAX_TONES     (FSQ_MAX_MSG * 4 + 80)
+static uint8_t  s_tones[FSQ_MAX_TONES];   // до 2 символов на байт + BOT/EOL
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint8_t  s_prevtone;
 static uint16_t s_msg_cp[FSQ_MAX_MSG + 1];
-static uint8_t  s_tone_ci[FSQ_MAX_MSG * 4];
+static uint8_t  s_tone_ci[FSQ_MAX_TONES];
 static uint8_t  s_cur_ci;
 static uint8_t  s_printed_ci;
 
@@ -95,7 +96,7 @@ const uint8_t fsq_varicode[256][2] = {
 static bool fsq_emit_sym(uint8_t sym, uint8_t* out, uint16_t* n) {
   uint8_t tone = (uint8_t)((s_prevtone + sym + 1) % FSQ_NUMTONES);
   s_prevtone = tone;
-  if (*n < FSQ_MAX_MSG * 4) {
+  if (*n < FSQ_MAX_TONES) {
     s_tone_ci[*n] = s_cur_ci;
     out[(*n)++] = tone;
   }
@@ -128,10 +129,15 @@ static uint16_t fsq_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
   s_cur_ci = 0;
 
   uint16_t n = 0;
-  static uint8_t out[FSQ_MAX_MSG * 4 + 64];
+  static uint8_t out[FSQ_MAX_TONES];
 
-  // BOT: " " + "\n" + <CALL> + ":"
-  if (!fsq_send_cstr(" \n", out, &n)) return 0;
+  // Опорный начальный тон 0 + idle для синхронизации prev_symbol/prev_nibble в FLDIGI
+  s_tone_ci[n] = 0;
+  out[n++] = 0;
+  if (!fsq_send_char(0, out, &n)) return 0;
+
+  // BOT по fldigi fsq.cxx: " " + FSQBOL (" \n") + <CALL> + ":"
+  if (!fsq_send_cstr("  \n", out, &n)) return 0;
   if (!fsq_send_cstr(tx_cfg.callsign.c_str(), out, &n)) return 0;
   if (!fsq_send_char(':', out, &n)) return 0;
 
@@ -160,12 +166,13 @@ static uint16_t fsq_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
   }
 
   s_cur_ci = 0;
-  // EOL: "\n "
+  // EOL: "\n " + завершающий idle (выталкивает последний символ из буфера FLDIGI)
   if (!fsq_send_cstr("\n ", out, &n)) return 0;
+  if (!fsq_send_char(0, out, &n)) return 0;
 
   // Копия в s_tones
   for (uint16_t i = 0; i < n; i++) {
-    if (s_total >= FSQ_MAX_MSG * 4) return 0;
+    if (s_total >= FSQ_MAX_TONES) return 0;
     s_tones[s_total++] = out[i];
   }
   return s_total;
@@ -234,7 +241,8 @@ static void fsq_start(uint64_t t0_us) {
     return;
   }
 
-  // Первый тон уже установлен.
+  // Первый тон уже установлен (опорный тон 0, s_tone_ci[0] == 0).
+  s_printed_ci = 0;
   gui_status_set_char(0, 0, s_total);
   s_pos = 1;
   led_tx(true);

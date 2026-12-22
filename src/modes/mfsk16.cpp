@@ -240,13 +240,6 @@ static bool mfsk16_service(void) {
   gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
-  if (s_pos >= s_total) {
-    s_finished = true;
-    vfo_key(false);
-    led_tx(false);
-    if (Serial) Serial.println('"');
-    disp_putc('\n');
-  }
   return true;
 }
 

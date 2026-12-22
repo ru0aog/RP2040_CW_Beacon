@@ -18,7 +18,7 @@
 // Параметры IFKP
 // ----------------------------------------------------------------------------
 #define IFKP_NUMTONES      33
-#define IFKP_STEP_MHZ      11697ULL      // 11.697 Гц, округлённый шаг сетки
+#define IFKP_STEP_MHZ      11719ULL      // 3 * 16000 / 4096 = 11.71875 Гц (fldigi ifkp.h)
 #define IFKP_SYMBOL_US     256000UL      // 256 мс, 4096 отсчётов при 16 кГц
 #define IFKP_MAX_MSG       128           // максимальная длина UTF-8 строки в байтах
 
@@ -29,7 +29,7 @@ static const ModeDesc s_desc = {
   .symbol_us       = IFKP_SYMBOL_US,
   .narrowband      = true,
   .max_msg_len     = IFKP_MAX_MSG,
-  .base_offset_mHz = -187152,       // -16 * 11.697 Гц — центр полосы
+  .base_offset_mHz = -187500,       // -16 * 11.71875 Гц — центр полосы
 };
 
 static const ModeDesc* ifkp_desc(void) { return &s_desc; }
@@ -37,14 +37,15 @@ static const ModeDesc* ifkp_desc(void) { return &s_desc; }
 // ----------------------------------------------------------------------------
 // Состояние сеанса
 // ----------------------------------------------------------------------------
-static uint8_t  s_tones[IFKP_MAX_MSG * 6 + 1]; // +1 начальный опорный тон
+#define IFKP_MAX_TONES     (IFKP_MAX_MSG * 4 + 16)
+static uint8_t  s_tones[IFKP_MAX_TONES];
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint8_t  s_current_tone;
 static uint16_t s_msg_cp[IFKP_MAX_MSG + 1];
-static uint8_t  s_tone_ci[IFKP_MAX_MSG * 6 + 1];
+static uint8_t  s_tone_ci[IFKP_MAX_TONES];
 static uint8_t  s_cur_ci;
 static uint8_t  s_printed_ci;
 
@@ -94,181 +95,64 @@ static char trans_utf8_to_ifkp_char(uint16_t utf8_char) {
 }
 
 // ----------------------------------------------------------------------------
-// Инкрементальный сдвиг: current_tone = (current_tone + delta) % 33
+// Оригинальная таблица varicode из fldigi/src/ifkp/ifkp_varicode.cxx
 // ----------------------------------------------------------------------------
-static void ifkp_push_delta(uint8_t delta, uint8_t* out, uint16_t* n) {
-  s_current_tone = (uint8_t)((s_current_tone + delta) % IFKP_NUMTONES);
-  if (*n < IFKP_MAX_MSG * 6) {
+static const uint8_t ifkp_varicode[256][2] = {
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  {27,31}, { 0, 0}, {28,30}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  {28, 0}, {11,30}, {12,30}, {13,30}, {14,30}, {15,30}, {16,30}, {17,30},
+  {18,30}, {19,30}, {20,30}, {21,30}, {27,29}, {22,30}, {27, 0}, {23,30},
+  {10,30}, { 1,30}, { 2,30}, { 3,30}, { 4,30}, { 5,30}, { 6,30}, { 7,30},
+  { 8,30}, { 9,30}, {24,30}, {25,30}, {26,30}, { 0,31}, {27,30}, {28,29},
+  { 0,29}, { 1,29}, { 2,29}, { 3,29}, { 4,29}, { 5,29}, { 6,29}, { 7,29},
+  { 8,29}, { 9,29}, {10,29}, {11,29}, {12,29}, {13,29}, {14,29}, {15,29},
+  {16,29}, {17,29}, {18,29}, {19,29}, {20,29}, {21,29}, {22,29}, {23,29},
+  {24,29}, {25,29}, {26,29}, { 1,31}, { 2,31}, { 3,31}, { 4,31}, { 5,31},
+  { 9,31}, { 1, 0}, { 2, 0}, { 3, 0}, { 4, 0}, { 5, 0}, { 6, 0}, { 7, 0},
+  { 8, 0}, { 9, 0}, {10, 0}, {11, 0}, {12, 0}, {13, 0}, {14, 0}, {15, 0},
+  {16, 0}, {17, 0}, {18, 0}, {19, 0}, {20, 0}, {21, 0}, {22, 0}, {23, 0},
+  {24, 0}, {25, 0}, {26, 0}, { 6,31}, { 7,31}, { 8,31}, { 0,30}, {28,31},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, {14,31}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  {12,31}, {10,31}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, {13,31},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0},
+  { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, {11,31},
+  {12,31}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}, { 0, 0}
+};
+
+// Инкрементальный сдвиг по fldigi ifkp::send_symbol(sym):
+// tone = (prevtone + sym + IFKP_OFFSET) % 33, где IFKP_OFFSET = 1
+static void ifkp_send_symbol(uint8_t sym, uint8_t* out, uint16_t* n) {
+  s_current_tone = (uint8_t)((s_current_tone + sym + 1) % IFKP_NUMTONES);
+  if (*n < IFKP_MAX_TONES) {
     s_tone_ci[*n] = s_cur_ci;
     out[(*n)++] = s_current_tone;
   }
 }
 
-// Кодирование одного ASCII-символа (таблица дельт из send_ifkp_char)
-static void ifkp_send_char(char c, uint8_t* out, uint16_t* n) {
-  if (c >= 'a' && c <= 'z') { ifkp_push_delta((c - 'a' + 1) + 1, out, n); }
-  else if (c == '.') { ifkp_push_delta(27 + 1, out, n); }
-  else if (c == ' ') { ifkp_push_delta(28 + 1, out, n); }
-  else if (c >= 'A' && c <= 'Z') {
-    ifkp_push_delta((c - 'A' + 1) + 1, out, n);
-    ifkp_push_delta(29 + 1, out, n);
+// Кодирование символа по fldigi ifkp::send_char(ch)
+static void ifkp_send_char(uint8_t c, uint8_t* out, uint16_t* n) {
+  if (c == 0) {
+    ifkp_send_symbol(0, out, n); // send_idle()
+    return;
   }
-  else if (c >= '1' && c <= '9') {
-    ifkp_push_delta((c - '1' + 1) + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '0') {
-    ifkp_push_delta(10 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '\n') {
-    ifkp_push_delta(28 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '@') {
-    ifkp_push_delta(0 + 1, out, n);
-    ifkp_push_delta(29 + 1, out, n);
-  }
-  else if (c == ',') {
-    ifkp_push_delta(27 + 1, out, n);
-    ifkp_push_delta(29 + 1, out, n);
-  }
-  else if (c == '?') {
-    ifkp_push_delta(28 + 1, out, n);
-    ifkp_push_delta(29 + 1, out, n);
-  }
-  else if (c == '~') {
-    ifkp_push_delta(0 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '!') {
-    ifkp_push_delta(11 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '"') {
-    ifkp_push_delta(12 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '#') {
-    ifkp_push_delta(13 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '$') {
-    ifkp_push_delta(14 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '%') {
-    ifkp_push_delta(15 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '&') {
-    ifkp_push_delta(16 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '\'') {
-    ifkp_push_delta(17 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '(') {
-    ifkp_push_delta(18 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == ')') {
-    ifkp_push_delta(19 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '*') {
-    ifkp_push_delta(20 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '+') {
-    ifkp_push_delta(21 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '-') {
-    ifkp_push_delta(22 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '/') {
-    ifkp_push_delta(23 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == ':') {
-    ifkp_push_delta(24 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == ';') {
-    ifkp_push_delta(25 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '<') {
-    ifkp_push_delta(26 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '>') {
-    ifkp_push_delta(27 + 1, out, n);
-    ifkp_push_delta(30 + 1, out, n);
-  }
-  else if (c == '=') {
-    ifkp_push_delta(0 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '[') {
-    ifkp_push_delta(1 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '\\') {
-    ifkp_push_delta(2 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == ']') {
-    ifkp_push_delta(3 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '_') {
-    ifkp_push_delta(5 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '{') {
-    ifkp_push_delta(6 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '|') {
-    ifkp_push_delta(7 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '}') {
-    ifkp_push_delta(8 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '`') {
-    ifkp_push_delta(9 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '\xB1') {
-    ifkp_push_delta(10 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '\xF7') {
-    ifkp_push_delta(11 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '\xB0') {
-    ifkp_push_delta(12 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '\xD7') {
-    ifkp_push_delta(13 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '\xA3') {
-    ifkp_push_delta(14 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
-  else if (c == '\x7F') {
-    ifkp_push_delta(28 + 1, out, n);
-    ifkp_push_delta(31 + 1, out, n);
-  }
+  uint8_t sym1 = ifkp_varicode[c][0];
+  uint8_t sym2 = ifkp_varicode[c][1];
+  ifkp_send_symbol(sym1, out, n);
+  if (sym2 > 28)
+    ifkp_send_symbol(sym2, out, n);
 }
 
 // ----------------------------------------------------------------------------
@@ -294,28 +178,42 @@ static uint16_t ifkp_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   }
 
   uint16_t n = 0;
-  static uint8_t out[IFKP_MAX_MSG * 6];
+  static uint8_t out[IFKP_MAX_TONES];
   uint8_t cp_cnt = 1;
   s_msg_cp[0] = 0;
+  s_cur_ci = 0;
+
+  // Опорный начальный тон 0 + два idle (send_char(0)) как в fldigi ifkp::tx_process()
+  s_tone_ci[n] = 0;
+  out[n++] = 0;
+  ifkp_send_char(0, out, &n);
+  ifkp_send_char(0, out, &n);
+  ifkp_send_char(' ', out, &n);
 
   for (uint16_t i = 0; i < msg_len; i++) {
     uint8_t b1 = (uint8_t)msg[i];
-    char clean_ascii = ' ';
+    if (b1 == '\r') continue; // в ifkp_varicode.cxx: "Do NOT use CR, use LF instead"
+    uint8_t clean_ascii = ' ';
     uint16_t ucp = b1;
 
     if ((b1 == 0xD0 || b1 == 0xD1) && (i + 1) < msg_len) {
       uint8_t b2 = (uint8_t)msg[++i];
       uint16_t combined = ((uint16_t)b1 << 8) | b2;
       ucp = ((uint16_t)(b1 & 0x1F) << 6) | (b2 & 0x3F);
-      clean_ascii = trans_utf8_to_ifkp_char(combined);
+      clean_ascii = (uint8_t)trans_utf8_to_ifkp_char(combined);
     } else if (b1 <= 0x7F) {
-      clean_ascii = trans_utf8_to_ifkp_char(b1);
+      clean_ascii = (uint8_t)trans_utf8_to_ifkp_char(b1);
     }
 
     s_msg_cp[cp_cnt] = ucp;
     s_cur_ci = cp_cnt++;
     ifkp_send_char(clean_ascii, out, &n);
   }
+
+  // Завершающий пробел + send_char(0) для выталкивания последнего символа из буфера FLDIGI
+  s_cur_ci = 0;
+  ifkp_send_char(' ', out, &n);
+  ifkp_send_char(0, out, &n);
 
   // Копируем сформированную последовательность абсолютных номеров тонов.
   for (uint16_t i = 0; i < n; i++) {
