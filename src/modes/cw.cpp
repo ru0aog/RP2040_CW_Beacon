@@ -127,7 +127,7 @@ static const ModeDesc s_desc = {
   .ntones          = CW_NTONES,  
   .step_mHz        = 0,                  // один тон, сетки нет  
   .symbol_us       = 60000,              // номинал: точка при 20 WPM  
-  .narrowband      = true,               // дизер выключен: чистый статический тон
+  .narrowband      = true,               // 
   .max_msg_len     = CW_MAX_MSG,  
   .base_offset_mHz = 0,                  // несущая ровно на freq_hz задачи  
 };  

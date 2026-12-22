@@ -612,7 +612,16 @@ void setup1() {}
 
 void loop1()  {
   core_sync_core1_poll();   // парковка Flash-операций — первой
+  uint8_t sync_div = 0;
+  while (vfo_pdds_running()) {
+    vfo_pdds_poll();        // 64 итерации в SRAM за один вызов
+    if ((++sync_div & 0x03u) == 0u) {
+      core_sync_core1_poll(); // проверка парковки Flash каждые 256 итераций (~20 мкс)
+    }
+  }
   vfo_dds_poll();           // дизер clk_gpout.div (no-op, если !running)
-  vfo_pdds_poll();          // MASH-дизер sm.clkdiv (no-op, если !running)
+  vfo_pdds_poll();          // обработка смены тона при key_up
   if (!vfo_dds_running() && !vfo_pdds_running()) sleep_ms(1);
 }
+
+

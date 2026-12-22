@@ -358,6 +358,27 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
         }    
         return;    
     }  
+
+    // Сверхплотный цикл в SRAM для узкополосного режима / ВЧ (l_dmask == 0):
+    // крутится 64 итерации подряд без выхода из функции и без ветвлений.
+    if (l_dmask == 0u) {
+        uint32_t base_div = ((uint32_t)l_int << 16) | ((uint32_t)l_frac << 8);
+        uint32_t inc_div  = base_div + 0x100u; // +1 к frac (перенос в int учтён автоматически!)
+        uint32_t r = loc_rand_state;
+        uint32_t a = loc_acc1;
+        for (uint32_t k = 0; k < 64u; k++) {
+            r ^= r << 13;
+            r ^= r >> 17;
+            r ^= r << 5;
+            uint32_t s = l_step + (uint32_t)(((int32_t)(r & 0x0Fu) << 1) - 15);
+            uint32_t old_a = a;
+            a += s;
+            *clkdiv_reg = (a < old_a) ? inc_div : base_div;
+        }
+        loc_rand_state = r;
+        loc_acc1 = a;
+        return;
+    }
     
     loc_rand_state ^= loc_rand_state << 13; 
     loc_rand_state ^= loc_rand_state >> 17;  
@@ -366,37 +387,27 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
     int32_t r_bits = (int32_t)(loc_rand_state & 0x0Fu);  
     uint32_t step = l_step + (uint32_t)((r_bits << 1) - 15);  
   
-    int32_t total_correction = 0;  
-  
-    if (l_dmask == 0u) {  
-        uint32_t old_acc = loc_acc1;  
-        loc_acc1 += step;  
-        total_correction = (loc_acc1 < old_acc);  
-    } else {  
-        uint32_t carry1 = __builtin_add_overflow(loc_acc1, step,  
-                                                 &loc_acc1) ? 1u : 0u;  
-        uint32_t carry2 = __builtin_add_overflow(loc_acc2, loc_acc1,  
-                                                 &loc_acc2) ? 1u : 0u;  
-        total_correction = (int32_t)carry1 + (int32_t)carry2 -  
-                           (int32_t)loc_m2_carry_prev;  
-        loc_m2_carry_prev = carry2;  
-    }  
+    uint32_t carry1 = __builtin_add_overflow(loc_acc1, step,  
+                                             &loc_acc1) ? 1u : 0u;  
+    uint32_t carry2 = __builtin_add_overflow(loc_acc2, loc_acc1,  
+                                             &loc_acc2) ? 1u : 0u;  
+    int32_t total_correction = (int32_t)carry1 + (int32_t)carry2 -  
+                               (int32_t)loc_m2_carry_prev;  
+    loc_m2_carry_prev = carry2;  
   
     int32_t current_frac = l_frac + total_correction;  
     int32_t current_int  = l_int;  
   
-    if (l_dmask != 0u) {  
-        uint32_t r1 = (loc_rand_state >> 8)  & l_dmask;  
-        uint32_t r2 = (loc_rand_state >> 16) & l_dmask;  
-        current_frac += (int32_t)(r1 + r2) - (int32_t)l_dmask;  
-    }  
+    uint32_t r1 = (loc_rand_state >> 8)  & l_dmask;  
+    uint32_t r2 = (loc_rand_state >> 16) & l_dmask;  
+    current_frac += (int32_t)(r1 + r2) - (int32_t)l_dmask;  
   
     current_int  += (current_frac >> 8);  
     current_frac &= 0xFF;  
   
     *clkdiv_reg = ((uint32_t)current_int << 16) |  
                   ((uint32_t)current_frac << 8);  
-}  
+}
   
 // ----------------------------------------------------------------------------  
 // Метрика кандидата автотюна  
