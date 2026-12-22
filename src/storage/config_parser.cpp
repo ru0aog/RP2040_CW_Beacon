@@ -95,7 +95,8 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->pin_pwr_bm     = -1;  
   hw->pin_led        = 25;          // WS2812 на RP2040-Zero — отдельно  
   for (int i = 0; i < 4; i++) hw->subband_pins[i] = 6 + i;  
-  hw->vfo_backend    = 0;           // AUTO  
+  hw->vfo_backend    = 0;           // AUTO
+  hw->vfo_reverse    = false;       // 0 = обычный порядок тонов (USB)
   hw->si5351_clk_out = 0;  
   hw->debug_flag     = true;  
   hw->led_enable     = true;  
@@ -164,7 +165,9 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
     else                                   hw->vfo_backend = 0; // AUTO  
   }  
   if (find_tag(t, len, "SI5351_CLK_OUT", &s))  
-    hw->si5351_clk_out = (uint8_t)constrain(s.toInt(), 0, 2);  
+    hw->si5351_clk_out = (uint8_t)constrain(s.toInt(), 0, 2);
+  if (find_tag(t, len, "REVERSE", &s))  
+    hw->vfo_reverse = (s.toInt() != 0);
   if (find_tag(t, len, "SCAN_EXCLUDE", &s)) hw->scan_exclude = s;  
   if (find_tag(t, len, "DEBUG", &s))        hw->debug_flag = (s.toInt() != 0);  
   if (find_tag(t, len, "LED_ENABLE", &s))   hw->led_enable = (s.toInt() != 0);  
@@ -361,7 +364,9 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[PIN_SUBBAND_3]=-1\r\n"
     "[PIN_SUBBAND_4]=-1\r\n"  
     "[VFO]=AUTO\r\n"  
-    "[SI5351_CLK_OUT]=0\r\n"  
+    "[SI5351_CLK_OUT]=0\r\n"
+    ";[REVERSE] — зеркалирование тонов всех многотоновых мод: 0=USB (норма), 1=LSB (инверсия)\r\n"  
+    "[REVERSE]=0\r\n"
     "[SCAN_EXCLUDE]=16,25\r\n"
     "[DEBUG]=1\r\n"  
     "[LED_ENABLE]=1\r\n"

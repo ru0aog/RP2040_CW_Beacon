@@ -7,6 +7,10 @@
 #include "../trx/tx_seq.h"  
 #include "../modes/mode_iface.h"
 #include "../vfo/vfo.h"
+#include "../storage/file_manager.h"  
+#include "../storage/flash_store.h"  
+#include "../storage/config_parser.h"
+
 #include "pico/stdlib.h"  
 #include <stdio.h>  
 #include <string.h>  
@@ -33,6 +37,52 @@ void gui_cmd_stmon(char* arg) {
     printf("STMON=%d\n", gui_status_mon() ? 1 : 0);  
 }  
 
+// Обновить тег [REVERSE]=0|1 в буфере SET.TXT и запланировать запись во Flash
+static void save_reverse_to_set(bool rev) {
+    hw_cfg.vfo_reverse = rev;
+    const uint8_t* src = fm_file_data(FM_SET);
+    uint32_t len = fm_file_size(FM_SET);
+    if (!src || len == 0) return;
+
+    static char buf[8192]; // FM_SET_CLUSTERS * 512
+    if (len >= sizeof(buf) - 32) len = sizeof(buf) - 32;
+    memcpy(buf, src, len);
+    buf[len] = 0;
+
+    const char* tag = "[REVERSE]=";
+    const size_t tlen = strlen(tag);
+    char* pos = NULL;
+    for (uint32_t i = 0; i + tlen <= len; i++) {
+        if ((i == 0 || buf[i - 1] == '\n' || buf[i - 1] == '\r') &&
+            memcmp(buf + i, tag, tlen) == 0) {
+            pos = buf + i;
+            break;
+        }
+    }
+
+    if (pos) {
+        char* val = pos + tlen;
+        while (*val == ' ' || *val == '\t') val++;
+        char* eol = val;
+        while (*eol && *eol != '\r' && *eol != '\n') eol++;
+        size_t tail_len = strlen(eol);
+        *val++ = rev ? '1' : '0';
+        memmove(val, eol, tail_len + 1);
+        len = (uint32_t)(val - buf + tail_len);
+    } else {
+        // Если тега не было в пользовательском SET.TXT — дописываем в конец
+        if (len > 0 && buf[len - 1] != '\n') {
+            buf[len++] = '\r';
+            buf[len++] = '\n';
+        }
+        int n = snprintf(buf + len, sizeof(buf) - len, "[REVERSE]=%d\r\n", rev ? 1 : 0);
+        if (n > 0) len += (uint32_t)n;
+    }
+
+    fm_file_write(FM_SET, (const uint8_t*)buf, len);
+    flash_store_request(FREQ_CONFIG);
+}
+
 // --- GREV -------------------------------------------------------------------  
 void gui_cmd_grev(char* arg) {  
     if (arg && *arg) {  
@@ -40,10 +90,15 @@ void gui_cmd_grev(char* arg) {
             Serial.printf("ERR GREV: busy (state=%d) — send TXSTOP first\r\n", rt.state);  
             return;  
         }  
-        vfo_set_reverse(atoi(arg) != 0);  
+        bool rev = (atoi(arg) != 0);
+        if (rev != vfo_get_reverse()) {
+            vfo_set_reverse(rev);  
+            save_reverse_to_set(rev);
+        }
     }  
     Serial.printf("GREV=%d\r\n", vfo_get_reverse() ? 1 : 0);  
-}
+}  
+
 
 // --- GTX --------------------------------------------------------------------  
 // GTX <мода> <freq_hz> [парам] <текст>  

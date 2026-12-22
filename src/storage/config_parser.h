@@ -25,9 +25,10 @@ struct HwConfig {
   int8_t  subband_pins[4];    // коммутация ФНЧ            [PIN_SUBBAND_1..4]  
   
   // Генератор  
-  uint8_t vfo_backend;        // 0=AUTO 1=DDS 2=SI5351     [VFO]  
-  uint8_t si5351_clk_out;     // выход Si5351 0..2         [SI5351_CLK_OUT]  
-  
+  uint8_t vfo_backend;        // 0=AUTO 1=DDS 2=SI5351      [VFO]  
+  uint8_t si5351_clk_out;     // выход Si5351 0..2          [SI5351_CLK_OUT]  
+  bool    vfo_reverse;        // зеркалирование тонов (LSB) [REVERSE]
+
   // Сканирование  
   String  scan_exclude;       // пины-исключения I2C-скана [SCAN_EXCLUDE]  
   

@@ -141,7 +141,8 @@ static void st_config_update() {
   debug_flag = hw_cfg.debug_flag;
   led_tx_init((uint8_t)hw_cfg.pin_led);   // [PIN_LED] применяется без ребута    
   led_set_enabled(hw_cfg.led_enable);     // [LED_ENABLE] применяется без ребута  
-  keyer_init();                           // пины/режим/WPM/сидетон ключа — без ребута  
+  keyer_init();                           // пины/режим/WPM/сидетон ключа — без ребута
+  vfo_set_reverse(hw_cfg.vfo_reverse);    // [REVERSE] применяется без ребута
   if (!flash_store_commit()) {  
     diag_event(EV_FLASH_ERROR, 0xFD);   // коммит не удался — pending остаётся,
     return;                             // повторная попытка на следующем IDLE
@@ -544,6 +545,7 @@ void setup() {
   led_set(0, 100, 100);
 
   vfo_init();                   // после cfg_parse — hw_cfg.vfo_backend известен    
+  vfo_set_reverse(hw_cfg.vfo_reverse); // применить [REVERSE] из SET.TXT при старте
   keyer_init();                 // внешний ключ: пины/режим из hw_cfg (no-op при KEY_MODE=0)  
 
   led_set(0, 100, 0);
