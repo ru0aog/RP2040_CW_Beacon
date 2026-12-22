@@ -562,11 +562,18 @@ void setup() {
 
   led_set(0, 100, 0);
 
+  if (TinyUSBDevice.mounted()) {
+    TinyUSBDevice.detach();
+    delay(150);
+    TinyUSBDevice.attach();
+  }
+
   wd_init(8000);                // watchdog — последним, всё уже живо  
   diag_event(EV_SELFTEST_OK, 0);  
   beacon_set_state(ST_IDLE);
   led_set(0, 0, 0);
 }  
+
 
 void loop() {      
   // TX — высший приоритет: символы JTTY 32 мс, просадка loop()      

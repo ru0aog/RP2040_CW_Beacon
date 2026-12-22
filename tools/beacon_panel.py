@@ -458,12 +458,40 @@ class BeaconPanel(tk.Tk):
             self.port_var.set(ports[0])  
         self._connect()  
 
+    def _rtty_rsid_code(self):
+        """Определить код RSID по скорости RTTY (39=45.45, 40=50, 41=75, 0=нет в таблице)."""
+        raw = self.param_var.get().strip().replace(",", ".")
+        try:
+            b = round(float(raw or 45.45), 2)
+        except ValueError:
+            b = 45.45
+        if abs(b - 45.45) < 0.5:
+            return 39
+        if abs(b - 50.0) < 0.5:
+            return 40
+        if abs(b - 75.0) < 0.5:
+            return 41
+        return 0
+
     def _on_param(self, _=None):    
-        """RSID: показать расшифровку выбранного кода справа от поля."""    
-        if self.mode_var.get() != "RSID":    
-            return    
-        code = self.param_var.get().strip()    
-        self.param_tip_lbl.config(text=RSID_NAMES.get(code, ""))    
+        """Показать расшифровку RSID (для моды RSID и при выборе скорости RTTY)."""    
+        mode = self.mode_var.get()
+        if mode == "RSID":    
+            code = self.param_var.get().strip()    
+            self.param_tip_lbl.config(text=RSID_NAMES.get(code, ""))    
+        elif mode == "RTTY":
+            rc = self._rtty_rsid_code()
+            raw = self.param_var.get().strip().replace(",", ".")
+            try:
+                b = float(raw or 45.45)
+            except ValueError:
+                b = 45.45
+            cur_sh = self.rtty_shift_var.get().strip()
+            if cur_sh in ("170", "850", ""):
+                self.rtty_shift_var.set("850" if b >= 75.0 else "170")
+            self.use_rsid_chk.config(state="normal" if rc > 0 else "disabled")
+            if rc == 0:
+                self.use_rsid_var.set(False)
 
     def _on_mode(self, _=None):    
         mode = self.mode_var.get()  
@@ -481,11 +509,14 @@ class BeaconPanel(tk.Tk):
             self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")
             self.param_ent.config(state="normal",          
                                   values=("45.45", "50", "75", "100", "110", "150", "300"))            
-            self.param_var.set("45.45")          
+            self.param_var.set("45.45")
+            self.rtty_shift_var.set("170")
             self.param_tip_lbl.grid_remove()
             self.rtty_shift_lbl.grid(row=1, column=2, sticky="w", pady=(2, 4))          
             self.rtty_shift_ent.grid(row=1, column=3, padx=(2, 10), pady=(2, 4), sticky="w")          
             self.rtty_inv_chk.grid(row=1, column=4, columnspan=2, padx=(2, 0), pady=(2, 4), sticky="w")          
+            self._on_param()
+      
         elif mode in SUBMODE_MAP:
             self.rtty_shift_lbl.grid_remove()
             self.rtty_shift_ent.grid_remove()
@@ -577,7 +608,7 @@ class BeaconPanel(tk.Tk):
             self._send(f"GFREQ {freq}")  
         if mode == "RTTY":  
             try:  
-                baud = int(float(self.param_var.get().strip()) * 100)  
+                baud = int(round(float(self.param_var.get().strip().replace(",", ".")) * 100))  
             except ValueError:  
                 baud = 4545  
             try:    
@@ -613,11 +644,7 @@ class BeaconPanel(tk.Tk):
                 if sub_entry:
                     rsid_code = sub_entry[1]
             elif mode == "RTTY":
-                b_val = round(float(self.param_var.get().strip() or 45.45), 2)
-                if b_val == 50:
-                    rsid_code = 40
-                elif b_val == 75:
-                    rsid_code = 41
+                rsid_code = self._rtty_rsid_code()
 
         if rsid_code > 0:
             self._pending_gtx = main_cmd
