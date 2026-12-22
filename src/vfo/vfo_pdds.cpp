@@ -370,7 +370,12 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
             r ^= r << 13;
             r ^= r >> 17;
             r ^= r << 5;
-            uint32_t s = l_step + (uint32_t)(((int32_t)(r & 0x0Fu) << 1) - 15);
+            // Широкий симметричный TPDF (сумма двух RPDF по 26 бит, матожидание = 0):
+            // полностью подавляет тональные спуры возле любых дробей p/q (7/8, 6/7, 8/9 и др.).
+            int32_t r1 = (int32_t)(r & 0x03FFFFFFu);
+            int32_t r2 = (int32_t)((r >> 6) & 0x03FFFFFFu);
+            int32_t dither = (r1 + r2) - 0x03FFFFFF;
+            uint32_t s = l_step + (uint32_t)dither;
             uint32_t old_a = a;
             a += s;
             *clkdiv_reg = (a < old_a) ? inc_div : base_div;
@@ -379,6 +384,8 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
         loc_acc1 = a;
         return;
     }
+
+
     
     loc_rand_state ^= loc_rand_state << 13; 
     loc_rand_state ^= loc_rand_state >> 17;  

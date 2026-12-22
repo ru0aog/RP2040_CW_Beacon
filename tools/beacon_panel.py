@@ -400,7 +400,7 @@ class BeaconPanel(tk.Tk):
   
         # --- Строка 2: Текст и кнопки ---
         ttk.Label(tx, text="Текст:").grid(row=2, column=0, sticky="w", pady=(2, 2))    
-        self.text_var = tk.StringVar(value="--- TEST RU0AOG/В ----")  
+        self.text_var = tk.StringVar(value="--- TEST RU0AOG/B ---")  
         self.text_ent = ttk.Entry(tx, textvariable=self.text_var, width=20)          
         self.text_ent.grid(row=2, column=1, columnspan=8, sticky="we", padx=4, pady=(2, 2))               
         self._entry_menu(self.text_ent)      
