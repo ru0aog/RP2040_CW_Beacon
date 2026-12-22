@@ -419,16 +419,24 @@ void __not_in_flash_func(vfo_pdds_poll)(void) {
 // ----------------------------------------------------------------------------  
 // Метрика кандидата автотюна  
 // ----------------------------------------------------------------------------  
-static uint32_t pdds_step_min_dist_to_k8(uint32_t step) {  
-    uint32_t best = (1u << 28);  
-    for (uint32_t k = 0; k < 8; k++) {  
-        uint32_t a = k << 29;  
-        uint32_t d = step - a;  
-        if (d > 0x80000000u) d = 0u - d;  
-        if (d < best) best = d;  
-    }  
-    return best;  
-}  
+static uint32_t pdds_step_min_dist_to_rationals(uint32_t step) {  
+    // Все несократимые дроби p/q для q = 2..8 в масштабе 2^32 (плюс 0)
+    static const uint32_t ANCHORS[] = {
+        0x00000000u, 0x20000000u, 0x24924925u, 0x2AAAAAABu, 0x33333333u,
+        0x40000000u, 0x49249249u, 0x55555555u, 0x60000000u, 0x66666666u,
+        0x6DB6DB6Eu, 0x80000000u, 0x92492492u, 0x9999999Au, 0xA0000000u,
+        0xAAAAAAABu, 0xB6DB6DB7u, 0xC0000000u, 0xCCCCCCCDu, 0xD5555555u,
+        0xDB6DB6DBu, 0xE0000000u
+    };
+    uint32_t best = 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < (sizeof(ANCHORS) / sizeof(ANCHORS[0])); i++) {
+        uint32_t a = ANCHORS[i];
+        uint32_t d = (step >= a) ? (step - a) : (a - step);
+        if (d > 0x80000000u) d = 0u - d;
+        if (d < best) best = d;
+    }
+    return best;
+}
   
 static uint64_t pdds_frac_spur_power_pen(uint16_t pio_int, uint8_t pio_frac) {  
     if (pio_frac == 0) return 0;  
@@ -559,10 +567,10 @@ static uint64_t pdds_pll_metric_verbose(uint64_t clk_sys_hz, uint64_t target_mhz
     }  
   
     if (test.dds_step != 0) { 
-        uint32_t dist_k8 = pdds_step_min_dist_to_k8(test.dds_step);  
-        b->center_dist = dist_k8;  
-        if (dist_k8 < PDDS_K8_BELT) {  
-            uint64_t deficit = (uint64_t)(PDDS_K8_BELT - dist_k8);  
+        uint32_t dist_rat = pdds_step_min_dist_to_rationals(test.dds_step);  
+        b->center_dist = dist_rat;  
+        if (dist_rat < PDDS_K8_BELT) {  
+            uint64_t deficit = (uint64_t)(PDDS_K8_BELT - dist_rat);  
             b->mash_penalty = (deficit * deficit) >> 14;  
         }  
         b->total_metric += b->mash_penalty;  
