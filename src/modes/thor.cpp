@@ -70,6 +70,10 @@ static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint8_t  s_prevtone;
+static uint16_t s_msg_cp[THOR_MAX_MSG + 1];
+static uint8_t  s_tone_ci[THOR_MAX_MSG * 24];
+static uint8_t  s_cur_ci;
+static uint8_t  s_printed_ci;
 
 // ----------------------------------------------------------------------------
 // FEC: свёрточный код K=7 + перемежитель 4×10
@@ -126,6 +130,7 @@ static bool thor_emit_sym(uint8_t sym, uint8_t* out, uint16_t* n) {
 
   uint8_t tone = (uint8_t)((s_prevtone + sym + 2) % THOR_NUMTONES);
   s_prevtone = tone;
+  s_tone_ci[*n] = s_cur_ci;
   out[(*n)++] = tone;
   return true;
 }
@@ -178,6 +183,8 @@ static uint16_t thor_encode_common(const char* msg,
   s_total = 0;
   fec_reset();
   s_prevtone = 0;
+  s_msg_cp[0] = 0;
+  s_cur_ci = 0;
 
   uint16_t n = 0;
   static uint8_t out[THOR_MAX_MSG * 24];
@@ -211,10 +218,24 @@ static uint16_t thor_encode_common(const char* msg,
   // ----------------------------------------------------------
   // DATA
   // ----------------------------------------------------------
-  for (const char* p = msg; *p; p++) {
-    if (!thor_send_coded((uint8_t)*p, 0, out, &n))
-      return 0;
+  uint8_t cp_cnt = 1;
+  for (const char* p = msg; *p; ) {
+    uint8_t b1 = (uint8_t)*p++;
+    uint16_t ucp = b1;
+    if ((b1 == 0xD0 || b1 == 0xD1) && *p) {
+      uint8_t b2 = (uint8_t)*p++;
+      ucp = ((uint16_t)(b1 & 0x1F) << 6) | (b2 & 0x3F);
+      s_msg_cp[cp_cnt] = ucp;
+      s_cur_ci = cp_cnt++;
+      if (!thor_send_coded(b1, 0, out, &n)) return 0;
+      if (!thor_send_coded(b2, 0, out, &n)) return 0;
+    } else {
+      s_msg_cp[cp_cnt] = ucp;
+      s_cur_ci = cp_cnt++;
+      if (!thor_send_coded(b1, 0, out, &n)) return 0;
+    }
   }
+  s_cur_ci = 0;
 
   // ----------------------------------------------------------
   // END: CR EOT CR
@@ -282,14 +303,16 @@ static bool thor_service_common(uint32_t symbol_us) {
     led_tx(false);
     return false;
   }
+  uint8_t ci = s_tone_ci[s_pos];
+  uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
+  s_printed_ci = ci;
+  gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
-
   // Не завершаем передачу здесь:
   // последний тон должен прозвучать полный symbol_us.
   // Завершение произойдёт в начале следующего вызова service(),
   // после наступления следующего временного слота.
-
   return true;
 }
 
@@ -299,7 +322,9 @@ static bool thor8_service(void) { return thor_service_common(THOR8_SYMBOL_US); }
 static void thor_start_common(uint64_t t0_us) {
   s_t0 = t0_us;
   s_pos = 0;
+  s_printed_ci = 0;
   s_finished = (s_total == 0);
+  if (!s_finished) gui_status_set_char(0, 0, s_total);
   vfo_key(true);
   led_tx(true);
   disp_putc('>');

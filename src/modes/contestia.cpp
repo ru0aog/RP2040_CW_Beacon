@@ -42,6 +42,9 @@ static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
+static uint16_t s_msg_cp[CONTESTIA_MAX_MSG + 1];
+static uint8_t  s_tone_ci[CONTESTIA_MAX_MSG * CONTESTIA_SPB];
+static uint8_t  s_printed_ci;
 
 static uint64_t walsh32[32];
 static bool     walsh_ready = false;
@@ -77,13 +80,15 @@ static uint16_t contestia_encode_msg(const char* msg, uint8_t* tones, uint16_t b
   (void)tones; (void)buf_size;
   if (!walsh_ready) build_walsh32();
   s_total = 0;
+  s_msg_cp[0] = 0;
 
   char block[CONTESTIA_BITS];
+  uint8_t block_ci[CONTESTIA_BITS] = {0};
   uint8_t bc = 0;
 
   auto flush_block = [&]() -> bool {
     if (bc == 0) return true;
-    for (uint8_t p = bc; p < CONTESTIA_BITS; p++) block[p] = 0;
+    for (uint8_t p = bc; p < CONTESTIA_BITS; p++) { block[p] = 0; block_ci[p] = 0; }
 
     uint8_t out[CONTESTIA_SPB];
     for (int t = 0; t < CONTESTIA_SPB; t++) out[t] = 0;
@@ -111,6 +116,8 @@ static uint16_t contestia_encode_msg(const char* msg, uint8_t* tones, uint16_t b
     for (int t = 0; t < CONTESTIA_SPB; t++) {
       uint8_t tone = to_gray(out[t]) & (CONTESTIA_TONES - 1);
       if (s_total >= CONTESTIA_MAX_MSG * CONTESTIA_SPB) return false;
+      uint8_t slot_b = (uint8_t)((t * CONTESTIA_BITS) / CONTESTIA_SPB);
+      s_tone_ci[s_total] = block_ci[slot_b];
       s_tones[s_total++] = tone;
     }
     bc = 0;
@@ -121,9 +128,25 @@ static uint16_t contestia_encode_msg(const char* msg, uint8_t* tones, uint16_t b
     block[bc++] = 0;
     if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
   }
-  for (const char* p = msg; *p; p++) {
-    block[bc++] = *p;
-    if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+  uint8_t cp_cnt = 1;
+  for (const char* p = msg; *p; ) {
+    uint8_t b1 = (uint8_t)*p++;
+    uint16_t ucp = b1;
+    if ((b1 == 0xD0 || b1 == 0xD1) && *p) {
+      uint8_t b2 = (uint8_t)*p++;
+      ucp = ((uint16_t)(b1 & 0x1F) << 6) | (b2 & 0x3F);
+      uint8_t ci = (cp_cnt <= CONTESTIA_MAX_MSG) ? cp_cnt++ : 0;
+      if (ci) s_msg_cp[ci] = ucp;
+      block_ci[bc] = ci; block[bc++] = (char)b1;
+      if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+      block_ci[bc] = ci; block[bc++] = (char)b2;
+      if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+    } else {
+      uint8_t ci = (cp_cnt <= CONTESTIA_MAX_MSG) ? cp_cnt++ : 0;
+      if (ci) s_msg_cp[ci] = ucp;
+      block_ci[bc] = ci; block[bc++] = (char)b1;
+      if (bc >= CONTESTIA_BITS) { if (!flush_block()) return 0; }
+    }
   }
   if (bc > 0) { if (!flush_block()) return 0; }
   for (int i = 0; i < CONTESTIA_BITS * 2; i++) {
@@ -157,6 +180,10 @@ static bool contestia_service(void) {
     led_tx(false);
     return false;
   }
+  uint8_t ci = s_tone_ci[s_pos];
+  uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
+  s_printed_ci = ci;
+  gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
   if (s_pos >= s_total) {
@@ -172,7 +199,9 @@ static bool contestia_service(void) {
 static void contestia_start(uint64_t t0_us) {
   s_t0 = t0_us;
   s_pos = 0;
+  s_printed_ci = 0;
   s_finished = (s_total == 0);
+  if (!s_finished) gui_status_set_char(0, 0, s_total);
   vfo_key(true);
   led_tx(true);
   disp_putc('>');

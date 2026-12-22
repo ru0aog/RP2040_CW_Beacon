@@ -49,6 +49,9 @@ static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
+static uint16_t s_msg_cp[OLIVIA_MAX_MSG + 1];
+static uint8_t  s_tone_ci[OLIVIA_MAX_MSG * OLIVIA_SPB];
+static uint8_t  s_printed_ci;
 
 // ----------------------------------------------------------------------------
 // Walsh-Адамар 64×64
@@ -78,13 +81,15 @@ static uint16_t olivia_encode(const char* msg, uint8_t* tones, uint16_t buf_size
   (void)tones; (void)buf_size;
   if (!walsh_ready) build_walsh64();
   s_total = 0;
+  s_msg_cp[0] = 0;
 
   char block[OLIVIA_BITS];
+  uint8_t block_ci[OLIVIA_BITS] = {0};
   uint8_t bc = 0;
 
   auto flush_block = [&]() -> bool {
     if (bc == 0) return true;
-    for (uint8_t p = bc; p < OLIVIA_BITS; p++) block[p] = 0;
+    for (uint8_t p = bc; p < OLIVIA_BITS; p++) { block[p] = 0; block_ci[p] = 0; }
 
     uint8_t out[OLIVIA_SPB];
     for (int t = 0; t < OLIVIA_SPB; t++) out[t] = 0;
@@ -112,6 +117,8 @@ static uint16_t olivia_encode(const char* msg, uint8_t* tones, uint16_t buf_size
     for (int t = 0; t < OLIVIA_SPB; t++) {
       uint8_t tone = to_gray(out[t]) & (OLIVIA_TONES - 1);
       if (s_total >= OLIVIA_MAX_MSG * OLIVIA_SPB) return false;
+      uint8_t slot_b = (uint8_t)((t * OLIVIA_BITS) / OLIVIA_SPB);
+      s_tone_ci[s_total] = block_ci[slot_b];
       s_tones[s_total++] = tone;
     }
     bc = 0;
@@ -124,9 +131,25 @@ static uint16_t olivia_encode(const char* msg, uint8_t* tones, uint16_t buf_size
     if (bc >= OLIVIA_BITS) { if (!flush_block()) return 0; }
   }
   // Полезная нагрузка
-  for (const char* p = msg; *p; p++) {
-    block[bc++] = *p;
-    if (bc >= OLIVIA_BITS) { if (!flush_block()) return 0; }
+  uint8_t cp_cnt = 1;
+  for (const char* p = msg; *p; ) {
+    uint8_t b1 = (uint8_t)*p++;
+    uint16_t ucp = b1;
+    if ((b1 == 0xD0 || b1 == 0xD1) && *p) {
+      uint8_t b2 = (uint8_t)*p++;
+      ucp = ((uint16_t)(b1 & 0x1F) << 6) | (b2 & 0x3F);
+      uint8_t ci = (cp_cnt <= OLIVIA_MAX_MSG) ? cp_cnt++ : 0;
+      if (ci) s_msg_cp[ci] = ucp;
+      block_ci[bc] = ci; block[bc++] = (char)b1;
+      if (bc >= OLIVIA_BITS) { if (!flush_block()) return 0; }
+      block_ci[bc] = ci; block[bc++] = (char)b2;
+      if (bc >= OLIVIA_BITS) { if (!flush_block()) return 0; }
+    } else {
+      uint8_t ci = (cp_cnt <= OLIVIA_MAX_MSG) ? cp_cnt++ : 0;
+      if (ci) s_msg_cp[ci] = ucp;
+      block_ci[bc] = ci; block[bc++] = (char)b1;
+      if (bc >= OLIVIA_BITS) { if (!flush_block()) return 0; }
+    }
   }
   if (bc > 0) { if (!flush_block()) return 0; }
   // Постамбула — 2 блока NUL
@@ -168,6 +191,10 @@ static bool olivia_service(void) {
     return false;
   }
 
+  uint8_t ci = s_tone_ci[s_pos];
+  uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
+  s_printed_ci = ci;
+  gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
 
@@ -177,6 +204,7 @@ static bool olivia_service(void) {
 static void olivia_start(uint64_t t0_us) {
   s_t0 = t0_us;
   s_pos = 0;
+  s_printed_ci = 0;
   s_finished = (s_total == 0);
 
   if (s_finished) {
@@ -195,6 +223,7 @@ static void olivia_start(uint64_t t0_us) {
     return;
   }
 
+  gui_status_set_char(0, 0, s_total);
   s_pos = 1;
   led_tx(true);
   disp_putc('>');

@@ -43,6 +43,10 @@ static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint8_t  s_current_tone;
+static uint16_t s_msg_cp[IFKP_MAX_MSG + 1];
+static uint8_t  s_tone_ci[IFKP_MAX_MSG * 6 + 1];
+static uint8_t  s_cur_ci;
+static uint8_t  s_printed_ci;
 
 // ----------------------------------------------------------------------------
 // Транслитерация UTF-8 кириллицы в ASCII-эквиваленты IFKP
@@ -94,7 +98,10 @@ static char trans_utf8_to_ifkp_char(uint16_t utf8_char) {
 // ----------------------------------------------------------------------------
 static void ifkp_push_delta(uint8_t delta, uint8_t* out, uint16_t* n) {
   s_current_tone = (uint8_t)((s_current_tone + delta) % IFKP_NUMTONES);
-  if (*n < IFKP_MAX_MSG * 6) out[(*n)++] = s_current_tone;
+  if (*n < IFKP_MAX_MSG * 6) {
+    s_tone_ci[*n] = s_cur_ci;
+    out[(*n)++] = s_current_tone;
+  }
 }
 
 // Кодирование одного ASCII-символа (таблица дельт из send_ifkp_char)
@@ -288,19 +295,25 @@ static uint16_t ifkp_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
 
   uint16_t n = 0;
   static uint8_t out[IFKP_MAX_MSG * 6];
+  uint8_t cp_cnt = 1;
+  s_msg_cp[0] = 0;
 
   for (uint16_t i = 0; i < msg_len; i++) {
     uint8_t b1 = (uint8_t)msg[i];
     char clean_ascii = ' ';
+    uint16_t ucp = b1;
 
     if ((b1 == 0xD0 || b1 == 0xD1) && (i + 1) < msg_len) {
       uint8_t b2 = (uint8_t)msg[++i];
       uint16_t combined = ((uint16_t)b1 << 8) | b2;
+      ucp = ((uint16_t)(b1 & 0x1F) << 6) | (b2 & 0x3F);
       clean_ascii = trans_utf8_to_ifkp_char(combined);
     } else if (b1 <= 0x7F) {
       clean_ascii = trans_utf8_to_ifkp_char(b1);
     }
 
+    s_msg_cp[cp_cnt] = ucp;
+    s_cur_ci = cp_cnt++;
     ifkp_send_char(clean_ascii, out, &n);
   }
 
@@ -350,17 +363,20 @@ static bool ifkp_service(void) {
     return false;
   }
 
+  uint8_t ci = s_tone_ci[s_pos];
+  uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
+  s_printed_ci = ci;
+  gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
-
   // Последний тон удерживается до следующего слота.
-
   return true;
 }
 
 static void ifkp_start(uint64_t t0_us) {
   s_t0 = t0_us;
   s_pos = 0;
+  s_printed_ci = 0;
   s_finished = (s_total == 0);
 
   if (s_finished) {
@@ -382,8 +398,10 @@ static void ifkp_start(uint64_t t0_us) {
   }
 
   // Первый тон уже установлен. Следующий — в слоте №1.
+  uint8_t ci0 = s_tone_ci[0];
+  s_printed_ci = ci0;
+  gui_status_set_char(ci0 ? s_msg_cp[ci0] : 0, 0, s_total);
   s_pos = 1;
-
   led_tx(true);
   disp_putc('>');
 }

@@ -37,6 +37,10 @@ static uint64_t s_t0;                    // время старта, мкс
 static bool     s_finished;
 static bool     s_tone_state;            // текущий тон (true = mark)
 static bool     s_inverted;
+static uint16_t s_msg_cp[AX25_MAX_PAYLOAD + 1];
+static uint16_t s_bit_ci[AX25_MAX_BITS];
+static uint16_t s_cur_ci;
+static uint16_t s_printed_ci;
 
 // ----------------------------------------------------------------------------
 static const ModeDesc s_desc = {
@@ -74,6 +78,7 @@ static void ax25_push_bit(uint8_t bit) {
   if (s_n >= AX25_MAX_BITS) return;
   // NRZI: 1 — тон не меняется, 0 — переключается
   if (bit == 0) s_nrzi_mark = !s_nrzi_mark;
+  s_bit_ci[s_n] = s_cur_ci;
   s_bits[s_n++] = s_nrzi_mark ? 1 : 0;
 }
 
@@ -114,6 +119,8 @@ static uint16_t ax25_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   s_n = 0;
   s_ones = 0;
   s_nrzi_mark = true;
+  s_msg_cp[0] = 0;
+  s_cur_ci = 0;
 
   // Преамбула: 30 флагов 0x7E (txdelay по умолчанию)
   for (int i = 0; i < 30; ++i) ax25_put_byte_raw(0x7E);
@@ -131,7 +138,24 @@ static uint16_t ax25_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   // Info
   size_t len = strlen(msg);
   if (len > AX25_MAX_PAYLOAD) len = AX25_MAX_PAYLOAD;
-  for (size_t i = 0; i < len; ++i) ax25_put_byte((uint8_t)msg[i], &fcs);
+  uint16_t cp_cnt = 1;
+  for (size_t i = 0; i < len; ) {
+    uint8_t b1 = (uint8_t)msg[i++];
+    uint16_t ucp = b1;
+    if ((b1 == 0xD0 || b1 == 0xD1) && i < len) {
+      uint8_t b2 = (uint8_t)msg[i++];
+      ucp = ((uint16_t)(b1 & 0x1F) << 6) | (b2 & 0x3F);
+      s_msg_cp[cp_cnt] = ucp;
+      s_cur_ci = cp_cnt++;
+      ax25_put_byte(b1, &fcs);
+      ax25_put_byte(b2, &fcs);
+    } else {
+      s_msg_cp[cp_cnt] = ucp;
+      s_cur_ci = cp_cnt++;
+      ax25_put_byte(b1, &fcs);
+    }
+  }
+  s_cur_ci = 0;
 
   // FCS (CRC-16/X.25), младший байт первым, final XOR 0xFFFF.
   // Сами байты FCS в CRC не входят — передаём nullptr.
@@ -179,6 +203,10 @@ static bool ax25_service(void) {
     s_tone_state = mark;
     led_tx(mark);
   }
+  uint16_t ci = s_bit_ci[s_pos];
+  uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
+  s_printed_ci = ci;
+  gui_status_set_char(cp, s_pos, s_total);
   s_pos++;
   return true;
 }
@@ -186,8 +214,10 @@ static bool ax25_service(void) {
 static void ax25_start(uint64_t t0_us) {
   s_t0 = t0_us;
   s_pos = 0;
+  s_printed_ci = 0;
   s_finished = (s_total == 0);
   s_tone_state = true;  // стартуем с mark
+  if (!s_finished) gui_status_set_char(0, 0, s_total);
   vfo_key(true);
   led_tx(true);
   disp_putc('>');

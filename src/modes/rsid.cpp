@@ -11,6 +11,7 @@
 #include "../vfo/vfo.h"
 #include "../diagnostics.h"
 #include "../beacon_state.h"
+#include "../ui/gui_status.h"
 
 extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);
 
@@ -142,6 +143,7 @@ static bool rsid_service(void) {
     }
   }
 
+  gui_status_set_char(0, slot, s_total);
   s_applied = slot;
   s_pos = slot + 1;
 

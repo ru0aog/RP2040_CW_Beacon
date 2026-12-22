@@ -50,6 +50,10 @@ static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
+static uint16_t s_msg_cp[MFSK16_MAX_MSG + 1];
+static uint8_t  s_tone_ci[MFSK16_MAX_MSG * 24];
+static uint8_t  s_cur_ci;
+static uint8_t  s_printed_ci;
 
 // ----------------------------------------------------------------------------
 // FEC: свёрточный код K=7 (0x6d, 0x4f) + перемежитель 4×10
@@ -112,7 +116,10 @@ static bool fec_send_bit(uint8_t bit, uint8_t* out, uint16_t* n) {
     fec_bitstate++;
     if (fec_bitstate == MFSK16_IL_SIZE) {
       il_bits(&fec_bitshreg);
-      if (*n < MFSK16_MAX_MSG * 24) out[(*n)++] = (uint8_t)(fec_bitshreg & 0x0F);
+      if (*n < MFSK16_MAX_MSG * 24) {
+        s_tone_ci[*n] = s_cur_ci;
+        out[(*n)++] = (uint8_t)(fec_bitshreg & 0x0F);
+      }
       fec_bitstate = 0;
       fec_bitshreg = 0;
     }
@@ -134,6 +141,8 @@ static uint16_t mfsk16_encode(const char* msg, uint8_t* tones, uint16_t buf_size
   (void)tones; (void)buf_size;
   s_total = 0;
   fec_reset();
+  s_msg_cp[0] = 0;
+  s_cur_ci = 0;
 
   uint16_t n = 0;
   uint8_t* out = s_mfsk16_out;
@@ -161,10 +170,28 @@ static uint16_t mfsk16_encode(const char* msg, uint8_t* tones, uint16_t buf_size
   if (!fec_send_code(mfsk_varicode['\r'], out, &n)) return 0;
 
   // Полезная нагрузка: для каждого символа — varicode
-  for (const char* p = msg; *p; p++) {
-    const char* code = mfsk_varicode[(uint8_t)*p];
-    if (!fec_send_code(code, out, &n)) return 0;
+  uint8_t cp_cnt = 1;
+  for (const char* p = msg; *p; ) {
+    uint8_t b1 = (uint8_t)*p++;
+    uint16_t ucp = b1;
+    if ((b1 == 0xD0 || b1 == 0xD1) && *p) {
+      uint8_t b2 = (uint8_t)*p++;
+      ucp = ((uint16_t)(b1 & 0x1F) << 6) | (b2 & 0x3F);
+      if (cp_cnt <= MFSK16_MAX_MSG) {
+        s_msg_cp[cp_cnt] = ucp;
+        s_cur_ci = cp_cnt++;
+      }
+      if (!fec_send_code(mfsk_varicode[b1], out, &n)) return 0;
+      if (!fec_send_code(mfsk_varicode[b2], out, &n)) return 0;
+    } else {
+      if (cp_cnt <= MFSK16_MAX_MSG) {
+        s_msg_cp[cp_cnt] = ucp;
+        s_cur_ci = cp_cnt++;
+      }
+      if (!fec_send_code(mfsk_varicode[b1], out, &n)) return 0;
+    }
   }
+  s_cur_ci = 0;
 
   // FLUSH: CR EOT CR + 1 + preamble нулей
   if (!fec_send_code(mfsk_varicode['\r'], out, &n)) return 0;
@@ -207,6 +234,10 @@ static bool mfsk16_service(void) {
     led_tx(false);
     return false;
   }
+  uint8_t ci = s_tone_ci[s_pos];
+  uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
+  s_printed_ci = ci;
+  gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
   if (s_pos >= s_total) {
@@ -222,7 +253,9 @@ static bool mfsk16_service(void) {
 static void mfsk16_start(uint64_t t0_us) {
   s_t0 = t0_us;
   s_pos = 0;
+  s_printed_ci = 0;
   s_finished = (s_total == 0);
+  if (!s_finished) gui_status_set_char(0, 0, s_total);
   vfo_key(true);
   led_tx(true);
   disp_putc('>');

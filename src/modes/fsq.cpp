@@ -45,6 +45,10 @@ static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint8_t  s_prevtone;
+static uint16_t s_msg_cp[FSQ_MAX_MSG + 1];
+static uint8_t  s_tone_ci[FSQ_MAX_MSG * 4];
+static uint8_t  s_cur_ci;
+static uint8_t  s_printed_ci;
 
 // ----------------------------------------------------------------------------
 // FSQ varicode (вербатим из thor_modem.cpp / fsq_varicode.cxx)
@@ -91,7 +95,10 @@ const uint8_t fsq_varicode[256][2] = {
 static bool fsq_emit_sym(uint8_t sym, uint8_t* out, uint16_t* n) {
   uint8_t tone = (uint8_t)((s_prevtone + sym + 1) % FSQ_NUMTONES);
   s_prevtone = tone;
-  if (*n < FSQ_MAX_MSG * 4) out[(*n)++] = tone;
+  if (*n < FSQ_MAX_MSG * 4) {
+    s_tone_ci[*n] = s_cur_ci;
+    out[(*n)++] = tone;
+  }
   return true;
 }
 
@@ -117,6 +124,8 @@ static uint16_t fsq_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
   (void)tones; (void)buf_size;
   s_total = 0;
   s_prevtone = 0;
+  s_msg_cp[0] = 0;
+  s_cur_ci = 0;
 
   uint16_t n = 0;
   static uint8_t out[FSQ_MAX_MSG * 4 + 64];
@@ -127,12 +136,30 @@ static uint16_t fsq_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
   if (!fsq_send_char(':', out, &n)) return 0;
 
   // Текст (CR пропускаем — в fsq_varicode его нет)
-  for (const char* p = msg; *p; p++) {
-    uint8_t c = (uint8_t)*p;
+  uint8_t cp_cnt = 1;
+  for (const char* p = msg; *p; ) {
+    uint8_t c = (uint8_t)*p++;
     if (c == '\r') continue;
-    if (!fsq_send_char(c, out, &n)) return 0;
+    uint16_t ucp = c;
+    if ((c == 0xD0 || c == 0xD1) && *p) {
+      uint8_t c2 = (uint8_t)*p++;
+      ucp = ((uint16_t)(c & 0x1F) << 6) | (c2 & 0x3F);
+      if (cp_cnt <= FSQ_MAX_MSG) {
+        s_msg_cp[cp_cnt] = ucp;
+        s_cur_ci = cp_cnt++;
+      }
+      if (!fsq_send_char(c, out, &n)) return 0;
+      if (!fsq_send_char(c2, out, &n)) return 0;
+    } else {
+      if (cp_cnt <= FSQ_MAX_MSG) {
+        s_msg_cp[cp_cnt] = ucp;
+        s_cur_ci = cp_cnt++;
+      }
+      if (!fsq_send_char(c, out, &n)) return 0;
+    }
   }
 
+  s_cur_ci = 0;
   // EOL: "\n "
   if (!fsq_send_cstr("\n ", out, &n)) return 0;
 
@@ -175,6 +202,10 @@ static bool fsq_service(void) {
     return false;
   }
 
+  uint8_t ci = s_tone_ci[s_pos];
+  uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
+  s_printed_ci = ci;
+  gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
 
@@ -184,6 +215,7 @@ static bool fsq_service(void) {
 static void fsq_start(uint64_t t0_us) {
   s_t0 = t0_us;
   s_pos = 0;
+  s_printed_ci = 0;
   s_finished = (s_total == 0);
 
   if (s_finished) {
@@ -203,8 +235,8 @@ static void fsq_start(uint64_t t0_us) {
   }
 
   // Первый тон уже установлен.
+  gui_status_set_char(0, 0, s_total);
   s_pos = 1;
-
   led_tx(true);
   disp_putc('>');
 }
