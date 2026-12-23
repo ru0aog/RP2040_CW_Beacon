@@ -6,7 +6,8 @@
 #include "rtc.h"  
 #include "beacon_state.h"  
 #include "diagnostics.h"  
-#include "modes/mode_iface.h"   // MODE_JTTY/RTTY/RSID  
+#include "modes/mode_iface.h"   // MODE_JTTY/RTTY/RSID
+#include "keyer.h"
   
 static TaskItem s_tasks[MAX_SCHEDULE_TASKS];  
   
@@ -77,7 +78,7 @@ static bool due_now(const TaskItem* t, uint32_t now_sec) {
   
 // ----------------------------------------------------------------------------  
 int8_t scheduler_check() {  
-  if (rt.is_transmitting) return -1;
+  if (rt.is_transmitting || keyer_cw_tx_mode()) return -1;
 
   // 1. Активное звено цепочки NEXT имеет приоритет и не требует ожидания минуты
   if (s_chain_next_idx >= 0 && s_chain_next_idx < MAX_SCHEDULE_TASKS) {

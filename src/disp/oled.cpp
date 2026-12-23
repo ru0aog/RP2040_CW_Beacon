@@ -12,6 +12,7 @@
 #include "../vfo/vfo_pdds.h"
 #include "../modes/rtty.h"
 #include "../trx/tx_seq.h"
+#include "../keyer.h"
 #include <Wire.h>
   
 // ---------------------------------------------------------------------------  
@@ -315,15 +316,14 @@ static void oled_build_status(void) {
   if (oled_ovr[0] && (int32_t)(millis() - oled_ovr_until) < 0) {  
     strncpy(line0, oled_ovr, sizeof(line0) - 1);  
     line0[sizeof(line0) - 1] = 0;  
-  } else if (rt.tx_owner == TX_OWNER_KEY && active_tx) {
+  } else if (keyer_cw_tx_mode() || (rt.tx_owner == TX_OWNER_KEY && active_tx)) {
     oled_ovr[0] = 0;
-    snprintf(line0, sizeof(line0), " TX KEY  %s",
-             (rt.active_backend == VFO_BACKEND_SI5351) ? "SI5351" : "PIO-DDS");
-    snprintf(line1, sizeof(line1), "Manual Keyer");
+    keyer_status_lines(line0, sizeof(line0), line1, sizeof(line1));
   } else if (tx_seq_freq_hz() > 0) {
     oled_ovr[0] = 0;
     tx_seq_status_lines(active_tx, line0, sizeof(line0), line1, sizeof(line1));
   } else {  
+
     oled_ovr[0] = 0;  
     static const char* st_names[] = {  
       "INIT","TEST","IDLE","MEAS","LOG","CFG","PREP","TX","STOP","SLP","ERR"  

@@ -108,12 +108,15 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->report_thr_x10  = 0;          // 0.0 °C — порог эпизодов авто-отчёта    
   hw->pdds_clean_snap = true;       // притяжка CW к чистым узлам включена
   hw->pdds_snap_range_hz = 100;     // поле захвата притяжки, Гц
+  hw->pin_mode_sw    = -1;          // -1 = тумблер не назначен (гибридный режим)
   hw->pin_key_dit    = DEF_PIN_KEY_DIT;  
   hw->pin_key_dah    = DEF_PIN_KEY_DAH;  
   hw->pin_key_speed  = DEF_PIN_KEY_SPEED;  
   hw->pin_key_tone   = DEF_PIN_KEY_TONE;  
   hw->key_mode       = DEF_KEY_MODE;  
   hw->key_wpm        = DEF_KEY_WPM;  
+  hw->key_wpm_min    = 10;          // нижний предел потенциометра скорости, WPM
+  hw->key_wpm_max    = 60;          // верхний предел потенциометра скорости, WPM
   hw->key_weight     = DEF_KEY_WEIGHT;  
   hw->key_tone_hz    = DEF_KEY_TONE_HZ;  
   hw->key_wd_s       = DEF_KEY_WD_S;    
@@ -190,6 +193,10 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
     hw->pdds_clean_snap = (s.toInt() != 0);   // 1=притяжка CW к чистым узлам
   if (find_tag(t, len, "PDDS_SNAP_RANGE", &s))    
     hw->pdds_snap_range_hz = (uint16_t)constrain(s.toInt(), 0, 5000); // поле захвата, Гц  
+
+  // --- Переключатель режимов (LOW на GND = CW-передатчик, HIGH = Маяк) ---
+  if (find_tag(t, len, "PIN_MODE_SW",   &s)) hw->pin_mode_sw   = parse_pin(s, hw->pin_mode_sw);
+
   // --- Внешний телеграфный ключ ---  
   if (find_tag(t, len, "PIN_KEY_DIT",   &s)) hw->pin_key_dit   = parse_pin(s, hw->pin_key_dit);  
   if (find_tag(t, len, "PIN_KEY_DAH",   &s)) hw->pin_key_dah   = parse_pin(s, hw->pin_key_dah);  
@@ -199,6 +206,15 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
     hw->key_mode = (uint8_t)constrain(s.toInt(), 0, 6);  
   if (find_tag(t, len, "KEY_WPM", &s))  
     hw->key_wpm = (uint8_t)constrain(s.toInt(), 5, 60);  
+  if (find_tag(t, len, "KEY_WPM_MIN", &s))
+    hw->key_wpm_min = (uint8_t)constrain(s.toInt(), 5, 60);
+  if (find_tag(t, len, "KEY_WPM_MAX", &s))
+    hw->key_wpm_max = (uint8_t)constrain(s.toInt(), 5, 60);
+  if (hw->key_wpm_min > hw->key_wpm_max) {
+    uint8_t tmp = hw->key_wpm_min;
+    hw->key_wpm_min = hw->key_wpm_max;
+    hw->key_wpm_max = tmp;
+  }
   if (find_tag(t, len, "KEY_WEIGHT", &s))  
     hw->key_weight = (uint8_t)constrain(s.toInt(), 50, 150);  
   if (find_tag(t, len, "KEY_TONE_HZ", &s))  
@@ -428,25 +444,30 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     ";[PDDS_SNAP_RANGE] — поле захвата притяжки, Гц (0..5000):\r\n"  
     ";   100 = дефолт; на НЧ узлы идут с шагом ~200 Гц, на 10м — ~13 кГц\r\n"  
     "[PDDS_SNAP_RANGE]=100\r\n"
+    ";--- Переключатель режимов (Маяк / CW-передатчик) ---\r\n"
+    ";[PIN_MODE_SW] — пин тумблера на GND: LOW = CW-передатчик, HIGH = Маяк (-1 = авто/гибрид)\r\n"
+    "[PIN_MODE_SW]=-1\r\n"
     ";--- Внешний телеграфный ключ ---\r\n"  
     ";[PIN_KEY_DIT] — педаль «точка»/прямой ключ на GND (-1 = нет)\r\n"  
     ";[PIN_KEY_DAH] — педаль «тире» (-1 = нет)\r\n"  
     ";[PIN_KEY_SPEED] — ADC-пин потенциометра скорости 26..28 (-1 = нет)\r\n"  
     ";[PIN_KEY_TONE] — PWM-пин пищалки самоконтроля (-1 = нет)\r\n"  
     ";[KEY_MODE] 0=off 1=iambicA 2=iambicB 3=straight 4=bug 5=ultimatic 6=plain\r\n"  
-    ";[KEY_WPM] скорость 5..60; [KEY_WEIGHT] вес 50..150%\r\n"  
-    ";[KEY_TONE_HZ] тон 200..2000; [KEY_WD_S] сторож нажатия 10..300 с\r\n"    
-    ";[KEY_FREQ] частота работы ключом, Гц (0 = последняя CW-частота)\r\n"    
+    ";[KEY_WPM] скорость 5..60; [KEY_WPM_MIN]/[KEY_WPM_MAX] — пределы потенциометра\r\n"
+    ";[KEY_WEIGHT] вес 50..150%; [KEY_TONE_HZ] тон 200..2000; [KEY_WD_S] сторож 10..300 с\r\n"    
+    ";[KEY_FREQ] частота работы ключом, Гц (0 = последняя CW-частота / FREQ_PANEL)\r\n"    
     "[PIN_KEY_DIT]=-1\r\n"  
     "[PIN_KEY_DAH]=-1\r\n"  
     "[PIN_KEY_SPEED]=-1\r\n"  
     "[PIN_KEY_TONE]=-1\r\n"  
     "[KEY_MODE]=1\r\n"  
     "[KEY_WPM]=20\r\n"  
+    "[KEY_WPM_MIN]=10\r\n"
+    "[KEY_WPM_MAX]=40\r\n"
     "[KEY_WEIGHT]=100\r\n"  
     "[KEY_TONE_HZ]=700\r\n"  
     "[KEY_WD_S]=60\r\n"  
-    "[KEY_FREQ]=14065000\r\n"  
+    "[KEY_FREQ]=14075000\r\n"  
     ";--- AX.25 / APRS ---\r\n"
     ";[AX25_DEST_CALL] — позывной назначения (по умолч. APRS)\r\n"
     ";[AX25_DEST_SSID] — SSID назначения 0..15\r\n"

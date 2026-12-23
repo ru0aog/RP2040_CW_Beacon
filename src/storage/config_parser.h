@@ -43,6 +43,9 @@ struct HwConfig {
   bool    pdds_clean_snap;    // притяжка CW к чистым узлам [PDDS_CLEAN_SNAP]
   uint16_t pdds_snap_range_hz; // поле захвата притяжки, Гц [PDDS_SNAP_RANGE]
 
+  // Переключатель режимов (Маяк / CW-передатчик)
+  int8_t  pin_mode_sw;        // тумблер на GND: LOW=CW-TX, HIGH=Маяк [PIN_MODE_SW]
+
   // Внешний телеграфный ключ  
   int8_t  pin_key_dit;        // педаль «точка»/прямой ключ  [PIN_KEY_DIT]  
   int8_t  pin_key_dah;        // педаль «тире»               [PIN_KEY_DAH]  
@@ -50,6 +53,8 @@ struct HwConfig {
   int8_t  pin_key_tone;       // PWM пищалки самоконтроля    [PIN_KEY_TONE]  
   uint8_t key_mode;           // 0..6                        [KEY_MODE]  
   uint8_t key_wpm;            // скорость, WPM               [KEY_WPM]  
+  uint8_t key_wpm_min;        // мин. скорость потенциометра [KEY_WPM_MIN]
+  uint8_t key_wpm_max;        // макс. скорость потенциометра[KEY_WPM_MAX]
   uint8_t key_weight;         // вес элементов, %            [KEY_WEIGHT]  
   uint16_t key_tone_hz;       // тон самоконтроля, Гц        [KEY_TONE_HZ]    
   uint16_t key_wd_s;          // сторож нажатия, с           [KEY_WD_S]    

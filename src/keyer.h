@@ -18,5 +18,18 @@ uint8_t keyer_wpm(void);
 bool    keyer_paddle(void);      // педаль/ключ нажат (для телеметрии key=)    
 bool    keyer_tx(void);          // кейер владеет трактом (key_tx=)    
 void    keyer_note_cw_freq(uint32_t hz);  // запомнить частоту CW-задачи    
-                                          // (вызов из st_tx_prepare после vfo_prepare_grid)  
+
+// Режим аппаратного тумблера [PIN_MODE_SW]:
+// true  = режим CW-передатчика (LOW на GND): расписание заморожено, ключ активен
+// false = режим Маяка (HIGH или пин=-1): при пине>=0 ключ заблокирован
+bool     keyer_cw_tx_mode(void);
+bool     keyer_locked_by_beacon_mode(void);
+
+// Рабочая частота ключа (задел под валкодер: перестройка «на лету»)
+uint32_t keyer_get_freq_hz(void);
+void     keyer_set_freq_hz(uint32_t hz);
+uint16_t keyer_tone_hz(void);
+
+// Две строки статуса для OLED (128x32) в режиме CW-передатчика
+void     keyer_status_lines(char* line0, size_t len0, char* line1, size_t len1);
 

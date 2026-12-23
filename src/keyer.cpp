@@ -67,16 +67,60 @@ static repeating_timer_t s_key_timer;
 static int      s_tone_pin = -1;  
 static uint16_t s_tone_hz;  
   
-// последняя CW-частота (для работы при активном расписании)  
+// последняя CW-частота и активная частота ключа (для валкодера)
 static uint32_t s_last_cw_freq = 0;  
-// последняя частота, на которую МЫ настраивали сетку (0 — не настраивали).  
-// Только информационная: решение о переinit принимает внутренний кэш  
-// pdds_eng_prepare_grid, а не эта переменная.  
-static uint32_t s_grid_freq = 0;  
+static uint32_t s_active_freq  = 0;
+static uint32_t s_grid_freq    = 0;  
+
+// аппаратный переключатель режимов [PIN_MODE_SW] (LOW на GND = CW-TX, HIGH = Маяк)
+static int8_t   s_mode_sw_pin  = -1;
+static bool     s_cw_tx_active = false;  // подтверждённое состояние тумблера (true = CW-TX)
+static bool     s_mode_sw_raw  = false;
+static uint32_t s_mode_sw_t    = 0;
+
 void keyer_note_cw_freq(uint32_t hz) {  
   s_last_cw_freq = hz;  
+  if (!hw_cfg.key_freq_hz && !s_active_freq) s_active_freq = hz;
   s_grid_freq = 0;              // CW-задача перестроила VFO — кэш невалиден  
 }  
+
+bool keyer_cw_tx_mode(void) {
+  return (s_mode_sw_pin >= 0) && s_cw_tx_active;
+}
+
+bool keyer_locked_by_beacon_mode(void) {
+  return (s_mode_sw_pin >= 0) && !s_cw_tx_active;
+}
+
+uint32_t keyer_get_freq_hz(void) {
+  if (s_active_freq) return s_active_freq;
+  if (hw_cfg.key_freq_hz) return hw_cfg.key_freq_hz;
+  if (s_last_cw_freq) return s_last_cw_freq;
+  return hw_cfg.panel_freq_hz;
+}
+
+void keyer_set_freq_hz(uint32_t hz) {
+  if (hz < 8000UL || hz > 256000000UL) return;
+  s_active_freq = hz;
+  s_grid_freq = 0;              // при следующем нажатии VFO перестроится на новую частоту
+}
+
+uint16_t keyer_tone_hz(void) {
+  return s_tone_hz ? s_tone_hz : hw_cfg.key_tone_hz;
+}
+
+void keyer_status_lines(char* line0, size_t len0, char* line1, size_t len1) {
+  if (!line0 || !len0 || !line1 || !len1) return;
+  uint32_t f = keyer_get_freq_hz();
+  uint32_t mhz = f / 1000000UL;
+  uint32_t khz = (f / 1000UL) % 1000UL;
+  uint32_t hz  = f % 1000UL;
+  snprintf(line0, len0, "%s KEY %2lu.%03lu.%03lu",
+           s_key_down ? " TX" : "OFF",
+           (unsigned long)mhz, (unsigned long)khz, (unsigned long)hz);
+  snprintf(line1, len1, "%2u WPM   ST:%4u Hz",
+           (unsigned)s_wpm, (unsigned)keyer_tone_hz());
+}
   
 // ----------------------------------------------------------------------------  
 // Утилиты  
@@ -170,8 +214,8 @@ static void tx_begin(void) {
     return;  
   }  
   if (!beacon_tx_acquire(TX_OWNER_KEY)) { s_st = KS_ACQUIRE; return; }  
-  // частота: расписание заглушено → из SET.TXT; иначе последняя CW  
-  uint32_t f = (hw_cfg.key_freq_hz) ? hw_cfg.key_freq_hz : s_last_cw_freq;  
+  // частота: активная частота ключа (KEY_FREQ / валкодер / последняя CW / FREQ_PANEL)
+  uint32_t f = keyer_get_freq_hz();  
   if (!f) {                                   // нет частоты — нечего ключить  
     beacon_tx_release(TX_OWNER_KEY);  
     s_st = KS_IDLE;  
@@ -264,6 +308,21 @@ void keyer_init(void) {
   s_wpm  = constrain(hw_cfg.key_wpm, 5, 60);   // KEY_WPM=0 → деление на ноль в dot_ms()  
   s_tone_pin = hw_cfg.pin_key_tone;  
   s_tone_hz  = hw_cfg.key_tone_hz;  
+  if (hw_cfg.key_freq_hz) s_active_freq = hw_cfg.key_freq_hz;
+  else if (!s_active_freq) s_active_freq = hw_cfg.panel_freq_hz;
+
+  // Инициализация тумблера [PIN_MODE_SW] (LOW на GND = CW-TX, HIGH = Маяк)
+  s_mode_sw_pin = hw_cfg.pin_mode_sw;
+  if (s_mode_sw_pin >= 0) {
+    pinMode(s_mode_sw_pin, INPUT_PULLUP);
+    s_mode_sw_raw  = (digitalRead(s_mode_sw_pin) == LOW);
+    s_cw_tx_active = s_mode_sw_raw;
+    s_mode_sw_t    = millis();
+    Serial.printf("[MODE_SW] pin=%d -> режим %s\n",
+                  (int)s_mode_sw_pin, s_cw_tx_active ? "CW-TX" : "BEACON");
+  } else {
+    s_cw_tx_active = false;
+  }
   
   // педали на прерываниях: фронты защёлкиваются в ISR, опрос loop их не теряет.  
   // Сначала отцепляем СТАРЫЕ пины — иначе при смене/отключении пина в конфиге  
@@ -317,25 +376,53 @@ bool keyer_tx(void)      { return s_tx_own; }
 // Главный опрос — шаг 1 мс  
 // ----------------------------------------------------------------------------  
 void keyer_poll(void) {    
-  if (s_mode == KM_OFF) {  
-    if (s_key_down || s_tx_own) tx_end();   // гасим ключ И отпускаем тракт  
-    return;  
-  }   
   uint32_t now = millis();  
   if ((int32_t)(now - s_next_ms) < 0) return;  
   s_next_ms = now + 1;  
+
+  // Опрос тумблера режимов [PIN_MODE_SW] с антидребезгом 40 мс
+  if (s_mode_sw_pin >= 0) {
+    bool raw_low = (digitalRead(s_mode_sw_pin) == LOW);
+    if (raw_low != s_mode_sw_raw) {
+      s_mode_sw_raw = raw_low;
+      s_mode_sw_t   = now;
+    } else if (raw_low != s_cw_tx_active && (uint32_t)(now - s_mode_sw_t) >= 40) {
+      s_cw_tx_active = raw_low;
+      Serial.printf("[MODE_SW] переключён в режим %s\n",
+                    s_cw_tx_active ? "CW-TX (ключ)" : "BEACON (маяк)");
+      if (s_cw_tx_active) {
+        // Перешли в режим CW-передатчика: если шла передача маяка — немедленно гасим
+        if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) {
+          beacon_request_tx_stop(TX_STOP_KEY);
+        }
+      } else {
+        // Перешли в режим Маяка: немедленно отпускаем тракт ключа
+        if (s_key_down || s_tx_own) tx_end();
+        s_dit_lvl = s_dah_lvl = false;
+        s_dit_mem = s_dah_mem = s_squeeze_mem = false;
+      }
+    }
+  }
+
+  // В режиме МАЯКА (при назначенном PIN_MODE_SW) внешний ключ полностью заблокирован
+  if (s_mode == KM_OFF || keyer_locked_by_beacon_mode()) {  
+    if (s_key_down || s_tx_own) tx_end();   // гасим ключ И отпускаем тракт  
+    return;  
+  }   
   
   // s_grid_freq — информационная метка; чужой передатчик её обнуляет  
   if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) s_grid_freq = 0;  
   
   if (s_tx_own) wd_report(WD_CH_TX);        // сессия ключа жива — канал TX обслуживаем  
   
-  // потенциометр скорости (ADC 26..28), гистерезис ±1 WPM  
+  // потенциометр скорости (ADC 26..28), масштабирование в [KEY_WPM_MIN..KEY_WPM_MAX]
   if (hw_cfg.pin_key_speed >= 26) {  
     static uint32_t adc_next = 0;  
     if ((int32_t)(now - adc_next) >= 0) {  
       adc_next = now + 100;  
-      uint8_t w = 5 + (uint16_t)analogRead(hw_cfg.pin_key_speed) * 55 / 4095;  
+      uint8_t wmin = constrain(hw_cfg.key_wpm_min, 5, 60);
+      uint8_t wmax = constrain(hw_cfg.key_wpm_max, wmin, 60);
+      uint8_t w = wmin + (uint32_t)analogRead(hw_cfg.pin_key_speed) * (wmax - wmin) / 4095u;  
       if (w != s_wpm) s_wpm = w;  
     }  
   }  
