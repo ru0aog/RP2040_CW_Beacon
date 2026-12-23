@@ -245,21 +245,21 @@ static void cmd_devtable() {
 
 static const char* sched_mode_name(uint8_t m) {    
   switch (m) {    
-    case MODE_JTTY: return "JTTY";    
-    case MODE_RTTY: return "RTTY";    
-    case MODE_RSID: return "RSID";    
-    case MODE_CW:   return "CW";
-    case MODE_HELL: return "HELL";
-    case MODE_WHELL: return "WHELL";
-    case MODE_AX25: return "AX25";
-    case MODE_OLIVIA: return "OLIVIA";
-    case MODE_CONTESTIA: return "CONTESTIA";
-    case MODE_MFSK16: return "MFSK16";
-    case MODE_THOR: return "THOR";
-    case MODE_DOMINOEX: return "DOMINOEX";
-    case MODE_FSQ: return "FSQ";
-    case MODE_IFKP: return "IFKP";
-    default:        return "?";    
+    case MODE_JTTY:      return "JTTY";    
+    case MODE_RTTY:      return "RTTY";    
+    case MODE_RSID:      return "RSID";    
+    case MODE_CW:        return "CW";
+    case MODE_HELL:      return "HELL";
+    case MODE_WHELL:     return "WHEL";
+    case MODE_AX25:      return "AX25";
+    case MODE_OLIVIA:    return "OLIV";
+    case MODE_CONTESTIA: return "CONT";
+    case MODE_MFSK16:    return "MFSK";
+    case MODE_THOR:      return "THOR";
+    case MODE_DOMINOEX:  return "DOMX";
+    case MODE_FSQ:       return "FSQ";
+    case MODE_IFKP:      return "IFKP";
+    default:             return "?";    
   }    
 }    
   
@@ -285,7 +285,12 @@ static void cmd_sched() {
   for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {      
     if (!t[i].active) continue;      
     char days[24];      
-    sched_days_str(t[i].days, days, sizeof(days));      
+    if (t[i].is_next) {
+      strncpy(days, "NEXT", sizeof(days));
+      days[sizeof(days) - 1] = 0;
+    } else {
+      sched_days_str(t[i].days, days, sizeof(days));      
+    }
     char ivl[8];      
     if (t[i].interval_sec)      
       snprintf(ivl, sizeof(ivl), "S%u", (unsigned)t[i].interval_sec);  // пауза от конца TX, сек    
@@ -299,6 +304,8 @@ static void cmd_sched() {
       (unsigned long)t[i].freq_hz,      
       (unsigned)t[i].param);      
   }      
+ 
+
   Serial.println(F("+-----+------+-----------+-------------+-----+-----------+-------+"));
   int32_t delta_s = scheduler_next_due_sec();
   if (delta_s < 0) {    

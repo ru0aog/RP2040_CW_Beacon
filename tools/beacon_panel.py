@@ -1406,6 +1406,7 @@ class ScheduleEditor(tk.Toplevel):
         self.panel.tx_q.put("<<TX_END>>")
         self.panel._log(">> GTXWRITE (обновление TX.TXT во Flash)", "tx")
         self.panel.after(1200, lambda: self.panel._send("SCHED"))
+        self.panel.after(1800, lambda: self.panel._send("REENUM"))
 
     def _open_file(self):
         from tkinter import filedialog

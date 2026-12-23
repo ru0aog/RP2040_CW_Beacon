@@ -316,35 +316,36 @@ void scheduler_print() {
   for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {  
     TaskItem* t = &s_tasks[i];  
     if (!t->active) continue;  
-    const char* mn = (t->mode == MODE_JTTY) ? "JTTY" :  
-                     (t->mode == MODE_RTTY) ? "RTTY" :  
-                     (t->mode == MODE_RSID) ? "RSID" :  
-                     (t->mode == MODE_CW)   ? "CW"   :
-                     (t->mode == MODE_HELL) ? "HELL" :
-                     (t->mode == MODE_WHELL)? "WHELL":
-                     (t->mode == MODE_AX25) ? "AX25" :
-                     (t->mode == MODE_OLIVIA) ? "OLIVIA" :
-                     (t->mode == MODE_CONTESTIA) ? "CONTESTIA" :
-                     (t->mode == MODE_MFSK16) ? "MFSK16" :
-                     (t->mode == MODE_THOR) ? "THOR" :
-                     (t->mode == MODE_DOMINOEX) ? "DOMINOEX" :
-                     (t->mode == MODE_FSQ) ? "FSQ" :
-                     (t->mode == MODE_IFKP) ? "IFKP" : "?";
+    const char* mn = (t->mode == MODE_JTTY)      ? "JTTY" :  
+                     (t->mode == MODE_RTTY)      ? "RTTY" :  
+                     (t->mode == MODE_RSID)      ? "RSID" :  
+                     (t->mode == MODE_CW)        ? "CW"   :
+                     (t->mode == MODE_HELL)      ? "HELL" :
+                     (t->mode == MODE_WHELL)     ? "WHEL" :
+                     (t->mode == MODE_AX25)      ? "AX25" :
+                     (t->mode == MODE_OLIVIA)    ? "OLIV" :
+                     (t->mode == MODE_CONTESTIA) ? "CONT" :
+                     (t->mode == MODE_MFSK16)    ? "MFSK" :
+                     (t->mode == MODE_THOR)      ? "THOR" :
+                     (t->mode == MODE_DOMINOEX)  ? "DOMX" :
+                     (t->mode == MODE_FSQ)       ? "FSQ"  :
+                     (t->mode == MODE_IFKP)      ? "IFKP" : "?";
     if (t->is_next)
-      Serial.printf("[TASK_%02d] mode=%s trigger=NEXT delay=S%lus freq=%lu Hz param=%u custom_msg=%uB\n",
+      Serial.printf("[TASK_%02d] mode=%-4s trigger=NEXT delay=S%lus freq=%lu Hz param=%u custom_msg=%uB\n",
                     i, mn, (unsigned long)t->interval_sec, (unsigned long)t->freq_hz,
                     t->param, (unsigned)t->msg_len);
     else if (t->interval_sec)    
-      Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "      
+      Serial.printf("[TASK_%02d] mode=%-4s days=0x%02X %02u:%02u-%02u:%02u "      
                     "int=S%lus freq=%lu Hz param=%u custom_msg=%uB\n",      
                     i, mn, t->days,      
                     t->start_hour, t->start_min, t->end_hour, t->end_min,      
                     (unsigned long)t->interval_sec, (unsigned long)t->freq_hz, t->param, (unsigned)t->msg_len);      
     else    
-      Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "      
+      Serial.printf("[TASK_%02d] mode=%-4s days=0x%02X %02u:%02u-%02u:%02u "      
                     "int=%umin freq=%lu Hz param=%u custom_msg=%uB\n",      
                     i, mn, t->days,      
                     t->start_hour, t->start_min, t->end_hour, t->end_min,      
                     t->interval_min, (unsigned long)t->freq_hz, t->param, (unsigned)t->msg_len);  
   }  
 }  
+
