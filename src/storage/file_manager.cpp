@@ -34,8 +34,8 @@ static void fm_load_files();
 #define FM_DATA_START     (FM_DIR_LBA + FM_DIR_SECTORS)  // 82
   
 // Кластер = 1 сектор, нумерация с 2. Резервы под файлы:  
-#define FM_SET_CLUSTERS     16u    // 8 КБ  
-#define FM_TX_CLUSTERS      16u    // 8 КБ  
+#define FM_SET_CLUSTERS     8u     // 4 КБ (соответствует лимиту слота Flash 4076 Б)  
+#define FM_TX_CLUSTERS      8u     // 4 КБ  
 #define FM_README_CLUSTERS  48u    // 24 КБ  
 #define FM_GIF_CLUSTERS     256u   // 128 КБ — реальная схема ~103 КБ  
 #define FM_DEVICES_CLUSTERS 4u     // 2 КБ  

@@ -48,7 +48,7 @@ static void cmd_fmap(void);         // определение в конце фа
 // ----------------------------------------------------------------------------    
 // Приём строки    
 // ----------------------------------------------------------------------------    
-static char    s_line[1100];
+static char    s_line[600];
 static uint16_t s_len = 0;   // буфер >255 — uint8_t переполнялся
   
 // ----------------------------------------------------------------------------  
@@ -1029,7 +1029,7 @@ void serial_cmd_poll() {
   // Перепечатка баннера, когда хост поднял DTR (открыл терминал)  
   static bool was_conn = false;  
   static bool s_tx_upload_mode = false;
-  static uint8_t s_tx_upload_buf[4080];
+  static uint8_t s_tx_upload_buf[2048];
   static uint16_t s_tx_upload_len = 0;
 
   bool conn = tud_cdc_connected();  

@@ -44,7 +44,7 @@ static void save_tag_to_set(const char* tag_with_eq, const char* val_str) {
     uint32_t len = fm_file_size(FM_SET);
     if (!src || len == 0) return;
 
-    static char buf[8192]; // FM_SET_CLUSTERS * 512
+    static char buf[4096];
     if (len >= sizeof(buf) - 48) len = sizeof(buf) - 48;
     memcpy(buf, src, len);
     buf[len] = 0;
@@ -238,13 +238,45 @@ void gui_cmd_gtx(char* arg) {
     g_tx_freq_override = (uint32_t)f;  
     g_tx_mode_override = mode;  
   
-    // контекст для телеметрии [ST] (mode/freq в репортере)    
+    // Авто-подбор кода RSID для макроса {RSID} внутри текста по моде и подрежиму
+    uint16_t auto_rsid = 0;
+    switch (mode) {
+        case MODE_CW:   auto_rsid = 26; break;
+        case MODE_RTTY: auto_rsid = (g_rtty_baud_x100 == 5000) ? 40 : (g_rtty_baud_x100 == 7500) ? 41 : 39; break;
+        case MODE_HELL: auto_rsid = 104; break;
+        case MODE_MFSK16: auto_rsid = 57; break;
+        case MODE_IFKP: auto_rsid = 1171; break;
+        case MODE_THOR:
+            auto_rsid = (g_tx_submode == 4) ? 136 : (g_tx_submode == 5) ? 139 :
+                        (g_tx_submode == 8) ? 137 : (g_tx_submode == 16) ? 138 :
+                        (g_tx_submode == 22) ? 145 : 143; // 11 по умолч.
+            break;
+        case MODE_DOMINOEX:
+            auto_rsid = (g_tx_submode == 4) ? 84 : (g_tx_submode == 5) ? 85 :
+                        (g_tx_submode == 11) ? 87 : (g_tx_submode == 16) ? 88 :
+                        (g_tx_submode == 22) ? 90 : 86; // 8 по умолч.
+            break;
+        case MODE_OLIVIA:
+            auto_rsid = (g_tx_submode == 40125) ? 203 : (g_tx_submode == 40250) ? 75 :
+                        (g_tx_submode == 80500) ? 72 : (g_tx_submode == 160500) ? 70 :
+                        (g_tx_submode == 161000) ? 73 : (g_tx_submode == 321000) ? 71 : 69; // 8/250
+            break;
+        case MODE_CONTESTIA:
+            auto_rsid = (g_tx_submode == 40125) ? 204 : (g_tx_submode == 40250) ? 55 :
+                        (g_tx_submode == 80500) ? 52 : (g_tx_submode == 160500) ? 50 :
+                        (g_tx_submode == 161000) ? 53 : (g_tx_submode == 321000) ? 51 : 49; // 8/250
+            break;
+        default: break;
+    }
+
+    // контекст для телеметрии [ST] и секвенсора {RSID}
     tx_seq_set_ctx((uint32_t)f,    
                    g_tx_wpm_override ? g_tx_wpm_override : g_cw_wpm,    
-                   0, mode, 0, 0);    
+                   auto_rsid, mode, 0, 0);    
   
     printf("OK GTX: %s f=%lu Hz text='%s'\n", mode_s, f, g_tx_text);  
     beacon_set_state(ST_TX_PREPARE);  
+
 }
 
 // --- GTXREAD / GTXWRITE -----------------------------------------------------

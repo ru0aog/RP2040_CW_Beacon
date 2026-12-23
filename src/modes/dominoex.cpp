@@ -21,7 +21,7 @@
 #define DOMEX_NUMTONES      18
 #define DOMEX_STEP_MHZ      15625ULL     // 15.625 Гц
 #define DOMEX_SYMBOL_US     128000UL
-#define DOMEX_MAX_MSG       128
+#define DOMEX_MAX_MSG       80
 
 static ModeDesc s_desc = {
   .id              = MODE_DOMINOEX,
@@ -197,16 +197,15 @@ static uint16_t dominoex_encode(const char* msg, uint8_t* tones, uint16_t buf_si
   s_cur_ci = 0;
 
   uint16_t n = 0;
-  static uint8_t out[DOMEX_MAX_MSG * 6];
 
   // PREAMBLE: 8× idle (прогрев АРУ приёмника и захват тактов до первого символа текста)
   for (int i = 0; i < 8; i++)
-    if (!dominoex_send_idle(out, &n)) return 0;
+    if (!dominoex_send_idle(s_tones, &n)) return 0;
 
   // START: CR STX CR
-  if (!dominoex_send_char('\r', false, out, &n)) return 0;
-  if (!dominoex_send_char(2,    false, out, &n)) return 0;   // STX
-  if (!dominoex_send_char('\r', false, out, &n)) return 0;
+  if (!dominoex_send_char('\r', false, s_tones, &n)) return 0;
+  if (!dominoex_send_char(2,    false, s_tones, &n)) return 0;   // STX
+  if (!dominoex_send_char('\r', false, s_tones, &n)) return 0;
 
   // Полезная нагрузка
   uint8_t cp_cnt = 1;
@@ -218,30 +217,26 @@ static uint16_t dominoex_encode(const char* msg, uint8_t* tones, uint16_t buf_si
       ucp = ((uint16_t)(b1 & 0x1F) << 6) | (b2 & 0x3F);
       s_msg_cp[cp_cnt] = ucp;
       s_cur_ci = cp_cnt++;
-      if (!dominoex_send_char(b1, false, out, &n)) return 0;
-      if (!dominoex_send_char(b2, false, out, &n)) return 0;
+      if (!dominoex_send_char(b1, false, s_tones, &n)) return 0;
+      if (!dominoex_send_char(b2, false, s_tones, &n)) return 0;
     } else {
       s_msg_cp[cp_cnt] = ucp;
       s_cur_ci = cp_cnt++;
-      if (!dominoex_send_char(b1, false, out, &n)) return 0;
+      if (!dominoex_send_char(b1, false, s_tones, &n)) return 0;
     }
   }
 
   s_cur_ci = 0;
   // END: CR EOT CR
-  if (!dominoex_send_char('\r', false, out, &n)) return 0;
-  if (!dominoex_send_char(4,    false, out, &n)) return 0;   // EOT
-  if (!dominoex_send_char('\r', false, out, &n)) return 0;
+  if (!dominoex_send_char('\r', false, s_tones, &n)) return 0;
+  if (!dominoex_send_char(4,    false, s_tones, &n)) return 0;   // EOT
+  if (!dominoex_send_char('\r', false, s_tones, &n)) return 0;
 
   // FLUSH по fldigi flushtx(): 4 нулевых ниббла (пробелы первичного алфавита {0,0,0})
   for (int i = 0; i < 4; i++)
-    if (!dominoex_emit_sym(0, out, &n)) return 0;
+    if (!dominoex_emit_sym(0, s_tones, &n)) return 0;
 
-  // Копия в s_tones
-  for (uint16_t i = 0; i < n; i++) {
-    if (s_total >= DOMEX_MAX_MSG * 6) return 0;
-    s_tones[s_total++] = out[i];
-  }
+  s_total = n;
   return s_total;
 }
 
