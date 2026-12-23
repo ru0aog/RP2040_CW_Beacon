@@ -20,6 +20,9 @@ void disp_poll(void);
   
 // Низкоуровневый доступ (делегирование драйверу).  
 void disp_putc(char c);  
+void disp_put_cp(uint16_t cp);           // вывод Unicode codepoint (ASCII / кириллица)
+void disp_tx_begin(void);                // очистка 2 строк скролла перед новой посылкой
+void disp_tx_slot_us(uint32_t dur_us);   // окно свободного времени внутри слота TX (мкс)
 void disp_text(uint8_t row, const char* s);  
 void disp_status(const char* s);  
 void disp_clear(void);  

@@ -151,9 +151,9 @@ void tx_seq_status_lines(bool active_tx, char* line0, size_t len0, char* line1, 
     }
     case MODE_OLIVIA:
     case MODE_CONTESTIA: {
-      uint32_t sub = s_submode ? s_submode : 8250UL;
-      uint32_t bw  = (sub >= 100000UL) ? 1000UL : (sub % 1000UL);
-      uint32_t tn  = (sub >= 100000UL) ? (sub / 10000UL) : (sub / 1000UL);
+      uint32_t sub = s_submode ? s_submode : 80250UL;
+      uint32_t tn  = sub / 10000UL;
+      uint32_t bw  = sub % 10000UL;
       snprintf(line1, len1, "%lu tones / %lu Hz", (unsigned long)tn, (unsigned long)bw);
       break;
     }

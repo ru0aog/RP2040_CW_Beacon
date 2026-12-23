@@ -207,6 +207,25 @@ static char     oled_status1_prev[OLED_COLS];
 // Override служебной строки (msg_status): текст + дедлайн возврата к статусу  
 static char     oled_ovr[OLED_COLS + 1];  
 static uint32_t oled_ovr_until;  
+static uint64_t oled_slot_until_us;  
+
+void disp_tx_begin(void) {
+  if (!oled_ok) return;
+  for (uint8_t r = 2; r < OLED_ROWS; r++) {
+    memset(oled_lines[r], ' ', OLED_COLS);
+    oled_lines[r][OLED_COLS] = '\0';
+  }
+  oled_col = 0;
+  oled_utf8_hi = 0;
+  oled_slot_until_us = 0;
+  oled_dirty_pages |= 0x0Cu;
+}
+
+void disp_tx_slot_us(uint32_t dur_us) {
+  if (dur_us >= 12000UL) {
+    oled_slot_until_us = time_us_64() + (uint64_t)(dur_us - 6000UL);
+  }
+}
 
 // Возврат пинов и частоты шины перед отрисовкой кадра (если Wire/Wire1 делится с RTC/Si5351)
 static void oled_bus_restart(void) {
@@ -402,9 +421,10 @@ static void eng_poll(void) {
   if (rt.state == ST_TX_ACTIVE) {
     bool cw_win   = (pdds_cw_mode && !vfo_is_keyed());
     bool rtty_win = rtty_display_window_ok();
-    if (!cw_win && !rtty_win) return;
+    bool slot_win = (oled_slot_until_us != 0 && time_us_64() < oled_slot_until_us);
+    if (!cw_win && !rtty_win && !slot_win) return;
+    oled_slot_until_us = 0; // 1 страница на слот, чтобы не вылезти за границу символа
   }
-
   // Перепривязываем шину только если контроллер Wire/Wire1 делится с RTC или Si5351 на других пинах
   if ((device_DS[0] == 1 && device_DS[1] == s_wire_no && (device_DS[2] != s_sda || device_DS[3] != s_scl)) ||
       (device_SI[0] == 1 && device_SI[1] == s_wire_no && (device_SI[2] != s_sda || device_SI[3] != s_scl))) {

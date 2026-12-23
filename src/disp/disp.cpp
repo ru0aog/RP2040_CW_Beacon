@@ -36,6 +36,15 @@ void disp_init(void) {
 void disp_poll(void) { if (s_eng && s_eng->poll) s_eng->poll(); }  
   
 void disp_putc(char c)                    { if (s_eng) s_eng->putc(c); }  
+void disp_put_cp(uint16_t cp) {
+  if (!s_eng || cp == 0) return;
+  if (cp < 0x80) {
+    s_eng->putc((char)cp);
+  } else if (cp < 0x800) {
+    s_eng->putc((char)(0xC0u | (cp >> 6)));
+    s_eng->putc((char)(0x80u | (cp & 0x3Fu)));
+  }
+}
 void disp_text(uint8_t r, const char* s)  { if (s_eng) s_eng->text(r, s); }  
 void disp_status(const char* s)           { if (s_eng) s_eng->status(s); }  
 void disp_clear(void)                     { if (s_eng) s_eng->clear(); }  
