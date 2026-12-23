@@ -489,7 +489,16 @@ static void st_error_recovery() {
   rt.last_error_source = 0;  
   beacon_set_state(ST_IDLE);  
 }  
-  
+
+void beacon_manual_run_task(uint8_t idx) {
+  if (idx >= MAX_SCHEDULE_TASKS || rt.is_transmitting) return;
+  s_tx_task = (int8_t)idx;
+  g_tx_mode_override = 0xFF;
+  g_tx_freq_override = 0;
+  s_idle_enter_ms = 0;
+  beacon_set_state(ST_TX_PREPARE);
+}
+
 // ============================================================================  
 // Core 0
 // ============================================================================  
