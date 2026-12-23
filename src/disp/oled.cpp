@@ -202,6 +202,7 @@ static char     oled_lines[OLED_ROWS][OLED_COLS + 1];
 static uint8_t  oled_col;  
 static uint8_t  oled_utf8_hi;  
 static char     oled_status_prev[OLED_COLS];  
+static char     oled_status1_prev[OLED_COLS];  
   
 // Override служебной строки (msg_status): текст + дедлайн возврата к статусу  
 static char     oled_ovr[OLED_COLS + 1];  
@@ -286,18 +287,23 @@ static void oled_write_row(uint8_t row, const char* s) {
 // Строка 0: override (msg_status) или постоянный статус автомата  
 // ---------------------------------------------------------------------------  
 static void oled_build_status(void) {  
-  char tmp[32];  
+  char line0[32];  
+  char line1[32];
+  line1[0] = 0;
+
+  bool active_tx = (rt.is_transmitting || rt.state == ST_TX_PREPARE || rt.state == ST_TX_ACTIVE);
+
   if (oled_ovr[0] && (int32_t)(millis() - oled_ovr_until) < 0) {  
-    strncpy(tmp, oled_ovr, sizeof(tmp) - 1);  
-    tmp[sizeof(tmp) - 1] = 0;  
-  } else if (rt.is_transmitting || rt.state == ST_TX_PREPARE || rt.state == ST_TX_ACTIVE) {
+    strncpy(line0, oled_ovr, sizeof(line0) - 1);  
+    line0[sizeof(line0) - 1] = 0;  
+  } else if (rt.tx_owner == TX_OWNER_KEY && active_tx) {
     oled_ovr[0] = 0;
-    if (rt.tx_owner == TX_OWNER_KEY) {
-      snprintf(tmp, sizeof(tmp), "KEY %s TX",
-               (rt.active_backend == VFO_BACKEND_SI5351) ? "SI" : "DDS");
-    } else {
-      tx_seq_status_line(tmp, sizeof(tmp));
-    }
+    snprintf(line0, sizeof(line0), " TX KEY  %s",
+             (rt.active_backend == VFO_BACKEND_SI5351) ? "SI5351" : "PIO-DDS");
+    snprintf(line1, sizeof(line1), "Manual Keyer");
+  } else if (tx_seq_freq_hz() > 0) {
+    oled_ovr[0] = 0;
+    tx_seq_status_lines(active_tx, line0, sizeof(line0), line1, sizeof(line1));
   } else {  
     oled_ovr[0] = 0;  
     static const char* st_names[] = {  
@@ -307,13 +313,23 @@ static void oled_build_status(void) {
     const char* be = (rt.active_backend == VFO_BACKEND_DDS)    ? "DDS"  
                    : (rt.active_backend == VFO_BACKEND_SI5351) ? "SI"  
                    : "--";  
-    snprintf(tmp, sizeof(tmp), "%s %s", st, be);  
+    snprintf(line0, sizeof(line0), "OFF %s %s", st, be);  
+    snprintf(line1, sizeof(line1), "Standby");
   }  
-  oled_write_row(0, tmp);  
+
+  oled_write_row(0, line0);  
   if (memcmp(oled_lines[0], oled_status_prev, OLED_COLS) != 0) {  
     memcpy(oled_status_prev, oled_lines[0], OLED_COLS);  
     oled_dirty_pages |= 0x01u;  
   }  
+
+  if (line1[0]) {
+    oled_write_row(1, line1);
+    if (memcmp(oled_lines[1], oled_status1_prev, OLED_COLS) != 0) {
+      memcpy(oled_status1_prev, oled_lines[1], OLED_COLS);
+      oled_dirty_pages |= 0x02u;
+    }
+  }
 }  
   
 // ---------------------------------------------------------------------------  
@@ -359,6 +375,7 @@ static bool eng_init(uint8_t wire_no, uint8_t sda, uint8_t scl, uint8_t addr) {
   for (uint8_t i = 0; i < sizeof(init_seq); i++) oled_cmd(init_seq[i]);  
   
   memset(oled_status_prev, 0xFF, sizeof(oled_status_prev)); // первый рендер  
+  memset(oled_status1_prev, 0xFF, sizeof(oled_status1_prev));
   oled_ovr[0] = 0;  
   oled_ovr_until = 0;  
   for (uint8_t r = 0; r < OLED_ROWS; r++) {  
@@ -418,12 +435,11 @@ static void eng_putc(char c) {
     oled_utf8_hi = b; return;  
   }  
   if (c == '\n' || oled_col >= OLED_COLS) {  
-    memcpy(oled_lines[1], oled_lines[2], OLED_COLS + 1);  
     memcpy(oled_lines[2], oled_lines[3], OLED_COLS + 1);  
     memset(oled_lines[3], ' ', OLED_COLS);  
     oled_lines[3][OLED_COLS] = '\0';  
     oled_col = 0;  
-    oled_dirty_pages |= 0x0Eu;            // изменились строки 1..3
+    oled_dirty_pages |= 0x0Cu;            // скролл только строк 2..3 (строки 0..1 — статус)
     if (c == '\n') return;  
   }  
   oled_lines[3][oled_col++] = c;  

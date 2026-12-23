@@ -92,75 +92,113 @@ const char* tx_seq_mode_name(void) {
   return (s_text_mode < MODE_COUNT) ? kNames[s_text_mode] : "?";    
 }
 
-void tx_seq_status_line(char* out, size_t len) {
-  if (!out || len == 0) return;
+void tx_seq_status_lines(bool active_tx, char* line0, size_t len0, char* line1, size_t len1) {
+  if (!line0 || len0 == 0 || !line1 || len1 == 0) return;
 
-  // Если сейчас идёт служебный сегмент секвенсора (RSID / CAR / PAUSE)
-  if (s_cur >= 0 && s_cur < s_nseg) {
+  // 4-символьные коды мод (порядок = enum ModeId в mode_iface.h)
+  static const char* kMode4[MODE_COUNT] = {
+    "JTTY", "RTTY", "RSID", "CW  ", "SEQ ", "HELL", "WHEL", "AX25",
+    "OLIV", "CONT", "MFSK", "THOR", "THR8", "DOMN", "FSQ ", "IFKP"
+  };
+
+  const char* m4 = (s_text_mode < MODE_COUNT) ? kMode4[s_text_mode] : "----";
+  uint16_t rsid_active = s_param;
+
+  if (active_tx && s_cur >= 0 && s_cur < s_nseg) {
     const Seg* sg = &s_seg[s_cur];
-    if (sg->type == SEG_CAR) {
-      snprintf(out, len, "CAR %lu", (unsigned long)s_freq_hz);
-      return;
-    }
-    if (sg->type == SEG_PAUSE) {
-      snprintf(out, len, "PAUSE %lu", (unsigned long)s_freq_hz);
-      return;
-    }
-    if (sg->type == SEG_RSID) {
-      snprintf(out, len, "RSID #%u %lu", (unsigned)sg->arg, (unsigned long)s_freq_hz);
-      return;
-    }
+    if (sg->type == SEG_CAR)   m4 = "CAR ";
+    if (sg->type == SEG_PAUSE) m4 = "PAUS";
+    if (sg->type == SEG_RSID)  { m4 = "RSID"; rsid_active = sg->arg; }
   }
 
-  const char* mn = tx_seq_mode_name();
+  // Частота в формате "MM.KKK.HHH" (ровно 10 символов, выравнивание вправо пробелом)
+  uint32_t mhz = s_freq_hz / 1000000UL;
+  uint32_t khz = (s_freq_hz / 1000UL) % 1000UL;
+  uint32_t hz  = s_freq_hz % 1000UL;
+  char fbuf[16];
+  snprintf(fbuf, sizeof(fbuf), "%2lu.%03lu.%03lu",
+           (unsigned long)mhz, (unsigned long)khz, (unsigned long)hz);
+
+  // Строка 0: " TX" / "OFF" (3 симв.) + " " + МОДА (4 симв.) + " " + ЧАСТОТА (10 симв.) = 19 симв.
+  snprintf(line0, len0, "%s %s %s", active_tx ? " TX" : "OFF", m4, fbuf);
+
+  // Строка 1: параметры моды (до 21 символа)
+  if (strcmp(m4, "CAR ") == 0) {
+    snprintf(line1, len1, "Carrier tone");
+    return;
+  }
+  if (strcmp(m4, "PAUS") == 0) {
+    snprintf(line1, len1, "Pause / TX standby");
+    return;
+  }
+  if (strcmp(m4, "RSID") == 0) {
+    snprintf(line1, len1, "RSID Code #%u", (unsigned)rsid_active);
+    return;
+  }
+
   switch (s_text_mode) {
     case MODE_CW:
-      snprintf(out, len, "CW %uw %lu", (unsigned)s_wpm, (unsigned long)s_freq_hz);
+      snprintf(line1, len1, "Speed: %u WPM", (unsigned)s_wpm);
       break;
     case MODE_RTTY: {
-      uint16_t b = s_rtty_baud_x100 ? (s_rtty_baud_x100 / 100u) : 45u;
-      int16_t sh = s_rtty_shift_hz  ? s_rtty_shift_hz : 170;
-      snprintf(out, len, "RTTY %u/%d %lu", (unsigned)b, (int)sh, (unsigned long)s_freq_hz);
+      uint16_t bx = s_rtty_baud_x100 ? s_rtty_baud_x100 : 4545u;
+      int16_t sh  = s_rtty_shift_hz  ? s_rtty_shift_hz  : 170;
+      if (bx % 100u != 0)
+        snprintf(line1, len1, "%u.%02u bd  %d Hz", (unsigned)(bx / 100u), (unsigned)(bx % 100u), (int)sh);
+      else
+        snprintf(line1, len1, "%u bd  %d Hz", (unsigned)(bx / 100u), (int)sh);
       break;
     }
-    case MODE_RSID:
-      snprintf(out, len, "RSID #%u %lu", (unsigned)s_param, (unsigned long)s_freq_hz);
-      break;
     case MODE_OLIVIA:
     case MODE_CONTESTIA: {
-      uint32_t sub = s_submode ? s_submode : 8250UL; // дефолт 8/250
+      uint32_t sub = s_submode ? s_submode : 8250UL;
       uint32_t bw  = (sub >= 100000UL) ? 1000UL : (sub % 1000UL);
       uint32_t tn  = (sub >= 100000UL) ? (sub / 10000UL) : (sub / 1000UL);
-      snprintf(out, len, "%s %lu/%lu %lu", mn,
-               (unsigned long)tn, (unsigned long)bw, (unsigned long)s_freq_hz);
+      snprintf(line1, len1, "%lu tones / %lu Hz", (unsigned long)tn, (unsigned long)bw);
       break;
     }
-    case MODE_THOR:
+    case MODE_THOR: {
+      uint32_t sub = s_submode ? s_submode : 11UL;
+      snprintf(line1, len1, "THOR %lu (18 tones)", (unsigned long)sub);
+      break;
+    }
     case MODE_DOMINOEX: {
-      uint32_t sub = s_submode ? s_submode : ((s_text_mode == MODE_THOR) ? 11UL : 8UL);
-      snprintf(out, len, "%s %lu %lu", mn, (unsigned long)sub, (unsigned long)s_freq_hz);
+      uint32_t sub = s_submode ? s_submode : 8UL;
+      snprintf(line1, len1, "DominoEX %lu (18t)", (unsigned long)sub);
       break;
     }
     case MODE_FSQ: {
       uint32_t sub = s_submode ? s_submode : 45UL;
-      snprintf(out, len, "FSQ %lu.%lu %lu",
-               (unsigned long)(sub / 10UL), (unsigned long)(sub % 10UL),
-               (unsigned long)s_freq_hz);
+      snprintf(line1, len1, "FSQ-%lu.%lu (33 tones)",
+               (unsigned long)(sub / 10UL), (unsigned long)(sub % 10UL));
       break;
     }
     case MODE_IFKP: {
       uint32_t sub = s_submode ? s_submode : 20UL;
-      snprintf(out, len, "IFKP %lu.%lu %lu",
-               (unsigned long)(sub / 10UL), (unsigned long)(sub % 10UL),
-               (unsigned long)s_freq_hz);
+      snprintf(line1, len1, "IFKP %lu.%lu (33 tones)",
+               (unsigned long)(sub / 10UL), (unsigned long)(sub % 10UL));
       break;
     }
+    case MODE_AX25:
+      snprintf(line1, len1, "300bd AFSK 200Hz");
+      break;
+    case MODE_MFSK16:
+      snprintf(line1, len1, "16 tones / 250 Hz");
+      break;
+    case MODE_JTTY:
+      snprintf(line1, len1, "4-FSK JT mode");
+      break;
+    case MODE_HELL:
+      snprintf(line1, len1, "Feld Hell 122.5 bd");
+      break;
+    case MODE_WHELL:
+      snprintf(line1, len1, "Waterfall 14 tones");
+      break;
     default:
-      snprintf(out, len, "%s %lu", mn, (unsigned long)s_freq_hz);
+      snprintf(line1, len1, "Ready");
       break;
   }
 }
-
   
 // ----------------------------------------------------------------------------  
 // Код RSID по умолчанию для моды задачи.  

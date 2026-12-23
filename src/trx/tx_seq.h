@@ -38,7 +38,6 @@ bool tx_seq_present(const char* text);
 const char* tx_seq_mode_name(void);   // имя моды текстовых сегментов ("CW"/"RTTY"/...)    
 uint32_t  tx_seq_freq_hz(void);       // частота задачи, Гц
 
-// Компактная строка статуса активной передачи для верхней строки OLED (до 21 симв.)
-void      tx_seq_status_line(char* out, size_t len);
-
+// Формирование двух строк статуса для OLED (строка 0: TX/OFF + мода 4 симв + частота; строка 1: параметры)
+void      tx_seq_status_lines(bool active_tx, char* line0, size_t len0, char* line1, size_t len1);
 
