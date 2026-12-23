@@ -207,19 +207,31 @@ void tx_seq_status_lines(bool active_tx, char* line0, size_t len0, char* line1, 
 // ----------------------------------------------------------------------------  
 static uint16_t rsid_code_for_mode(uint8_t mode_id) {  
   switch (mode_id) {  
-    case MODE_RTTY: return RSID_RTTY_45;   // 39  
+    case MODE_RTTY:
+      return (s_rtty_baud_x100 == 5000u) ? 40 :
+             (s_rtty_baud_x100 == 7500u) ? 41 : RSID_RTTY_45; // 39
     case MODE_CW:   return RSID_CW;        // 26
     case MODE_HELL: return RSID_FELD_HELL; // 104
-    case MODE_AX25: return 70;              // RSID_AX25 (fldigi rsid_defs)
-    case MODE_OLIVIA:   return 69;          // RSID_CODE_OLIVIA_8_250
-    case MODE_CONTESTIA:return 49;          // RSID_CODE_CONTESTIA_8_250
+    case MODE_AX25: return 70;              // RSID_AX25
+    case MODE_OLIVIA:
+      return (s_submode == 40125UL)  ? 203 : (s_submode == 40250UL)  ? 75 :
+             (s_submode == 80500UL)  ? 72  : (s_submode == 160500UL) ? 70 :
+             (s_submode == 161000UL) ? 73  : (s_submode == 321000UL) ? 71 : 69; // 8/250
+    case MODE_CONTESTIA:
+      return (s_submode == 40125UL)  ? 204 : (s_submode == 40250UL)  ? 55 :
+             (s_submode == 80500UL)  ? 52  : (s_submode == 160500UL) ? 50 :
+             (s_submode == 161000UL) ? 53  : (s_submode == 321000UL) ? 51 : 49; // 8/250
     case MODE_MFSK16:   return 57;          // MFSK16_RSID_CODE
-    case MODE_THOR:     return 143;         // THOR11_RSID_CODE
-    case MODE_DOMINOEX: return 86;          // DOMINOEX_8_RSID_CODE
-    case MODE_FSQ:      return 114;         // FSQ_RSID_CODE
+    case MODE_THOR:
+      return (s_submode == 4UL)  ? 136 : (s_submode == 5UL)  ? 139 :
+             (s_submode == 8UL)  ? 137 : (s_submode == 16UL) ? 138 :
+             (s_submode == 22UL) ? 145 : 143; // THOR 11 по умолч.
+    case MODE_DOMINOEX:
+      return (s_submode == 4UL)  ? 84 : (s_submode == 5UL)  ? 85 :
+             (s_submode == 11UL) ? 87 : (s_submode == 16UL) ? 88 :
+             (s_submode == 22UL) ? 90 : 86; // DominoEX 8 по умолч.
     case MODE_IFKP:     return 1171;        // RSID_IFKP (второй набор — ESCAPE)
-    // case MODE_JTTY:  return <код JTTY>;  
-    default:        return 0;  
+    default:            return 0;  
   }  
 }
   
@@ -423,10 +435,10 @@ static bool seg_begin(uint8_t i) {
       const Mode* m = mode_rsid();    
       if (!rsid_load_code(sg->arg)) return false;  
       const ModeDesc* d = m->desc();    
-      // allow_snap=false: RSID-маркер обязан остаться на расчётной частоте —  
-      // snap утащил бы его на чистый узел, и декодер промахнётся.  
       if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + d->base_offset_mHz,    
                             d->step_mHz, d->ntones, false)) return false;    
+      vfo_set_narrowband(d->narrowband);
+      vfo_key(true);
       s_sub = m;    
       s_sub->start(time_us_64());    
       led_tx(true);                    // RSID-маркер — несущая есть  

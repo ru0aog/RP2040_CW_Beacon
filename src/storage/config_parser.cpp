@@ -273,18 +273,51 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
   for (int i = 0; i < MAX_SCHEDULE_TASKS; i++) {  
     char tag[16]; snprintf(tag, sizeof(tag), "TASK_%02d", i);  
     if (!find_tag(t, len, tag, &s)) continue;  
+
+    TaskItem* it = &tx->tasks[i];      
+
+    // Отделяем индивидуальный текст после '|' (если есть) и находим его срез в буфере t
+    int pipe_pos = s.indexOf('|');
+    String head = (pipe_pos >= 0) ? s.substring(0, pipe_pos) : s;
+    head.trim();
+    if (pipe_pos >= 0) {
+      String custom = s.substring(pipe_pos + 1);
+      custom.trim();
+      if (custom.length() > 0) {
+        // Ищем позицию строки [TASK_XX] и символа '|' в исходном буфере data
+        char pat[16]; snprintf(pat, sizeof(pat), "[%s]", tag);
+        for (uint32_t p = 0; p + 8 < len; p++) {
+          if (p > 0 && t[p - 1] != '\n' && t[p - 1] != '\r') continue;
+          if (memcmp(t + p, pat, 9) != 0) continue;
+          uint32_t q = p + 9;
+          while (q < len && t[q] != '|' && t[q] != '\n' && t[q] != '\r') q++;
+          if (q < len && t[q] == '|') {
+            q++;
+            while (q < len && (t[q] == ' ' || t[q] == '\t')) q++;
+            uint32_t e = q;
+            while (e < len && t[e] != '\n' && t[e] != '\r') e++;
+            while (e > q && (t[e - 1] == ' ' || t[e - 1] == '\t')) e--;
+            if (e > q) {
+              it->msg_offset = (uint16_t)q;
+              it->msg_len    = (uint16_t)(e - q);
+            }
+          }
+          break;
+        }
+      }
+    }
   
-    // Разбор полей через запятую (6 обязательных + до 3 опциональных)      
+    // Разбор полей до '|' через запятую (6 обязательных + до 3 опциональных)      
     String f[9]; int nf = 0, from = 0;      
-    while (from <= (int)s.length() && nf < 9) {      
-      int c = s.indexOf(',', from);      
-      f[nf++] = (c < 0) ? s.substring(from) : s.substring(from, c);      
+    while (from <= (int)head.length() && nf < 9) {      
+      int c = head.indexOf(',', from);      
+      f[nf] = (c < 0) ? head.substring(from) : head.substring(from, c);      
+      f[nf].trim();
+      nf++;
       if (c < 0) break;      
       from = c + 1;      
     }      
     if (nf < 6) continue; 
-    
-    TaskItem* it = &tx->tasks[i];      
       
     // Мода по имени; OFF/неизвестная — задача пропускается (active остаётся 0)      
     if      (f[0].equalsIgnoreCase("CW"))   it->mode = MODE_CW;
@@ -305,17 +338,23 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
       
     it->active = true;   // только после успешного разбора моды
     
-    it->days   = parse_days(f[1]);    
+    if (f[1].equalsIgnoreCase("NEXT") || f[1].equalsIgnoreCase("CHAIN")) {
+      it->is_next = true;
+      it->days    = 0;
+    } else {
+      it->is_next = false;
+      it->days    = parse_days(f[1]);    
+    }
     parse_hm(f[2], &it->start_hour, &it->start_min);    
     parse_hm(f[3], &it->end_hour,   &it->end_min);    
     // ИНТЕРВАЛ: "Sxx" — пауза xx сек от конца TX; число — минуты по сетке  
     if (f[4].charAt(0) == 'S' || f[4].charAt(0) == 's') {  
-      it->interval_sec = (uint16_t)constrain(f[4].substring(1).toInt(), 1, 65535);  
+      it->interval_sec = (uint16_t)constrain(f[4].substring(1).toInt(), 0, 65535);  
       it->interval_min = 0;  
     } else {  
       it->interval_min = (uint16_t)constrain(f[4].toInt(), 0, 1440);  
       it->interval_sec = 0;  
-    }  
+    } 
     it->freq_hz      = (uint32_t)f[5].toInt();  
     if (it->freq_hz == 0) { it->active = false; continue; }  // задача без частоты — не активируем  
     it->param        = (nf > 6) ? (uint16_t)f[6].toInt() : 0;  // код RSID и пр.  

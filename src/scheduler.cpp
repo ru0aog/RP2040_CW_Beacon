@@ -21,7 +21,9 @@ static int32_t s_last_fired_sec[MAX_SCHEDULE_TASKS];
 
 // Конец последней TX — секунды суток (0..86399). -1 = ещё не было TX.    
 // Общий для всех задач: пауза считается от конца ЛЮБОЙ передачи.    
-static int32_t s_last_tx_end_s = -1;   
+static int32_t  s_last_tx_end_s   = -1;   
+static int8_t   s_chain_next_idx  = -1;   // индекс ожидающей NEXT-задачи (-1 = нет)
+static uint32_t s_chain_ready_ms  = 0;    // время millis() старта NEXT-задачи
 
 // ----------------------------------------------------------------------------  
 void scheduler_init() {    
@@ -30,7 +32,9 @@ void scheduler_init() {
     s_last_fired[i]     = -1;    
     s_last_fired_sec[i] = -1;    
   }  
-  s_last_tx_end_s = -1;    
+  s_last_tx_end_s  = -1;    
+  s_chain_next_idx = -1;
+  s_chain_ready_ms = 0;
 } 
   
 TaskItem* scheduler_tasks() { return s_tasks; }  
@@ -73,8 +77,24 @@ static bool due_now(const TaskItem* t, uint32_t now_sec) {
   
 // ----------------------------------------------------------------------------  
 int8_t scheduler_check() {  
-  // Расписание заморожено без достоверного времени (TIME_INVALID)  
-  if (!rt.rtc_time_valid || rt.is_transmitting) return -1;  
+  if (rt.is_transmitting) return -1;
+
+  // 1. Активное звено цепочки NEXT имеет приоритет и не требует ожидания минуты
+  if (s_chain_next_idx >= 0 && s_chain_next_idx < MAX_SCHEDULE_TASKS) {
+    TaskItem* nt = &s_tasks[s_chain_next_idx];
+    if (!nt->active || !nt->is_next) {
+      s_chain_next_idx = -1;
+    } else if ((int32_t)(millis() - s_chain_ready_ms) >= 0) {
+      int8_t fire = s_chain_next_idx;
+      s_chain_next_idx = -1;
+      return fire;
+    } else {
+      return -1; // ждём паузу между звеньями цепочки
+    }
+  }
+
+  // 2. Обычные задачи по расписанию (требуют валидного RTC)
+  if (!rt.rtc_time_valid) return -1;  
   
   uint16_t y; uint8_t mo, d, h, mi, se, wd;  
   if (!rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd)) return -1;  
@@ -84,7 +104,8 @@ int8_t scheduler_check() {
     
   for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {
     TaskItem* t = &s_tasks[i];  
-    if (!t->active) continue;  
+    if (!t->active || t->is_next) continue;   // NEXT-задачи сами по времени не стартуют
+
   
     // Маска дней: 0 = каждый день; иначе бит wd (1..7)  
     if (t->days != 0 && !(t->days & (1 << wd))) continue;  
@@ -114,6 +135,25 @@ void scheduler_note_tx_end(uint32_t now_sec) {
   s_last_tx_end_s = (int32_t)(now_sec % 86400UL);    
 }
 
+void scheduler_note_tx_done(int8_t task_idx, bool ok) {
+  if (!ok || task_idx < 0 || task_idx + 1 >= MAX_SCHEDULE_TASKS) {
+    s_chain_next_idx = -1;
+    return;
+  }
+  TaskItem* nxt = &s_tasks[task_idx + 1];
+  if (nxt->active && nxt->is_next) {
+    uint32_t delay_ms = nxt->interval_sec ? ((uint32_t)nxt->interval_sec * 1000UL)
+                                          : ((uint32_t)nxt->interval_min * 60000UL);
+    s_chain_next_idx = (int8_t)(task_idx + 1);
+    s_chain_ready_ms = millis() + delay_ms;
+    Serial.printf("[SCHED] цепочка -> TASK_%02d через %lu мс\n",
+                  (int)(task_idx + 1), (unsigned long)delay_ms);
+  } else {
+    s_chain_next_idx = -1;
+  }
+}
+
+
 int32_t scheduler_last_tx_end_sec() { return s_last_tx_end_s; }  
 
 // ----------------------------------------------------------------------------  
@@ -127,7 +167,7 @@ int32_t scheduler_next_start_minute() {
   int32_t best = -1;  
   for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {  
     TaskItem* t = &s_tasks[i];  
-    if (!t->active) continue;  
+    if (!t->active || t->is_next) continue;  
     if (t->days != 0 && !(t->days & (1 << wd))) continue;  
   
     uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;      
@@ -203,7 +243,7 @@ int32_t scheduler_next_due_sec() {
   int32_t best = -1;    
   for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {    
     TaskItem* t = &s_tasks[i];    
-    if (!t->active) continue;    
+    if (!t->active || t->is_next) continue;    
     if (t->days && !(t->days & (1u << wd))) continue;
   
     uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;    
@@ -290,17 +330,21 @@ void scheduler_print() {
                      (t->mode == MODE_DOMINOEX) ? "DOMINOEX" :
                      (t->mode == MODE_FSQ) ? "FSQ" :
                      (t->mode == MODE_IFKP) ? "IFKP" : "?";
-    if (t->interval_sec)    
+    if (t->is_next)
+      Serial.printf("[TASK_%02d] mode=%s trigger=NEXT delay=S%lus freq=%lu Hz param=%u custom_msg=%uB\n",
+                    i, mn, (unsigned long)t->interval_sec, (unsigned long)t->freq_hz,
+                    t->param, (unsigned)t->msg_len);
+    else if (t->interval_sec)    
       Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "      
-                    "int=S%lus freq=%lu Hz param=%u\n",      
+                    "int=S%lus freq=%lu Hz param=%u custom_msg=%uB\n",      
                     i, mn, t->days,      
                     t->start_hour, t->start_min, t->end_hour, t->end_min,      
-                    (unsigned long)t->interval_sec, (unsigned long)t->freq_hz, t->param);      
+                    (unsigned long)t->interval_sec, (unsigned long)t->freq_hz, t->param, (unsigned)t->msg_len);      
     else    
       Serial.printf("[TASK_%02d] mode=%s days=0x%02X %02u:%02u-%02u:%02u "      
-                    "int=%umin freq=%lu Hz param=%u\n",      
+                    "int=%umin freq=%lu Hz param=%u custom_msg=%uB\n",      
                     i, mn, t->days,      
                     t->start_hour, t->start_min, t->end_hour, t->end_min,      
-                    t->interval_min, (unsigned long)t->freq_hz, t->param);  
+                    t->interval_min, (unsigned long)t->freq_hz, t->param, (unsigned)t->msg_len);  
   }  
 }  

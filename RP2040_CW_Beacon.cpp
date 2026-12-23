@@ -135,9 +135,11 @@ static void st_log_flush() {
 static void st_config_update() {      
   // Применение новой конфигурации: парсинг + коммит Flash      
   cfg_defaults(&hw_cfg, &tx_cfg);   // ДО парсинга: удалённые теги = дефолт, не stale  
+  scheduler_init();                 // сброс активной цепочки NEXT при перезагрузке TX.TXT
   cfg_parse_set(fm_file_data(FM_SET), fm_file_size(FM_SET), &hw_cfg);    
   cfg_parse_tx(fm_file_data(FM_TX),  fm_file_size(FM_TX),  &tx_cfg);
   memcpy(scheduler_tasks(), tx_cfg.tasks, sizeof(tx_cfg.tasks));  
+
   debug_flag = hw_cfg.debug_flag;
   led_tx_init((uint8_t)hw_cfg.pin_led);   // [PIN_LED] применяется без ребута    
   led_set_enabled(hw_cfg.led_enable);     // [LED_ENABLE] применяется без ребута  
@@ -282,10 +284,22 @@ static void st_tx_prepare() {
   // Источник текста: g_tx_text (RTTYTX/CWTX) или шаблон [MSG] из TX.TXT.  
   // Макросы раскрываются в обоих случаях — единая точка tx_tpl_expand.  
   char msg[1024];  
+  char task_tpl[512];
   {  
-    const char* tpl = g_tx_text[0] ? g_tx_text  
-                                   : tx_cfg.msg_template.c_str();  
+    const char* tpl = nullptr;
+    if (g_tx_text[0]) {
+      tpl = g_tx_text;
+    } else if (t->active && t->msg_len > 0 &&
+               (uint32_t)t->msg_offset + t->msg_len <= fm_file_size(FM_TX)) {
+      uint16_t n = (t->msg_len < sizeof(task_tpl) - 1) ? t->msg_len : (sizeof(task_tpl) - 1);
+      memcpy(task_tpl, fm_file_data(FM_TX) + t->msg_offset, n);
+      task_tpl[n] = 0;
+      tpl = task_tpl;
+    } else {
+      tpl = tx_cfg.msg_template.c_str();
+    }
     if (!tpl[0]) tpl = "DE {CALL}/B {LOC}";   // страховка: пустой [MSG]  
+
     uint8_t wpm = (mode_id == MODE_CW) ? eff_wpm : 0;  
     TxTplCtx ctx;  
     ctx.freq_hz = freq_hz;   // уже вычислен выше: override → задача → 14097000
@@ -404,6 +418,8 @@ static void st_tx_stop() {
   vfo_key(false);
   led_tx(false);              // TX-индикатор в тишину — единая точка гашения
   pdds_cw_mode = false;
+  dds_cw_mode  = false;
+
   vfo_set_narrowband(false);  // вернуть штатный дизер
   vfo_dds_release();          // gpout off + running=false (no-op, если DDS не бежал)
   vfo_pdds_release();         // SM off + running=false (no-op, если PIO-DDS не бежал)
@@ -439,7 +455,12 @@ static void st_tx_stop() {
                             (uint32_t)mi * 60UL + sec);  
     }  
   }  
+  // Взводим следующую NEXT-задачу цепочки только при штатном завершении TX_STOP_OK
+  // и только если это была задача расписания (g_tx_mode_override == 0xFF)
+  scheduler_note_tx_done((g_tx_mode_override == 0xFF) ? s_tx_task : -1,
+                         reason == TX_STOP_OK);
   s_tx_task = -1;        
+
   s_tx_loop = false;                 // одноразовый режим: стоп снимает loop        
   g_tx_freq_override = 0;            // и принудительная частота          
   g_tx_mode_override = 0xFF;         // и мода        
