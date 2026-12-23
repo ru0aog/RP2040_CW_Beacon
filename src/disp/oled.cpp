@@ -441,8 +441,12 @@ static bool eng_init(uint8_t wire_no, uint8_t sda, uint8_t scl, uint8_t addr) {
   
 static void eng_poll(void) {
   if (!oled_ok) return;
+  static bool s_was_enc_ui = false;
+  static char prev_menu[4][OLED_COLS];
 
   if (enc_ui_owns_oled()) {
+    s_was_enc_ui = true;
+
     if (enc_ui_is_big_freq()) {
       char l0[32];
       char b8[10];
@@ -465,22 +469,28 @@ static void eng_poll(void) {
       enc_ui_render_menu(mlines);
       for (uint8_t r = 0; r < OLED_ROWS; r++) {
         oled_write_row(r, mlines[r]);
+        if (memcmp(oled_lines[r], prev_menu[r], OLED_COLS) != 0) {
+          memcpy(prev_menu[r], oled_lines[r], OLED_COLS);
+          oled_dirty_pages |= (uint8_t)(1u << r);
+        }
       }
-      if (memcmp(oled_lines[0], oled_status_prev, OLED_COLS) != 0) {
-        memcpy(oled_status_prev, oled_lines[0], OLED_COLS);
-        oled_dirty_pages |= 0x01u;
-      }
-      if (memcmp(oled_lines[1], oled_status1_prev, OLED_COLS) != 0) {
-        memcpy(oled_status1_prev, oled_lines[1], OLED_COLS);
-        oled_dirty_pages |= 0x02u;
-      }
-      oled_dirty_pages |= 0x0Cu;
+      // Синхронизируем кэш статуса, чтобы при выходе из меню экран обновился полностью
+      memset(oled_status_prev, 0xFF, sizeof(oled_status_prev));
+      memset(oled_status1_prev, 0xFF, sizeof(oled_status1_prev));
     }
   } else {
-    if (s_big_active) {
+    if (s_big_active || s_was_enc_ui) {
       s_big_active = false;
+      s_was_enc_ui = false;
+      memset(prev_menu,         0xFF, sizeof(prev_menu));
+      memset(oled_status_prev,  0xFF, sizeof(oled_status_prev));
       memset(oled_status1_prev, 0xFF, sizeof(oled_status1_prev));
-      oled_dirty_pages |= 0x0Eu;
+      for (uint8_t r = 2; r < OLED_ROWS; r++) {
+        memset(oled_lines[r], ' ', OLED_COLS);
+        oled_lines[r][OLED_COLS] = '\0';
+      }
+      oled_col = 0;
+      oled_dirty_pages |= 0x0Fu;
     }
     oled_build_status();
   }

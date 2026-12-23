@@ -59,7 +59,8 @@ enum UiScreen : uint8_t {
   UI_BCN_TASK_FREQ,     // правка частоты задачи крупными цифрами 16x24
   UI_BCN_TASK_TEXT,     // посимвольный редактор текста задачи
   UI_BCN_RTC_EDIT,      // установка часов/даты RTC
-  UI_BCN_RUN_LIST       // выбор задачи для ручного старта
+  UI_BCN_RUN_LIST,      // выбор задачи для ручного старта
+  UI_BCN_INFO           // системная информация (Vbat, температура, позывной)
 };
 
 static UiScreen s_screen      = UI_NORMAL;
@@ -252,7 +253,7 @@ static const QrpBand kQrpBands[] = {
 static uint8_t s_band_idx = 4;
 
 enum CwMenuItem   : uint8_t { M_CW_WPM = 0, M_CW_TONE, M_CW_MODE, M_CW_WEIGHT, M_CW_BAND, M_CW_COUNT };
-enum BcnRootItem  : uint8_t { M_BCN_TASKS = 0, M_BCN_RTC, M_BCN_RUN, M_BCN_COUNT };
+enum BcnRootItem  : uint8_t { M_BCN_TASKS = 0, M_BCN_RTC, M_BCN_RUN, M_BCN_INFO, M_BCN_COUNT };
 enum TaskFieldItem: uint8_t {
   TF_ACTIVE = 0, TF_MODE, TF_PARAM, TF_FREQ, TF_TRIG, TF_START, TF_END, TF_IVL, TF_TEXT, TF_COUNT
 };
@@ -494,6 +495,7 @@ static void on_single_click(void) {
       s_rtc_field = 0;
       s_screen = UI_BCN_RTC_EDIT;
     } else if (s_menu_idx == M_BCN_RUN) { s_menu_idx = 0; s_screen = UI_BCN_RUN_LIST; }
+    else if (s_menu_idx == M_BCN_INFO) { s_screen = UI_BCN_INFO; }
   } else if (s_screen == UI_BCN_TASKS) {
     load_task_to_editor(s_menu_idx);
     s_screen = UI_BCN_TASK_FIELDS;
@@ -544,7 +546,8 @@ static void on_medium_hold(void) {
     s_screen = UI_BCN_TASK_FIELDS;
   } else if (s_screen == UI_BCN_TASK_FIELDS) {
     s_screen = UI_BCN_TASKS;
-  } else if (s_screen == UI_BCN_TASKS || s_screen == UI_BCN_RTC_EDIT || s_screen == UI_BCN_RUN_LIST) {
+  } else if (s_screen == UI_BCN_TASKS || s_screen == UI_BCN_RTC_EDIT ||
+             s_screen == UI_BCN_RUN_LIST || s_screen == UI_BCN_INFO) {
     s_screen = UI_BCN_ROOT;
   } else {
     s_screen = UI_NORMAL;
@@ -643,13 +646,36 @@ void enc_ui_render_menu(char lines[4][22]) {
     return;
   }
 
+  // Отрисовка корневого меню с прокруткой и экрана
   if (s_screen == UI_BCN_ROOT) {
     snprintf(lines[0], 22, "=== МЕНЮ МАЯКА %s", s_locked ? "[L]" : "");
-    const char* items[M_BCN_COUNT] = { "Расписание (TX.TXT)", "Часы и дата (RTC)", "Ручной пуск задачи" };
-    for (uint8_t r = 0; r < M_BCN_COUNT; r++)
-      snprintf(lines[r + 1], 22, "%c%s", (r == s_menu_idx) ? '>' : ' ', items[r]);
+    const char* items[M_BCN_COUNT] = {
+      "Расписание (TX.TXT)",
+      "Часы и дата (RTC)",
+      "Ручной пуск задачи",
+      "Инфо / Телеметрия"
+    };
+    uint8_t top = (s_menu_idx >= 3) ? (s_menu_idx - 2) : 0;
+    for (uint8_t r = 0; r < 3; r++) {
+      uint8_t idx = top + r;
+      if (idx >= M_BCN_COUNT) break;
+      snprintf(lines[r + 1], 22, "%c%s", (idx == s_menu_idx) ? '>' : ' ', items[idx]);
+    }
     return;
   }
+
+  if (s_screen == UI_BCN_INFO) {
+    int16_t t10 = rtc_temperature_x10();
+    snprintf(lines[0], 22, "=== ИНФО МАЯКА ===");
+    snprintf(lines[1], 22, "Call: %s", tx_cfg.callsign.c_str());
+    snprintf(lines[2], 22, "QTH : %s", tx_cfg.qth.c_str());
+    if (t10 != INT16_MIN)
+      snprintf(lines[3], 22, "Temp: %d.%d C", (int)(t10 / 10), (int)(abs(t10) % 10));
+    else
+      snprintf(lines[3], 22, "Temp: N/A");
+    return;
+  }
+
 
   if (s_screen == UI_BCN_TASKS || s_screen == UI_BCN_RUN_LIST) {
     snprintf(lines[0], 22, "%s", (s_screen == UI_BCN_RUN_LIST) ? "== ПУСК ЗАДАЧИ ==" : "== ЗАДАЧИ TX.TXT ==");
