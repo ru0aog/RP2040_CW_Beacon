@@ -109,6 +109,10 @@ uint16_t keyer_tone_hz(void) {
   return s_tone_hz ? s_tone_hz : hw_cfg.key_tone_hz;
 }
 
+void keyer_set_tone_hz(uint16_t hz) {
+  s_tone_hz = constrain(hz, 200, 2000);
+}
+
 void keyer_status_lines(char* line0, size_t len0, char* line1, size_t len1) {
   if (!line0 || !len0 || !line1 || !len1) return;
   uint32_t f = keyer_get_freq_hz();
@@ -415,15 +419,21 @@ void keyer_poll(void) {
   
   if (s_tx_own) wd_report(WD_CH_TX);        // сессия ключа жива — канал TX обслуживаем  
   
-  // потенциометр скорости (ADC 26..28), масштабирование в [KEY_WPM_MIN..KEY_WPM_MAX]
+  // потенциометр скорости (ADC 26..28): применяется только при повороте ручки
+  // (гистерезис ~45 отсчётов ADC = ~1%), чтобы не затирать скорость, заданную в меню
   if (hw_cfg.pin_key_speed >= 26) {  
     static uint32_t adc_next = 0;  
+    static int      prev_adc = -1;
     if ((int32_t)(now - adc_next) >= 0) {  
       adc_next = now + 100;  
-      uint8_t wmin = constrain(hw_cfg.key_wpm_min, 5, 60);
-      uint8_t wmax = constrain(hw_cfg.key_wpm_max, wmin, 60);
-      uint8_t w = wmin + (uint32_t)analogRead(hw_cfg.pin_key_speed) * (wmax - wmin) / 4095u;  
-      if (w != s_wpm) s_wpm = w;  
+      int raw_adc = analogRead(hw_cfg.pin_key_speed);
+      if (prev_adc < 0 || abs(raw_adc - prev_adc) >= 45) {
+        prev_adc = raw_adc;
+        uint8_t wmin = constrain(hw_cfg.key_wpm_min, 5, 60);
+        uint8_t wmax = constrain(hw_cfg.key_wpm_max, wmin, 60);
+        uint8_t w = wmin + (uint32_t)raw_adc * (wmax - wmin) / 4095u;  
+        if (w != s_wpm) s_wpm = w;  
+      }
     }  
   }  
   

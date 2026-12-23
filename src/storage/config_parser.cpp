@@ -109,6 +109,9 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->pdds_clean_snap = true;       // притяжка CW к чистым узлам включена
   hw->pdds_snap_range_hz = 100;     // поле захвата притяжки, Гц
   hw->pin_mode_sw    = -1;          // -1 = тумблер не назначен (гибридный режим)
+  hw->pin_enc_a      = -1;
+  hw->pin_enc_b      = -1;
+  hw->pin_enc_btn    = -1;
   hw->pin_key_dit    = DEF_PIN_KEY_DIT;  
   hw->pin_key_dah    = DEF_PIN_KEY_DAH;  
   hw->pin_key_speed  = DEF_PIN_KEY_SPEED;  
@@ -194,8 +197,11 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
   if (find_tag(t, len, "PDDS_SNAP_RANGE", &s))    
     hw->pdds_snap_range_hz = (uint16_t)constrain(s.toInt(), 0, 5000); // поле захвата, Гц  
 
-  // --- Переключатель режимов (LOW на GND = CW-передатчик, HIGH = Маяк) ---
+  // --- Переключатель режимов (LOW на GND = CW-передатчик, HIGH = Маяк) и валкодер ---
   if (find_tag(t, len, "PIN_MODE_SW",   &s)) hw->pin_mode_sw   = parse_pin(s, hw->pin_mode_sw);
+  if (find_tag(t, len, "PIN_ENC_A",     &s)) hw->pin_enc_a     = parse_pin(s, hw->pin_enc_a);
+  if (find_tag(t, len, "PIN_ENC_B",     &s)) hw->pin_enc_b     = parse_pin(s, hw->pin_enc_b);
+  if (find_tag(t, len, "PIN_ENC_BTN",   &s)) hw->pin_enc_btn   = parse_pin(s, hw->pin_enc_btn);
 
   // --- Внешний телеграфный ключ ---  
   if (find_tag(t, len, "PIN_KEY_DIT",   &s)) hw->pin_key_dit   = parse_pin(s, hw->pin_key_dit);  
@@ -444,9 +450,13 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     ";[PDDS_SNAP_RANGE] — поле захвата притяжки, Гц (0..5000):\r\n"  
     ";   100 = дефолт; на НЧ узлы идут с шагом ~200 Гц, на 10м — ~13 кГц\r\n"  
     "[PDDS_SNAP_RANGE]=100\r\n"
-    ";--- Переключатель режимов (Маяк / CW-передатчик) ---\r\n"
+    ";--- Переключатель режимов (Маяк / CW-передатчик) и валкодер ---\r\n"
     ";[PIN_MODE_SW] — пин тумблера на GND: LOW = CW-передатчик, HIGH = Маяк (-1 = авто/гибрид)\r\n"
+    ";[PIN_ENC_A], [PIN_ENC_B], [PIN_ENC_BTN] — пины валкодера и кнопки на GND (-1 = нет)\r\n"
     "[PIN_MODE_SW]=-1\r\n"
+    "[PIN_ENC_A]=-1\r\n"
+    "[PIN_ENC_B]=-1\r\n"
+    "[PIN_ENC_BTN]=-1\r\n"
     ";--- Внешний телеграфный ключ ---\r\n"  
     ";[PIN_KEY_DIT] — педаль «точка»/прямой ключ на GND (-1 = нет)\r\n"  
     ";[PIN_KEY_DAH] — педаль «тире» (-1 = нет)\r\n"  

@@ -25,10 +25,11 @@ void    keyer_note_cw_freq(uint32_t hz);  // запомнить частоту C
 bool     keyer_cw_tx_mode(void);
 bool     keyer_locked_by_beacon_mode(void);
 
-// Рабочая частота ключа (задел под валкодер: перестройка «на лету»)
+// Рабочая частота ключа + валкодер: перестройка «на лету»
 uint32_t keyer_get_freq_hz(void);
 void     keyer_set_freq_hz(uint32_t hz);
 uint16_t keyer_tone_hz(void);
+void     keyer_set_tone_hz(uint16_t hz);
 
 // Две строки статуса для OLED (128x32) в режиме CW-передатчика
 void     keyer_status_lines(char* line0, size_t len0, char* line1, size_t len1);

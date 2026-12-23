@@ -43,7 +43,8 @@
 #include "src/storage/log_ring.h"      // кольцевой лог LOG.TXT  
 #include "src/trx/core_sync.h"
 #include "src/trx/template.h"     // tx_tpl_expand — шаблон [MSG]
-#include "src/trx/tx_seq.h"       // mode_seq + tx_seq_set_ctx — секвенсор этапа 2  
+#include "src/trx/tx_seq.h"       // mode_seq + tx_seq_set_ctx — секвенсор этапа 2
+#include "src/ui/enc_ui.h"
 #include "src/keyer.h"            // внешний телеграфный ключ (keyer_init/poll)  
 #include "src/vfo/vfo_iface.h"    
 #include "src/vfo/vfo.h"
@@ -143,6 +144,7 @@ static void st_config_update() {
   led_tx_init((uint8_t)hw_cfg.pin_led);   // [PIN_LED] применяется без ребута    
   led_set_enabled(hw_cfg.led_enable);     // [LED_ENABLE] применяется без ребута  
   keyer_init();                           // пины/режим/WPM/сидетон ключа — без ребута
+  enc_ui_init();                          // пины энкодера A/B/BTN — без ребута
   vfo_set_reverse(hw_cfg.vfo_reverse);    // [REVERSE] применяется без ребута
   if (!flash_store_commit()) {  
     diag_event(EV_FLASH_ERROR, 0xFD);   // коммит не удался — pending остаётся,
@@ -591,6 +593,7 @@ void setup() {
   vfo_init();                   // после cfg_parse — hw_cfg.vfo_backend известен    
   vfo_set_reverse(hw_cfg.vfo_reverse); // применить [REVERSE] из SET.TXT при старте
   keyer_init();                 // внешний ключ: пины/режим из hw_cfg (no-op при KEY_MODE=0)  
+  enc_ui_init();                // валкодер и кнопка меню (A/B/BTN из SET.TXT)
   led_tx_init((uint8_t)hw_cfg.pin_led);   // последним после периферии — гарантирует GPIO_FUNC_SIO
 
   led_set(0, 100, 0);
@@ -627,6 +630,7 @@ void loop() {
   rtc_poll();        
   vfo_poll();        
   keyer_poll();   // опрос педалей 1 мс; внутри — конфликт с расписанием и сторож    
+  enc_ui_poll();  // опрос энкодера, жестов кнопки и таймера автосохранения 10 с
   led_poll();        
   disp_poll();                  // статус-строка + перерисовка по dirty  
   

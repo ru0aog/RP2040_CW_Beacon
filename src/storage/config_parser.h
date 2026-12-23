@@ -43,8 +43,11 @@ struct HwConfig {
   bool    pdds_clean_snap;    // притяжка CW к чистым узлам [PDDS_CLEAN_SNAP]
   uint16_t pdds_snap_range_hz; // поле захвата притяжки, Гц [PDDS_SNAP_RANGE]
 
-  // Переключатель режимов (Маяк / CW-передатчик)
+  // Переключатель режимов (Маяк / CW-передатчик) и валкодер
   int8_t  pin_mode_sw;        // тумблер на GND: LOW=CW-TX, HIGH=Маяк [PIN_MODE_SW]
+  int8_t  pin_enc_a;          // фаза A валкодера                  [PIN_ENC_A]
+  int8_t  pin_enc_b;          // фаза B валкодера                  [PIN_ENC_B]
+  int8_t  pin_enc_btn;        // кнопка валкодера на GND           [PIN_ENC_BTN]
 
   // Внешний телеграфный ключ  
   int8_t  pin_key_dit;        // педаль «точка»/прямой ключ  [PIN_KEY_DIT]  

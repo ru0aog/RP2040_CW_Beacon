@@ -12,6 +12,7 @@
 #include "../vfo/vfo_pdds.h"
 #include "../modes/rtty.h"
 #include "../trx/tx_seq.h"
+#include "../ui/enc_ui.h"
 #include "../keyer.h"
 #include <Wire.h>
   
@@ -188,10 +189,18 @@ static const uint8_t FONT5x7_RU[][5] = {
     {0x38,0x56,0x54,0x56,0x18}, // ё — е + две точки сверху  
 };  
 
+// Таблица глифов 16x24 для цифр '0'..'9' (из af_oled.cpp репозитория RP2040_audio_dsp:
+// скопируйте первые 10 элементов FONT16x24 из src/modes/af_oled.cpp сюда)
+extern const uint8_t kBigDigits16x24[10][16][3];
+
+static char   s_big8_prev[10];
+static int8_t s_ul_prev = -2;
+static bool   s_big_active = false;
   
 // ---------------------------------------------------------------------------  
 // Состояние  
 // ---------------------------------------------------------------------------  
+
 static bool     oled_ok;  
 static uint8_t  oled_dirty_pages;   // битовая маска грязных страниц 0..3 (0x0F = все 4)
 static TwoWire* s_wire;  
@@ -264,7 +273,8 @@ static void oled_data(const uint8_t* d, uint16_t n) {
 // Рендер одной страницы текстового буфера -> GDDRAM (page 0..3, ~3.5 мс на I2C)  
 // ---------------------------------------------------------------------------  
 static void oled_render_page(uint8_t page) {  
-  oled_cmd(0xB0 + page);  
+  oled_cmd(0x20); oled_cmd(0x02);
+  oled_cmd(0xB0 + page);
   oled_cmd(0x00);  
   oled_cmd(0x10);  
   uint8_t buf[OLED_W];  
@@ -280,6 +290,31 @@ static void oled_render_page(uint8_t page) {
   buf[126] = 0; buf[127] = 0;  
   oled_data(buf, OLED_W);  
 }  
+
+// Вспомогательный рендер одной страницы (1..3) крупных цифр 16x24
+static void oled_render_big_page(uint8_t page, const char* big8, int8_t ul_col) {
+  oled_cmd(0x20); oled_cmd(0x02);
+  oled_cmd(0xB0 + page);
+  oled_cmd(0x00);
+  oled_cmd(0x10);
+  uint8_t buf[OLED_W];
+  memset(buf, 0x00, sizeof(buf));
+  for (uint8_t i = 0; i < 8; i++) {
+    char c = big8[i];
+    if (c >= '0' && c <= '9') {
+      uint8_t d = (uint8_t)(c - '0');
+      for (uint8_t col = 0; col < 16; col++) {
+        buf[i * 16 + col] = kBigDigits16x24[d][col][page - 1];
+      }
+    }
+    if (page == 3 && (int8_t)i == ul_col) {
+      for (uint8_t col = 2; col < 14; col++) {
+        buf[i * 16 + col] |= 0x80u;
+      }
+    }
+  }
+  oled_data(buf, OLED_W);
+}
   
 // ---------------------------------------------------------------------------  
 // UTF-8 -> кодировка буфера (кириллица = 0x80+index), запись в строку row  
@@ -378,7 +413,7 @@ static bool eng_init(uint8_t wire_no, uint8_t sda, uint8_t scl, uint8_t addr) {
     0xD3, 0x00, // display offset  
     0x40,       // start line 0  
     0x8D, 0x14, // charge pump on  
-    0x20, 0x00, // horizontal addressing  
+    0x20, 0x02, // page addressing mode
     0xA1,       // segment remap (flip)  
     0xC8,       // COM scan dec  
     0xDA, 0x02, // COM pins config (128x32)  
@@ -404,40 +439,81 @@ static bool eng_init(uint8_t wire_no, uint8_t sda, uint8_t scl, uint8_t addr) {
   return true;  
 }  
   
-static void eng_poll(void) {  
-  if (!oled_ok) return;  
-  oled_build_status();                    // строка 0 — всегда актуальная  
-  if (!oled_dirty_pages) return;  
+static void eng_poll(void) {
+  if (!oled_ok) return;
 
-  // Блокируем I2C дисплея ТОЛЬКО если передача реально идёт через Si5351 (на I2C)
+  if (enc_ui_owns_oled()) {
+    if (enc_ui_is_menu_open()) {
+      s_big_active = false;
+      char mlines[4][22];
+      enc_ui_render_menu(mlines);
+      for (uint8_t r = 0; r < OLED_ROWS; r++) {
+        oled_write_row(r, mlines[r]);
+      }
+      if (memcmp(oled_lines[0], oled_status_prev, OLED_COLS) != 0) {
+        memcpy(oled_status_prev, oled_lines[0], OLED_COLS);
+        oled_dirty_pages |= 0x01u;
+      }
+      if (memcmp(oled_lines[1], oled_status1_prev, OLED_COLS) != 0) {
+        memcpy(oled_status1_prev, oled_lines[1], OLED_COLS);
+        oled_dirty_pages |= 0x02u;
+      }
+      oled_dirty_pages |= 0x0Cu;
+    } else {
+      char l0[32];
+      char b8[10];
+      int8_t ul = -1;
+      enc_ui_render_cw_vfo(l0, sizeof(l0), b8, &ul);
+      oled_write_row(0, l0);
+      if (memcmp(oled_lines[0], oled_status_prev, OLED_COLS) != 0) {
+        memcpy(oled_status_prev, oled_lines[0], OLED_COLS);
+        oled_dirty_pages |= 0x01u;
+      }
+      if (!s_big_active || strncmp(b8, s_big8_prev, 8) != 0 || ul != s_ul_prev) {
+        s_big_active = true;
+        memcpy(s_big8_prev, b8, 8);
+        s_ul_prev = ul;
+        oled_dirty_pages |= 0x0Eu;
+      }
+    }
+  } else {
+    if (s_big_active) {
+      s_big_active = false;
+      memset(oled_status1_prev, 0xFF, sizeof(oled_status1_prev));
+      oled_dirty_pages |= 0x0Eu;
+    }
+    oled_build_status();
+  }
+
+  if (!oled_dirty_pages) return;
   if (rt.is_transmitting && rt.active_backend == VFO_BACKEND_SI5351) return;
 
-  // Во время активной передачи (ST_TX_ACTIVE):
-  // - в CW выводим посимвольно в паузах ключа (!vfo_is_keyed());
-  // - в RTTY (<= 75 бод) выводим посимвольно во время длинного стоп-бита (33 мс);
-  // - в остальных непрерывных цифровых модах ждём конца передачи (символы копятся в RAM).
   if (rt.state == ST_TX_ACTIVE) {
     bool cw_win   = (pdds_cw_mode && !vfo_is_keyed());
     bool rtty_win = rtty_display_window_ok();
     bool slot_win = (oled_slot_until_us != 0 && time_us_64() < oled_slot_until_us);
     if (!cw_win && !rtty_win && !slot_win) return;
-    oled_slot_until_us = 0; // 1 страница на слот, чтобы не вылезти за границу символа
+    oled_slot_until_us = 0;
   }
-  // Перепривязываем шину только если контроллер Wire/Wire1 делится с RTC или Si5351 на других пинах
+
   if ((device_DS[0] == 1 && device_DS[1] == s_wire_no && (device_DS[2] != s_sda || device_DS[3] != s_scl)) ||
       (device_SI[0] == 1 && device_SI[1] == s_wire_no && (device_SI[2] != s_sda || device_SI[3] != s_scl))) {
     oled_bus_restart();
   }
 
-  // За один тик loop() обновляем 1 грязную страницу (~3.5 мс) — без джиттера для CW!
   for (uint8_t page = 0; page < OLED_ROWS; page++) {
     if (oled_dirty_pages & (1u << page)) {
       oled_dirty_pages &= ~(1u << page);
-      oled_render_page(page);
+      if (s_big_active && page >= 1) {
+        oled_render_big_page(page, s_big8_prev, s_ul_prev);
+      } else {
+        oled_render_page(page);
+      }
       break;
     }
   }
-}  
+}
+
   
 static void eng_putc(char c) {  
   if (!oled_ok) return;  
@@ -495,3 +571,4 @@ static const DispEngine s_oled_engine = {
 };  
   
 const DispEngine* disp_engine_oled(void) { return &s_oled_engine; }
+
