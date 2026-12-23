@@ -192,7 +192,7 @@ void gui_cmd_gtx(char* arg) {
     else if (!strcmp(mode_s, "AX25"))  mode = MODE_AX25;  
     else if (!strcmp(mode_s, "OLIVIA"))   mode = MODE_OLIVIA;
     else if (!strcmp(mode_s, "CONTESTIA"))mode = MODE_CONTESTIA;
-    else if (!strcmp(mode_s, "MFSK16"))   mode = MODE_MFSK16;
+    else if (!strcmp(mode_s, "MFSK") || !strcmp(mode_s, "MFSK16")) mode = MODE_MFSK16;
     else if (!strcmp(mode_s, "THOR"))     mode = MODE_THOR;
     else if (!strcmp(mode_s, "DOMINOEX")) mode = MODE_DOMINOEX;
     else if (!strcmp(mode_s, "FSQ"))      mode = MODE_FSQ;

@@ -34,16 +34,16 @@ LOG_FILE      = "beacon_panel_log.jsonl"   # TODO: JSONL-лог сессии (п
 MODES = [
     "CW", "RTTY",
     "AX25", "CONTESTIA", "DOMINOEX", "FSQ", "HELL",
-    "IFKP", "JTTY", "MFSK16", "OLIVIA", "THOR", "WHELL",
+    "IFKP", "JTTY", "MFSK", "OLIVIA", "THOR", "WHELL",
     "RSID",
 ]
 PARAM_HINT = {
     "CW": "WPM", "RTTY": "бод", "RSID": "код",
     "FSQ": "Скорость", "IFKP": "Скорость",
-    "THOR": "Подмода", "DOMINOEX": "Подмода",
+    "THOR": "Подмода", "DOMINOEX": "Подмода", "MFSK": "Подмода",
     "OLIVIA": "Тон/Полоса", "CONTESTIA": "Тон/Полоса",
     "JTTY": "", "HELL": "", "WHELL": "",
-    "AX25": "", "MFSK16": "",
+    "AX25": "",
 }
 CW_WPM_PRESETS = ("12", "15", "18", "20", "25", "30", "35", "40")
 
@@ -64,6 +64,11 @@ SUBMODE_MAP = {
         "EX 4": (4, 84), "EX 5": (5, 85), "EX 8": (8, 86),
         "EX 11": (11, 87), "EX 16": (16, 88), "EX 22": (22, 90),
     },
+    "MFSK": {
+        "MFSK-4": (4, 0), "MFSK-8": (8, 60), "MFSK-11": (11, 148),
+        "MFSK-16": (16, 57), "MFSK-22": (22, 152), "MFSK-31": (31, 687),
+        "MFSK-32": (32, 147), "MFSK-64": (64, 620), "MFSK-128": (128, 625),
+    },
     "OLIVIA": {
         "4/125": (40125, 203), "4/250": (40250, 75),
         "8/250": (80250, 69), "8/500": (80500, 72),
@@ -77,7 +82,8 @@ SUBMODE_MAP = {
 }
 SUBMODE_DEFAULTS = {
     "FSQ": "FSQ-4.5", "IFKP": "IFKP 1.0", "THOR": "THOR 11",
-    "DOMINOEX": "EX 8", "OLIVIA": "8/250", "CONTESTIA": "8/250",
+    "DOMINOEX": "EX 8", "MFSK": "MFSK-16",
+    "OLIVIA": "8/250", "CONTESTIA": "8/250",
 }
 
 RSID_NAMES = {
@@ -87,16 +93,18 @@ RSID_NAMES = {
     "72": "OLIVIA 8/500", "70": "OLIVIA 16/500", "73": "OLIVIA 16/1000", "71": "OLIVIA 32/1000",
     "204": "CONTESTIA 4/125", "55": "CONTESTIA 4/250", "49": "CONTESTIA 8/250",
     "52": "CONTESTIA 8/500", "50": "CONTESTIA 16/500", "53": "CONTESTIA 16/1000", "51": "CONTESTIA 32/1000",
-    "60": "MFSK8", "57": "MFSK16", "147": "MFSK32",
+    "60": "MFSK8", "148": "MFSK11", "57": "MFSK16", "152": "MFSK22",
+    "687": "MFSK31", "147": "MFSK32", "620": "MFSK64", "625": "MFSK128",
     "136": "THOR 4", "139": "THOR 5", "137": "THOR 8", "143": "THOR 11", "138": "THOR 16", "145": "THOR 22",
     "84": "DOMINOEX 4", "85": "DOMINOEX 5", "86": "DOMINOEX 8", "87": "DOMINOEX 11", "88": "DOMINOEX 16", "90": "DOMINOEX 22",
     "1171": "IFKP",
 }
+
 RSID_PRESETS = tuple(RSID_NAMES.keys())
 
 MODE_TO_RSID = {
     "CW": 26, "RTTY": 39, "HELL": 104,
-    "OLIVIA": 69, "CONTESTIA": 49, "MFSK16": 57,
+    "OLIVIA": 69, "CONTESTIA": 49, "MFSK": 57,
     "THOR": 143, "DOMINOEX": 86,
     "IFKP": 1171,
 }
@@ -527,11 +535,17 @@ class BeaconPanel(tk.Tk):
         return 0
 
     def _on_param(self, _=None):    
-        """Показать расшифровку RSID (для моды RSID и при выборе скорости RTTY)."""    
+        """Показать расшифровку RSID (для моды RSID и при выборе скорости RTTY/подмоды)."""    
         mode = self.mode_var.get()
         if mode == "RSID":    
             code = self.param_var.get().strip()    
             self.param_tip_lbl.config(text=RSID_NAMES.get(code, ""))    
+        elif mode in SUBMODE_MAP:
+            sub_entry = SUBMODE_MAP[mode].get(self.param_var.get().strip())
+            rc = sub_entry[1] if sub_entry else 0
+            self.use_rsid_chk.config(state="normal" if rc > 0 else "disabled")
+            if rc == 0:
+                self.use_rsid_var.set(False)
         elif mode == "RTTY":
             rc = self._rtty_rsid_code()
             raw = self.param_var.get().strip().replace(",", ".")
@@ -582,6 +596,7 @@ class BeaconPanel(tk.Tk):
             self.param_var.set(SUBMODE_DEFAULTS[mode])
             self.param_tip_lbl.config(text="выбор подрежима (скорость / полоса)")
             self.param_tip_lbl.grid(row=1, column=2, columnspan=6, sticky="w", pady=(2, 4))
+            self._on_param()
         elif hint:                
             self.rtty_shift_lbl.grid_remove()  
             self.rtty_shift_ent.grid_remove()            
@@ -982,7 +997,7 @@ class ScheduleEditor(tk.Toplevel):
 
     SCHED_MODES = [
         "CW", "RTTY", "JTTY", "HELL", "WHELL", "AX25",
-        "OLIVIA", "CONTESTIA", "MFSK16", "THOR", "DOMINOEX", "FSQ", "IFKP", "OFF",
+        "OLIVIA", "CONTESTIA", "MFSK", "THOR", "DOMINOEX", "FSQ", "IFKP", "OFF",
     ]
     MACROS = [
         "{CALL}", "{LOC}", "{FREQ}", "{MODE}", "{WPM}",
@@ -1352,7 +1367,7 @@ class ScheduleEditor(tk.Toplevel):
                     continue
                 m_raw = parts[0].upper()
                 active = (m_raw != "OFF")
-                mode = "CW" if not active else m_raw
+                mode = "CW" if not active else ("MFSK" if m_raw == "MFSK16" else m_raw)
                 is_nxt = parts[1].upper() in ("NEXT", "CHAIN")
                 self.tasks.append({
                     "active": active,

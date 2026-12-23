@@ -86,7 +86,7 @@ const char* tx_seq_mode_name(void) {
   // ModeDesc не хранит имя — таблица по ModeId (порядок = enum в mode_iface.h)    
   static const char* kNames[MODE_COUNT] = {    
     "JTTY", "RTTY", "RSID", "CW", "SEQ", "HELL", "WHELL", "AX25",
-    "OLIVIA", "CONTESTIA", "MFSK16", "THOR", "THOR8",
+    "OLIVIA", "CONTESTIA", "MFSK", "THOR", "THOR8",
     "DOMINOEX", "FSQ", "IFKP"
   };
   return (s_text_mode < MODE_COUNT) ? kNames[s_text_mode] : "?";    

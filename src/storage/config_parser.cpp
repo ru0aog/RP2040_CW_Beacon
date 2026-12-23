@@ -329,7 +329,7 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     else if (f[0].equalsIgnoreCase("AX25"))  it->mode = MODE_AX25;
     else if (f[0].equalsIgnoreCase("OLIVIA"))   it->mode = MODE_OLIVIA;
     else if (f[0].equalsIgnoreCase("CONTESTIA"))it->mode = MODE_CONTESTIA;
-    else if (f[0].equalsIgnoreCase("MFSK16"))   it->mode = MODE_MFSK16;
+    else if (f[0].equalsIgnoreCase("MFSK") || f[0].equalsIgnoreCase("MFSK16")) it->mode = MODE_MFSK16;
     else if (f[0].equalsIgnoreCase("THOR"))     it->mode = MODE_THOR;
     else if (f[0].equalsIgnoreCase("DOMINOEX")) it->mode = MODE_DOMINOEX;
     else if (f[0].equalsIgnoreCase("FSQ"))      it->mode = MODE_FSQ;
