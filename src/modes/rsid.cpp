@@ -21,7 +21,7 @@
 extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);
 
 #define RSID_NTONES       16
-#define RSID_STEP_MILLIHZ 10766ULL
+#define RSID_STEP_MILLIHZ 10767ULL
 #define RSID_SYMBOL_US    92880UL
 #define RSID_NSYMS        15
 #define RSID_TONE_MUTE    0xFF      // маркер паузы (тишина)

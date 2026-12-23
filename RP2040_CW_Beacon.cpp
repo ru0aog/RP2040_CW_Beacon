@@ -284,8 +284,9 @@ static void st_tx_prepare() {
   // Источник текста: g_tx_text (RTTYTX/CWTX) или шаблон [MSG] из TX.TXT.  
   // Макросы раскрываются в обоих случаях — единая точка tx_tpl_expand.  
   char msg[1024];  
+  msg[0] = 0;
   static char task_tpl[512];
-  {  
+  if (mode_id != MODE_RSID) {  
     const char* tpl = nullptr;
     if (g_tx_text[0]) {
       tpl = g_tx_text;
@@ -332,7 +333,7 @@ static void st_tx_prepare() {
                  sub);
   
   bool load_ok;    
-  if (tx_seq_present(msg)) {    
+  if (mode_id != MODE_RSID && tx_seq_present(msg)) {
     // Секвенсор этапа 2: в тексте есть {RSID}/{CAR=s}/{PAUSE=s}/{REP=n}.    
     // Мода текстовых сегментов = мода задачи (mode_id), param свободен.    
     s_mode = mode_seq();    
