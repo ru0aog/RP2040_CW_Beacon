@@ -443,6 +443,7 @@ static bool seg_begin(uint8_t i) {
   
     case SEG_RSID: {    
       const Mode* m = mode_rsid();    
+      rsid_set_freq(s_freq_hz);
       if (!rsid_load_code(sg->arg)) return false;  
       const ModeDesc* d = m->desc();    
       // allow_snap=false: RSID-маркер обязан остаться на расчётной частоте —  

@@ -27,7 +27,11 @@
 
 const Mode* mode_rsid(void);
 
+// Задать рабочую частоту для второго бёрста RSID_LIST2 (в Гц)
+void rsid_set_freq(uint32_t freq_hz);
+
 // Загрузка кода RSID (до start()). false — код вне диапазона.
 // reverse = false: обычный порядок тонов 0..15 (для USB)
 // reverse = true:  инверсия тонов 15..0 (для LSB, как в fldigi cRsId::send)
 bool rsid_load_code(uint16_t code, bool reverse = false);
+

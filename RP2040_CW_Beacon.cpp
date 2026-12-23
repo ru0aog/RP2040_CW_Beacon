@@ -345,9 +345,10 @@ static void st_tx_prepare() {
                           g_rtty_invert || rtty_is_inverted()); break;
       // Код RSID: из задачи (t->param) или из RSIDTX <код> (g_rsid_code)  
       case MODE_RSID:
-        load_ok = rsid_load_code(
-            manual ? g_rsid_code : (t->active ? t->param : g_rsid_code));
-        break;
+          rsid_set_freq(freq_hz);   // ← добавить: парковка/второй бёрст на частоте задачи
+          load_ok = rsid_load_code(
+              manual ? g_rsid_code : (t->active ? t->param : g_rsid_code));
+          break;
       case MODE_HELL: load_ok = hell_load_message(msg); break;
       case MODE_WHELL: load_ok = whell_load_message(msg); break;
       case MODE_AX25: load_ok = ax25_load_message(msg); break;

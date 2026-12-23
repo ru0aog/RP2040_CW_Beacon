@@ -1,7 +1,11 @@
 // ============================================================================
-// src/modes/rsid.cpp — RSID-маркер: 16 тонов, шаг 11025/1024 Гц, 15 символов по 1024/11025 с
-// Код мода → 3 ниббла (12 бит) + 12 паритетных (RS(15,3) over GF(16)).
-// Частота задачи = центр спектра RSID; тоны 0..15 вверх от base_offset.
+// src/modes/rsid.cpp — RSID-маркер: 16 тонов + парковочный тон на паузе
+// Шаг 11025/1024 Гц, символ 1024/11025 с. Код мода → 3 ниббла (12 бит)
+// + 12 паритетных (RS(15,3) over GF(16)).
+//
+// Сетка расширена до 33 тонов, чтобы на паузе между ESCAPE и вторым бёрстом
+// уводить несущую на тон 0 (парковка, вне полосы декодера RSID), НЕ снимая
+// ключ. Тоны RSID — индексы 17..32 (сдвиг +17). Тон 0 = freq_hz - 258.388 Гц.
 // ============================================================================
 
 #include <string.h>
@@ -12,18 +16,20 @@
 #include "../diagnostics.h"
 #include "../beacon_state.h"
 #include "../ui/gui_status.h"
+#include "../storage/config_parser.h"
 
 extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);
 
 #define RSID_NTONES       16
-#define RSID_STEP_MILLIHZ 10766ULL   // 11025 / 1024 = 10.7666 Гц (fldigi)
-#define RSID_SYMBOL_US    92880UL    // 1024 / 11025 = 92.8798 мс
+#define RSID_STEP_MILLIHZ 10766ULL
+#define RSID_SYMBOL_US    92880UL
 #define RSID_NSYMS        15
+#define RSID_TONE_MUTE    0xFF      // маркер паузы (тишина)
+#define RSID_BASE_OFFSET_MHZ (-75366LL)
 
 // ----------------------------------------------------------------------------
 #define RSID_ESCAPE_CODE  6          // ESCAPE-бёрст для второго набора (RSID2)
 #define RSID_GAP_SYMS     10         // Пауза между ESCAPE и вторым бёрстом (fldigi: 10 символов)
-#define RSID_TONE_MUTE    0xFF       // Маркер паузы (выключение тона между бёрстами)
 #define RSID_MAX_SYMS     (2 * RSID_NSYMS + RSID_GAP_SYMS) // 40 слотов
 
 static uint8_t  s_tones[RSID_MAX_SYMS];
@@ -31,8 +37,11 @@ static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
-static uint16_t s_applied = 0xFFFF;
-static bool     s_muted   = false;  // Переменная состояния паузы
+static uint16_t s_applied      = 0xFFFF;
+static bool     s_muted        = false;
+static uint32_t s_rsid_freq_hz = 0;
+
+void rsid_set_freq(uint32_t freq_hz) { s_rsid_freq_hz = freq_hz; }
 
 // ----------------------------------------------------------------------------
 // Кодирование по fldigi rsid.cxx Encode(): RS(15,3) над GF(16).
@@ -89,7 +98,7 @@ static const ModeDesc s_desc = {
   .symbol_us       = RSID_SYMBOL_US,
   .narrowband      = false,     // узкая частота не даёт точности тона
   .max_msg_len     = 0,
-  .base_offset_mHz = -75366,   // -7 × 10766.6
+  .base_offset_mHz = RSID_BASE_OFFSET_MHZ,
 };
 
 static const ModeDesc* rsid_desc(void) { return &s_desc; }
@@ -98,7 +107,6 @@ static void rsid_start(uint64_t t0_us) {
   s_t0       = t0_us;
   s_pos      = 0;
   s_applied  = 0xFFFF;
-  s_muted    = false;   // Сброс флага паузы
   s_finished = (s_total == 0);
 }
 
@@ -123,24 +131,37 @@ static bool rsid_service(void) {
   if (vfo_active_backend() == VFO_BACKEND_SI5351)
     vfo_si5351_set_deadline(t_slot + RSID_SYMBOL_US);
 
-  // Однократное переключение vfo_key() на границах паузы
-    if (s_tones[slot] == RSID_TONE_MUTE) {
+  if (s_tones[slot] == RSID_TONE_MUTE) {
     if (!s_muted) {
       vfo_key(false);
       s_muted = true;
     }
-  } else {
-    if (s_muted) {
-      if (!vfo_key(true)) {
-        diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
-        return false;
-      }
-      s_muted = false;
+    // Активное ожидание ровно 10 символов паузы — как mfsk_wait_symbol()
+    // в thor_modem.cpp. Не отдаём управление loop(), чтобы тайминг не «плыл».
+    const uint64_t pause_end = s_t0 +
+        (uint64_t)(slot + RSID_GAP_SYMS) * RSID_SYMBOL_US;
+    while (time_us_64() < pause_end) {
+      watchdog_update();
+      delayMicroseconds(20);
     }
-    if (!vfo_tone(s_tones[slot])) {
+    // Пауза закончилась; следующий вызов rsid_service() начнёт второй бёрст.
+    s_applied = slot + RSID_GAP_SYMS - 1;
+    s_pos = slot + RSID_GAP_SYMS;
+    return true;
+  }
+
+  if (s_muted) {
+    if (!vfo_key(true)) {
       diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
       return false;
     }
+    busy_wait_us(10);   // дать Core 1 применить тон до выдачи символа
+    s_muted = false;
+  }
+
+  if (!vfo_tone(s_tones[slot])) {
+    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+    return false;
   }
 
   gui_status_set_char(0, slot, s_total);
@@ -183,10 +204,8 @@ bool rsid_load_code(uint16_t code, bool reverse) {
   }
 
   if (reverse) {
-    for (uint16_t i = 0; i < s_total; i++) {
-      if (s_tones[i] != RSID_TONE_MUTE)
-        s_tones[i] = (RSID_NTONES - 1) - s_tones[i];
-    }
+    for (uint16_t i = 0; i < s_total; i++)
+      s_tones[i] = (RSID_NTONES - 1) - s_tones[i];
   }
 
   for (uint16_t i = 0; i < s_total; i++)
@@ -201,3 +220,4 @@ static const Mode s_rsid = {
 };
 
 const Mode* mode_rsid(void) { return &s_rsid; }
+
