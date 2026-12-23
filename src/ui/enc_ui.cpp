@@ -66,7 +66,7 @@ enum UiScreen : uint8_t {
 static UiScreen s_screen      = UI_NORMAL;
 static bool     s_locked      = false;
 static bool     s_cursor_mode = false;
-static uint8_t  s_digit_idx   = 4;
+static uint8_t  s_digit_idx   = 5; // индекс 5 = разряд 1 кГц (0=100МГц .. 7=10Гц)
 static uint8_t  s_menu_idx    = 0;
 
 // Редактируемая задача TX.TXT
@@ -226,18 +226,19 @@ static void flush_autosave_to_flash(void) {
 // ----------------------------------------------------------------------------
 // Поразрядная математика частоты (8 знаков: 10 МГц .. 1 Гц)
 // ----------------------------------------------------------------------------
+// 8 значащих разрядов: от 256 МГц до 10 Гц (единицы Гц не отображаются)
 static const uint32_t kPow10[8] = {
-  10000000UL, 1000000UL, 100000UL, 10000UL, 1000UL, 100UL, 10UL, 1UL
+  100000000UL, 10000000UL, 1000000UL, 100000UL, 10000UL, 1000UL, 100UL, 10UL
 };
 
 static uint32_t calc_step_freq(uint32_t cur, int32_t steps, uint8_t d_idx) {
   uint32_t step = kPow10[d_idx];
-  uint32_t base = (cur / step) * step;
-  int64_t nf = (int64_t)base + (int64_t)steps * (int64_t)step;
+  int64_t nf = (int64_t)cur + (int64_t)steps * (int64_t)step;
   if (nf < 8000LL)      nf = 8000LL;
   if (nf > 256000000LL) nf = 256000000LL;
   return (uint32_t)nf;
 }
+
 // ============================================================================
 // src/ui/enc_ui.cpp — Часть 2 из 2: Меню CW + Меню Маяка (TX.TXT, RTC, рендер)
 // ============================================================================
@@ -615,8 +616,9 @@ bool enc_ui_is_big_freq(void) {
 
 void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underline_col) {
   uint32_t f = (s_screen == UI_BCN_TASK_FREQ) ? scheduler_tasks()[s_task_idx].freq_hz : keyer_get_freq_hz();
-  if (f > 99999999UL) f = 99999999UL;
-  snprintf(big8, 9, "%8lu", (unsigned long)f);
+  if (f > 256000000UL) f = 256000000UL;
+  // Делим на 10 (отбрасываем единицы Гц) — получаем 8 разрядов: MMM kkk hh
+  snprintf(big8, 9, "%8lu", (unsigned long)(f / 10UL));
   if (s_screen == UI_BCN_TASK_FREQ) {
     snprintf(line0, len0, "TASK_%02u FREQ %s", (unsigned)s_task_idx, s_locked ? "[LOCK]" : "(Hz)");
   } else {

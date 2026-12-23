@@ -291,8 +291,10 @@ static void oled_render_page(uint8_t page) {
   oled_data(buf, OLED_W);  
 }  
 
-// Вспомогательный рендер одной страницы (1..3) крупных цифр 16x24
+// Вспомогательный рендер одной страницы (1..3) крупных цифр 16x24:
+// 8 разрядов (100МГц..10Гц) с шагом 15 px и двумя полупробелами по 4 px (8*15 + 2*4 = 128 px)
 static void oled_render_big_page(uint8_t page, const char* big8, int8_t ul_col) {
+  static const uint8_t kDigitX[8] = { 0, 15, 30, 49, 64, 79, 98, 113 };
   oled_cmd(0x20); oled_cmd(0x02);
   oled_cmd(0xB0 + page);
   oled_cmd(0x00);
@@ -300,21 +302,23 @@ static void oled_render_big_page(uint8_t page, const char* big8, int8_t ul_col) 
   uint8_t buf[OLED_W];
   memset(buf, 0x00, sizeof(buf));
   for (uint8_t i = 0; i < 8; i++) {
+    uint8_t x0 = kDigitX[i];
     char c = big8[i];
     if (c >= '0' && c <= '9') {
       uint8_t d = (uint8_t)(c - '0');
-      for (uint8_t col = 0; col < 16; col++) {
-        buf[i * 16 + col] = kBigDigits16x24[d][col][page - 1];
+      for (uint8_t col = 0; col < 15; col++) {
+        buf[x0 + col] = kBigDigits16x24[d][col][page - 1];
       }
     }
     if (page == 3 && (int8_t)i == ul_col) {
-      for (uint8_t col = 2; col < 14; col++) {
-        buf[i * 16 + col] |= 0x80u;
+      for (uint8_t col = 1; col < 13; col++) {
+        buf[x0 + col] |= 0x80u;
       }
     }
   }
   oled_data(buf, OLED_W);
 }
+
   
 // ---------------------------------------------------------------------------  
 // UTF-8 -> кодировка буфера (кириллица = 0x80+index), запись в строку row  
