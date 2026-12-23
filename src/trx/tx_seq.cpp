@@ -435,10 +435,10 @@ static bool seg_begin(uint8_t i) {
       const Mode* m = mode_rsid();    
       if (!rsid_load_code(sg->arg)) return false;  
       const ModeDesc* d = m->desc();    
+      // allow_snap=false: RSID-маркер обязан остаться на расчётной частоте —  
+      // snap утащил бы его на чистый узел, и декодер промахнётся.  
       if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + d->base_offset_mHz,    
                             d->step_mHz, d->ntones, false)) return false;    
-      vfo_set_narrowband(d->narrowband);
-      vfo_key(true);
       s_sub = m;    
       s_sub->start(time_us_64());    
       led_tx(true);                    // RSID-маркер — несущая есть  

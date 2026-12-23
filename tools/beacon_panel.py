@@ -978,7 +978,7 @@ class BeaconPanel(tk.Tk):
 
 
 class ScheduleEditor(tk.Toplevel):
-    """Интерактивный редактор расписания TX.TXT (чтение/запись по USB CDC + файл)."""
+    """Интерактивный редактор расписания TX.TXT (цепочки NEXT + свой текст |)."""
 
     SCHED_MODES = [
         "CW", "RTTY", "JTTY", "HELL", "WHELL", "AX25",
@@ -993,10 +993,10 @@ class ScheduleEditor(tk.Toplevel):
         super().__init__(master)
         self.panel = master
         self.title("Редактор расписания маяка (TX.TXT)")
-        self.geometry("820x580")
-        self.minsize(760, 500)
+        self.geometry("940x630")
+        self.minsize(840, 540)
 
-        self.tasks = []  # список dict: active, mode, days, start, end, interval, freq, param, baud, shift
+        self.tasks = []
         self._build_ui()
 
     def _build_ui(self):
@@ -1010,7 +1010,7 @@ class ScheduleEditor(tk.Toplevel):
         ttk.Button(top, text="💾 Сохранить в файл...", command=self._save_file).pack(side="left", padx=4)
 
         # Общие параметры маяка ([CALL], [QTH], [MSG])
-        hdr = ttk.LabelFrame(self, text="Общие параметры (TX.TXT)")
+        hdr = ttk.LabelFrame(self, text="Общие параметры по умолчанию (TX.TXT)")
         hdr.pack(fill="x", padx=8, pady=4)
 
         ttk.Label(hdr, text="Позывной [CALL]:").grid(row=0, column=0, sticky="w", padx=4, pady=3)
@@ -1021,7 +1021,7 @@ class ScheduleEditor(tk.Toplevel):
         self.qth_var = tk.StringVar(value="NO66AA")
         ttk.Entry(hdr, textvariable=self.qth_var, width=10).grid(row=0, column=3, sticky="w", padx=4, pady=3)
 
-        ttk.Label(hdr, text="Сообщение [MSG]:").grid(row=1, column=0, sticky="w", padx=4, pady=3)
+        ttk.Label(hdr, text="Общий текст [MSG]:").grid(row=1, column=0, sticky="w", padx=4, pady=3)
         self.msg_var = tk.StringVar(value="VVV DE {CALL}/B {LOC} {TEMP}")
         self.msg_ent = ttk.Entry(hdr, textvariable=self.msg_var)
         self.msg_ent.grid(row=1, column=1, columnspan=5, sticky="we", padx=4, pady=3)
@@ -1032,22 +1032,23 @@ class ScheduleEditor(tk.Toplevel):
         mfr.grid(row=2, column=1, columnspan=5, sticky="w", padx=4, pady=(0, 4))
         for m in self.MACROS:
             ttk.Button(mfr, text=m, width=len(m) + 1,
-                       command=lambda tok=m: self._insert_macro(tok)).pack(side="left", padx=1)
+                       command=lambda tok=m: self._insert_macro(self.msg_ent, tok)).pack(side="left", padx=1)
 
         # Таблица задач [TASK_00..31]
-        tfr = ttk.LabelFrame(self, text="Задачи расписания (до 32 слотов)")
+        tfr = ttk.LabelFrame(self, text="Задачи расписания и цепочки (до 32 слотов)")
         tfr.pack(fill="both", expand=True, padx=8, pady=4)
 
-        cols = ("idx", "en", "mode", "freq", "param", "days", "win", "ivl")
+        cols = ("idx", "en", "trig", "mode", "freq", "param", "win", "ivl", "msg")
         self.tree = ttk.Treeview(tfr, columns=cols, show="headings", height=9, selectmode="browse")
         headers = [
-            ("idx", "№", 36), ("en", "Вкл", 44), ("mode", "Мода", 90),
-            ("freq", "Частота, Гц", 105), ("param", "Парам / Бод / Сдвиг", 145),
-            ("days", "Дни", 80), ("win", "Окно (UTC)", 95), ("ivl", "Интервал", 80),
+            ("idx", "№", 34), ("en", "Вкл", 40), ("trig", "Запуск / Дни", 105),
+            ("mode", "Мода", 85), ("freq", "Частота, Гц", 95),
+            ("param", "Парам / Бод", 125), ("win", "Окно", 85),
+            ("ivl", "Интерв/Пауза", 85), ("msg", "Текст задачи (пусто = [MSG])", 220),
         ]
         for cid, title, w in headers:
             self.tree.heading(cid, text=title)
-            self.tree.column(cid, width=w, anchor="center" if cid in ("idx", "en", "days", "win", "ivl") else "w")
+            self.tree.column(cid, width=w, anchor="center" if cid in ("idx", "en", "win", "ivl") else "w")
         self.tree.pack(side="left", fill="both", expand=True, padx=(4, 0), pady=4)
         self.tree.bind("<<TreeviewSelect>>", self._on_select_row)
 
@@ -1058,7 +1059,8 @@ class ScheduleEditor(tk.Toplevel):
         # Кнопки управления списком задач
         bfr = ttk.Frame(self)
         bfr.pack(fill="x", padx=8, pady=2)
-        ttk.Button(bfr, text="+ Добавить", command=self._add_task).pack(side="left", padx=2)
+        ttk.Button(bfr, text="+ Добавить задачу", command=lambda: self._add_task(False)).pack(side="left", padx=2)
+        ttk.Button(bfr, text="+ Добавить шаг цепочки (NEXT)", command=lambda: self._add_task(True)).pack(side="left", padx=2)
         ttk.Button(bfr, text="Дублировать", command=self._dup_task).pack(side="left", padx=2)
         ttk.Button(bfr, text="▲ Вверх", command=lambda: self._move_task(-1)).pack(side="left", padx=2)
         ttk.Button(bfr, text="▼ Вниз", command=lambda: self._move_task(1)).pack(side="left", padx=2)
@@ -1071,53 +1073,89 @@ class ScheduleEditor(tk.Toplevel):
         self.t_en_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(efr, text="Активна", variable=self.t_en_var).grid(row=0, column=0, padx=4, pady=3, sticky="w")
 
-        ttk.Label(efr, text="Мода:").grid(row=0, column=1, padx=4, pady=3, sticky="e")
+        self.t_next_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(efr, text="Следом за пред. (NEXT)", variable=self.t_next_var,
+                        command=self._on_toggle_next).grid(row=0, column=1, columnspan=2, padx=4, pady=3, sticky="w")
+
+        ttk.Label(efr, text="Мода:").grid(row=0, column=3, padx=4, pady=3, sticky="e")
         self.t_mode_var = tk.StringVar(value="CW")
         self.t_mode_cb = ttk.Combobox(efr, textvariable=self.t_mode_var, values=self.SCHED_MODES, width=11, state="readonly")
-        self.t_mode_cb.grid(row=0, column=2, padx=4, pady=3, sticky="w")
+        self.t_mode_cb.grid(row=0, column=4, padx=4, pady=3, sticky="w")
         self.t_mode_cb.bind("<<ComboboxSelected>>", self._on_edit_mode)
 
-        ttk.Label(efr, text="Частота (Гц):").grid(row=0, column=3, padx=4, pady=3, sticky="e")
+        ttk.Label(efr, text="Частота (Гц):").grid(row=0, column=5, padx=4, pady=3, sticky="e")
         self.t_freq_var = tk.StringVar(value="14065000")
-        ttk.Entry(efr, textvariable=self.t_freq_var, width=12).grid(row=0, column=4, padx=4, pady=3, sticky="w")
+        ttk.Entry(efr, textvariable=self.t_freq_var, width=12).grid(row=0, column=6, padx=4, pady=3, sticky="w")
 
-        ttk.Label(efr, text="Парам/Подрежим:").grid(row=0, column=5, padx=4, pady=3, sticky="e")
+        ttk.Label(efr, text="Парам/Подрежим:").grid(row=0, column=7, padx=4, pady=3, sticky="e")
         self.t_param_var = tk.StringVar(value="20")
         self.t_param_cb = ttk.Combobox(efr, textvariable=self.t_param_var, width=13)
-        self.t_param_cb.grid(row=0, column=6, padx=4, pady=3, sticky="w")
+        self.t_param_cb.grid(row=0, column=8, padx=4, pady=3, sticky="w")
 
-        ttk.Label(efr, text="Дни (DAILY или 1..7):").grid(row=1, column=0, columnspan=2, padx=4, pady=3, sticky="e")
+        ttk.Label(efr, text="Дни (DAILY / 1..7):").grid(row=1, column=0, columnspan=2, padx=4, pady=3, sticky="e")
         self.t_days_var = tk.StringVar(value="DAILY")
-        ttk.Entry(efr, textvariable=self.t_days_var, width=11).grid(row=1, column=2, padx=4, pady=3, sticky="w")
+        self.t_days_ent = ttk.Entry(efr, textvariable=self.t_days_var, width=11)
+        self.t_days_ent.grid(row=1, column=2, padx=4, pady=3, sticky="w")
 
         ttk.Label(efr, text="Окно:").grid(row=1, column=3, padx=4, pady=3, sticky="e")
         wfr = ttk.Frame(efr)
         wfr.grid(row=1, column=4, padx=4, pady=3, sticky="w")
         self.t_start_var = tk.StringVar(value="00:00")
         self.t_end_var = tk.StringVar(value="23:59")
-        ttk.Entry(wfr, textvariable=self.t_start_var, width=6).pack(side="left")
+        self.t_start_ent = ttk.Entry(wfr, textvariable=self.t_start_var, width=6)
+        self.t_start_ent.pack(side="left")
         ttk.Label(wfr, text="-").pack(side="left", padx=2)
-        ttk.Entry(wfr, textvariable=self.t_end_var, width=6).pack(side="left")
+        self.t_end_ent = ttk.Entry(wfr, textvariable=self.t_end_var, width=6)
+        self.t_end_ent.pack(side="left")
 
-        ttk.Label(efr, text="Интервал (мин / Sсек):").grid(row=1, column=5, padx=4, pady=3, sticky="e")
+        self.t_ivl_lbl = ttk.Label(efr, text="Интервал (мин / Sсек):")
+        self.t_ivl_lbl.grid(row=1, column=5, padx=4, pady=3, sticky="e")
         self.t_ivl_var = tk.StringVar(value="S60")
         ttk.Entry(efr, textvariable=self.t_ivl_var, width=8).grid(row=1, column=6, padx=4, pady=3, sticky="w")
 
         # Доп. поля RTTY (бод и разнос)
-        ttk.Label(efr, text="RTTY бод / разнос:").grid(row=2, column=3, padx=4, pady=3, sticky="e")
+        ttk.Label(efr, text="RTTY бод / разнос:").grid(row=1, column=7, padx=4, pady=3, sticky="e")
         rfr = ttk.Frame(efr)
-        rfr.grid(row=2, column=4, columnspan=2, padx=4, pady=3, sticky="w")
+        rfr.grid(row=1, column=8, padx=4, pady=3, sticky="w")
         self.t_baud_var = tk.StringVar(value="45.45")
         self.t_shift_var = tk.StringVar(value="170")
-        ttk.Entry(rfr, textvariable=self.t_baud_var, width=7).pack(side="left")
+        ttk.Entry(rfr, textvariable=self.t_baud_var, width=6).pack(side="left")
         ttk.Label(rfr, text="/").pack(side="left", padx=2)
-        ttk.Entry(rfr, textvariable=self.t_shift_var, width=6).pack(side="left")
+        ttk.Entry(rfr, textvariable=self.t_shift_var, width=5).pack(side="left")
 
-        ttk.Button(efr, text="✔ Применить к строке", command=self._apply_row).grid(row=2, column=6, padx=4, pady=4, sticky="e")
+        # Индивидуальный текст задачи (после |)
+        ttk.Label(efr, text="Текст задачи (|):").grid(row=2, column=0, columnspan=2, padx=4, pady=3, sticky="e")
+        self.t_msg_var = tk.StringVar(value="")
+        self.t_msg_ent = ttk.Entry(efr, textvariable=self.t_msg_var)
+        self.t_msg_ent.grid(row=2, column=2, columnspan=6, padx=4, pady=3, sticky="we")
 
-    def _insert_macro(self, tok):
-        pos = self.msg_ent.index(tk.INSERT)
-        self.msg_ent.insert(pos, tok)
+        ttk.Button(efr, text="✔ Применить", command=self._apply_row).grid(row=2, column=8, padx=4, pady=4, sticky="e")
+
+        # Быстрая вставка макросов в текст выбранной задачи
+        tmfr = ttk.Frame(efr)
+        tmfr.grid(row=3, column=2, columnspan=7, sticky="w", padx=4, pady=(0, 4))
+        for m in self.MACROS:
+            ttk.Button(tmfr, text=m, width=len(m) + 1,
+                       command=lambda tok=m: self._insert_macro(self.t_msg_ent, tok)).pack(side="left", padx=1)
+
+        efr.columnconfigure(6, weight=1)
+
+    def _insert_macro(self, entry_w, tok):
+        pos = entry_w.index(tk.INSERT)
+        entry_w.insert(pos, tok)
+
+    def _on_toggle_next(self):
+        is_nxt = self.t_next_var.get()
+        st = "disabled" if is_nxt else "normal"
+        self.t_days_ent.config(state=st)
+        self.t_start_ent.config(state=st)
+        self.t_end_ent.config(state=st)
+        if is_nxt:
+            self.t_ivl_lbl.config(text="Пауза после пред. (Sсек):")
+            if not self.t_ivl_var.get().upper().startswith("S"):
+                self.t_ivl_var.set("S5")
+        else:
+            self.t_ivl_lbl.config(text="Интервал (мин / Sсек):")
 
     def _on_edit_mode(self, _=None):
         m = self.t_mode_var.get()
@@ -1161,15 +1199,18 @@ class ScheduleEditor(tk.Toplevel):
     def _refresh_tree(self, sel_idx=None):
         self.tree.delete(*self.tree.get_children())
         for i, t in enumerate(self.tasks):
+            trig_disp = f"↳ NEXT ({t['interval']})" if t.get("is_next") else t["days"]
+            win_disp = "-" if t.get("is_next") else f"{t['start']}-{t['end']}"
             self.tree.insert("", "end", iid=str(i), values=(
                 f"{i:02d}",
                 "ДА" if t["active"] else "нет",
+                trig_disp,
                 t["mode"],
                 t["freq"],
                 self._format_param_display(t),
-                t["days"],
-                f"{t['start']}-{t['end']}",
+                win_disp,
                 t["interval"],
+                t.get("msg") or "[общий MSG]",
             ))
         if sel_idx is not None and 0 <= sel_idx < len(self.tasks):
             self.tree.selection_set(str(sel_idx))
@@ -1182,6 +1223,7 @@ class ScheduleEditor(tk.Toplevel):
         idx = int(sel[0])
         t = self.tasks[idx]
         self.t_en_var.set(t["active"])
+        self.t_next_var.set(bool(t.get("is_next", False)))
         self.t_mode_var.set(t["mode"])
         self._on_edit_mode()
         self.t_freq_var.set(t["freq"])
@@ -1202,6 +1244,8 @@ class ScheduleEditor(tk.Toplevel):
         self.t_ivl_var.set(t["interval"])
         self.t_baud_var.set(t["baud"] or "45.45")
         self.t_shift_var.set(t["shift"] or "170")
+        self.t_msg_var.set(t.get("msg", ""))
+        self._on_toggle_next()
 
     def _apply_row(self):
         sel = self.tree.selection()
@@ -1212,28 +1256,43 @@ class ScheduleEditor(tk.Toplevel):
         if not freq.isdigit() or not (8000 <= int(freq) <= 256000000):
             self.panel._log("!! Редактор: частота должна быть от 8000 до 256000000 Гц", "sys")
             return
+        is_nxt = self.t_next_var.get()
+        if is_nxt and idx == 0:
+            self.panel._log("!! Редактор: первая задача (№00) не может иметь триггер NEXT", "sys")
+            is_nxt = False
+            self.t_next_var.set(False)
+            self._on_toggle_next()
         self.tasks[idx] = {
             "active": self.t_en_var.get(),
+            "is_next": is_nxt,
             "mode": self.t_mode_var.get(),
-            "days": self.t_days_var.get().strip() or "DAILY",
+            "days": "NEXT" if is_nxt else (self.t_days_var.get().strip() or "DAILY"),
             "start": self.t_start_var.get().strip() or "00:00",
             "end": self.t_end_var.get().strip() or "23:59",
-            "interval": self.t_ivl_var.get().strip() or "S60",
+            "interval": self.t_ivl_var.get().strip() or ("S5" if is_nxt else "S60"),
             "freq": freq,
             "param": self._extract_param_num(self.t_param_var.get()),
             "baud": self.t_baud_var.get().strip() or "45.45",
             "shift": self.t_shift_var.get().strip() or "170",
+            "msg": self.t_msg_var.get().strip(),
         }
         self._refresh_tree(idx)
 
-    def _add_task(self):
+    def _add_task(self, is_next=False):
         if len(self.tasks) >= 32:
             return
+        if is_next and len(self.tasks) == 0:
+            is_next = False
         self.tasks.append({
-            "active": True, "mode": "CW", "days": "DAILY",
-            "start": "00:00", "end": "23:59", "interval": "S60",
+            "active": True, "is_next": is_next,
+            "mode": "THOR" if is_next else "CW",
+            "days": "NEXT" if is_next else "DAILY",
+            "start": "00:00", "end": "23:59",
+            "interval": "S5" if is_next else "S60",
             "freq": self.panel.freq_var.get().strip() or "14065000",
-            "param": "20", "baud": "45.45", "shift": "170",
+            "param": "11" if is_next else "20",
+            "baud": "45.45", "shift": "170",
+            "msg": "",
         })
         self._refresh_tree(len(self.tasks) - 1)
 
@@ -1253,6 +1312,9 @@ class ScheduleEditor(tk.Toplevel):
         nxt = idx + delta
         if 0 <= nxt < len(self.tasks):
             self.tasks[idx], self.tasks[nxt] = self.tasks[nxt], self.tasks[idx]
+            if self.tasks[0].get("is_next"):
+                self.tasks[0]["is_next"] = False
+                self.tasks[0]["days"] = "DAILY"
             self._refresh_tree(nxt)
 
     def _del_task(self):
@@ -1261,6 +1323,9 @@ class ScheduleEditor(tk.Toplevel):
             return
         idx = int(sel[0])
         del self.tasks[idx]
+        if self.tasks and self.tasks[0].get("is_next"):
+            self.tasks[0]["is_next"] = False
+            self.tasks[0]["days"] = "DAILY"
         self._refresh_tree(min(idx, len(self.tasks) - 1))
 
     def load_raw_text(self, raw):
@@ -1277,44 +1342,56 @@ class ScheduleEditor(tk.Toplevel):
                 self.msg_var.set(s[6:].strip())
             elif re.match(r"^\[TASK_\d{2}\]=", s, re.I):
                 val = s.split("=", 1)[1].strip()
-                parts = [p.strip() for p in val.split(",")]
+                if "|" in val:
+                    head, custom_msg = val.split("|", 1)
+                    custom_msg = custom_msg.strip()
+                else:
+                    head, custom_msg = val, ""
+                parts = [p.strip() for p in head.split(",")]
                 if len(parts) < 6:
                     continue
                 m_raw = parts[0].upper()
                 active = (m_raw != "OFF")
                 mode = "CW" if not active else m_raw
+                is_nxt = parts[1].upper() in ("NEXT", "CHAIN")
                 self.tasks.append({
                     "active": active,
+                    "is_next": is_nxt,
                     "mode": mode if mode in self.SCHED_MODES else "CW",
-                    "days": parts[1] or "DAILY",
+                    "days": "NEXT" if is_nxt else (parts[1] or "DAILY"),
                     "start": parts[2] or "00:00",
                     "end": parts[3] or "23:59",
-                    "interval": parts[4] or "S60",
+                    "interval": parts[4] or ("S5" if is_nxt else "S60"),
                     "freq": parts[5] or "14065000",
                     "param": parts[6] if len(parts) > 6 else "0",
                     "baud": parts[7] if len(parts) > 7 else "45.45",
                     "shift": parts[8] if len(parts) > 8 else "170",
+                    "msg": custom_msg,
                 })
         self._refresh_tree(0 if self.tasks else None)
         self.panel._log(f"TX.TXT загружен: {len(self.tasks)} задач", "sys")
 
     def build_raw_text(self):
         lines = [
-            "; Расписание передач RP2040_CW_Beacon (сформировано панелью)",
+            "; Расписание передач RP2040_CW_Beacon (цепочки NEXT и индивидуальные тексты)",
             f"[CALL]={self.call_var.get().strip() or 'N0CALL'}",
             f"[QTH]={self.qth_var.get().strip() or 'XX00XX'}",
             f"[MSG]={self.msg_var.get().strip() or 'DE {CALL}/B {LOC}'}",
         ]
         for i, t in enumerate(self.tasks[:32]):
             mode_out = t["mode"] if t["active"] else "OFF"
+            days_out = "NEXT" if (t.get("is_next") and i > 0) else (t["days"] or "DAILY")
             row = [
-                mode_out, t["days"], t["start"], t["end"], t["interval"], t["freq"],
+                mode_out, days_out, t["start"], t["end"], t["interval"], t["freq"],
             ]
             if t["mode"] == "RTTY":
                 row.extend([t["param"] or "0", t["baud"] or "45.45", t["shift"] or "170"])
             elif t["param"] and t["param"] != "0":
                 row.append(t["param"])
-            lines.append(f"[TASK_{i:02d}]=" + ",".join(row))
+            line = f"[TASK_{i:02d}]=" + ",".join(row)
+            if t.get("msg"):
+                line += " | " + t["msg"]
+            lines.append(line)
         return "\r\n".join(lines) + "\r\n"
 
     def _read_from_beacon(self):
@@ -1332,15 +1409,22 @@ class ScheduleEditor(tk.Toplevel):
 
     def _open_file(self):
         from tkinter import filedialog
-        path = filedialog.askopenfilename(title="Открыть TX.TXT", filetypes=[("TXT", "*.txt"), ("Все файлы", "*.*")])
+        path = filedialog.askopenfilename(
+            title="Открыть TX.TXT",
+            filetypes=[("TXT", "*.txt"), ("Все файлы", "*.*")],
+        )
         if path:
             with open(path, "r", encoding="utf-8", errors="replace") as f:
                 self.load_raw_text(f.read())
 
     def _save_file(self):
         from tkinter import filedialog
-        path = filedialog.asksaveasfilename(title="Сохранить TX.TXT", defaultextension=".txt", initialfile="TX.TXT",
-                                            filetypes=[("TXT", "*.txt"), ("Все файлы", "*.*")])
+        path = filedialog.asksaveasfilename(
+            title="Сохранить TX.TXT",
+            defaultextension=".txt",
+            initialfile="TX.TXT",
+            filetypes=[("TXT", "*.txt"), ("Все файлы", "*.*")],
+        )
         if path:
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(self.build_raw_text())

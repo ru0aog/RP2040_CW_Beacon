@@ -135,7 +135,6 @@ static void st_log_flush() {
 static void st_config_update() {      
   // Применение новой конфигурации: парсинг + коммит Flash      
   cfg_defaults(&hw_cfg, &tx_cfg);   // ДО парсинга: удалённые теги = дефолт, не stale  
-  scheduler_init();                 // сброс активной цепочки NEXT при перезагрузке TX.TXT
   cfg_parse_set(fm_file_data(FM_SET), fm_file_size(FM_SET), &hw_cfg);    
   cfg_parse_tx(fm_file_data(FM_TX),  fm_file_size(FM_TX),  &tx_cfg);
   memcpy(scheduler_tasks(), tx_cfg.tasks, sizeof(tx_cfg.tasks));  
@@ -284,7 +283,7 @@ static void st_tx_prepare() {
   // Источник текста: g_tx_text (RTTYTX/CWTX) или шаблон [MSG] из TX.TXT.  
   // Макросы раскрываются в обоих случаях — единая точка tx_tpl_expand.  
   char msg[1024];  
-  char task_tpl[512];
+  static char task_tpl[512];
   {  
     const char* tpl = nullptr;
     if (g_tx_text[0]) {
@@ -298,6 +297,7 @@ static void st_tx_prepare() {
     } else {
       tpl = tx_cfg.msg_template.c_str();
     }
+
     if (!tpl[0]) tpl = "DE {CALL}/B {LOC}";   // страховка: пустой [MSG]  
 
     uint8_t wpm = (mode_id == MODE_CW) ? eff_wpm : 0;  
