@@ -368,6 +368,7 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
                             if ((dq8 & 0xFFu) && dq8 < 512) continue;
                             st = 0;
                         }
+
                         // MASH при dq8=512 (int=2, frac=0): отрицательная
                         // коррекция упрётся в клэмп div<512 в vfo_dds_poll
                         // и исказит последовательность делителей.
@@ -398,13 +399,20 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
                         // Предпочитаем высокий pll_out (до 750 МГц) для мелкого шага swing
                         uint64_t pll_pen = (pll_out < DDS_PLL_OUT_MAX)
                                            ? ((DDS_PLL_OUT_MAX - pll_out) >> 14) : 0ULL;
-  
+
+                                           
                         if (aerr_a > 20000 + FA_APPROX_BOUND) continue;  
                         uint64_t step_dist = (st < (0xFFFFFFFFu - st))  
                                              ? st : (0xFFFFFFFFu - st);  
-                        uint64_t score_a = aerr_a + (step_dist >> 14) + pll_pen;  
+                        // Минимизируем step_dist (на УКВ >50 МГц с 4x весом, чтобы
+                        // делитель стоял статично >99.5% тактов и не поднимал полку)
+                        uint64_t step_term = (f <= 50000000ULL)
+                                             ? (step_dist >> 14)
+                                             : (step_dist >> 12);
+                        uint64_t score_a = aerr_a + step_term + pll_pen;  
                         if (clean && st != 0) score_a += (1ULL << 32);  
                         else if (bad_frac)    score_a += (1ULL << 26);  
+
   
                         bool contender =  
                             (score_a < best_score ||  
@@ -421,10 +429,10 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
                         uint64_t aerr = (err < 0) ? (uint64_t)(-err) : (uint64_t)err;  
   
                         if (aerr > 20000) continue;  
-                        uint64_t score = aerr + (step_dist >> 14) + pll_pen;  
+                        uint64_t score = aerr + step_term + pll_pen;  
+
                         if (clean && st != 0) score += (1ULL << 32);  
                         else if (bad_frac)    score += (1ULL << 26);  
-
   
                         if (score < best_score) {  
                             best_score = score;  
@@ -787,15 +795,18 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
                 st = (uint32_t)(rem * 4294967296.0 + 0.5);  
                 if (st == 0u) st = 1u;  
             }  
+
             // Snap кандидата — по его собственному c_out (Δstep зависит от pll_out)  
             uint32_t c_snap = (1u << 26);  
             if (ntones > 1 && step_mHz > 0) {  
-            double ds = 256.0 * (double)c_out * ((double)step_mHz / 1000.0) /
-                        (f_i * f_i) * 4294967296.0;   // Q8 -> единицы step (2^32)
+                double ds = 256.0 * (double)c_out * ((double)step_mHz / 1000.0) /
+                            (f_i * f_i) * 4294967296.0;   // Q8 -> единицы step (2^32)
                 uint32_t lm = (uint32_t)(ds / 4.0);  
                 if (lm < c_snap) c_snap = lm;  
                 if (c_snap < (1u << 20)) c_snap = (1u << 20);  
             }  
+
+
             if (st < c_snap) st = 0;  
             else if (st > (0xFFFFFFFFu - c_snap)) { dq8 += 1; st = 0; }
             if (dq8 < 256 || dq8 > 0xFFFFFFULL) { cand_ok = false; break; }
@@ -840,6 +851,7 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
         if (lim < snap_lim) snap_lim = lim;  
         if (snap_lim < (1u << 20)) snap_lim = (1u << 20);  // не уже ~0.000024  
     }  
+
   
     // Для каждого тона — свой div_q8 + step при том же pll_out    
     for (uint8_t i = 0; i < ntones; i++) {    
