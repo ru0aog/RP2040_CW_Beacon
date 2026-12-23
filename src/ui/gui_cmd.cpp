@@ -227,10 +227,11 @@ void gui_cmd_gtx(char* arg) {
     case MODE_DOMINOEX:
     case MODE_OLIVIA:
     case MODE_CONTESTIA:
+    case MODE_MFSK16:
         g_tx_submode = (param > 0) ? (uint32_t)param : 0;
         break;
     default:  
-        break;   // HELL/WHELL/JTTY/AX25/MFSK16/THOR — без параметров  
+        break;   // HELL/WHELL/JTTY/AX25 — без параметров  
     }  
   
     strncpy(g_tx_text, arg, sizeof(g_tx_text) - 1);  
@@ -244,7 +245,12 @@ void gui_cmd_gtx(char* arg) {
         case MODE_CW:   auto_rsid = 26; break;
         case MODE_RTTY: auto_rsid = (g_rtty_baud_x100 == 5000) ? 40 : (g_rtty_baud_x100 == 7500) ? 41 : 39; break;
         case MODE_HELL: auto_rsid = 104; break;
-        case MODE_MFSK16: auto_rsid = 57; break;
+        case MODE_MFSK16:
+            auto_rsid = (g_tx_submode == 4)  ? 0   : (g_tx_submode == 8)   ? 60  :
+                        (g_tx_submode == 11) ? 148 : (g_tx_submode == 22)  ? 152 :
+                        (g_tx_submode == 31) ? 687 : (g_tx_submode == 32)  ? 147 :
+                        (g_tx_submode == 64) ? 620 : (g_tx_submode == 128) ? 625 : 57; // MFSK-16
+            break;
         case MODE_IFKP: auto_rsid = 1171; break;
         case MODE_THOR:
             auto_rsid = (g_tx_submode == 4) ? 136 : (g_tx_submode == 5) ? 139 :
@@ -272,11 +278,10 @@ void gui_cmd_gtx(char* arg) {
     // контекст для телеметрии [ST] и секвенсора {RSID}
     tx_seq_set_ctx((uint32_t)f,    
                    g_tx_wpm_override ? g_tx_wpm_override : g_cw_wpm,    
-                   auto_rsid, mode, 0, 0);    
+                   auto_rsid, mode, 0, 0, g_tx_submode);    
   
     printf("OK GTX: %s f=%lu Hz text='%s'\n", mode_s, f, g_tx_text);  
     beacon_set_state(ST_TX_PREPARE);  
-
 }
 
 // --- GTXREAD / GTXWRITE -----------------------------------------------------

@@ -182,9 +182,12 @@ void tx_seq_status_lines(bool active_tx, char* line0, size_t len0, char* line1, 
     case MODE_AX25:
       snprintf(line1, len1, "300bd AFSK 200Hz");
       break;
-    case MODE_MFSK16:
-      snprintf(line1, len1, "16 tones / 250 Hz");
+    case MODE_MFSK16: {
+      uint32_t sub = s_submode ? s_submode : 16UL;
+      uint8_t nt = (sub == 4UL || sub == 8UL) ? 32 : (sub == 31UL) ? 8 : 16;
+      snprintf(line1, len1, "MFSK-%lu (%u tones)", (unsigned long)sub, (unsigned)nt);
       break;
+    }
     case MODE_JTTY:
       snprintf(line1, len1, "4-FSK JT mode");
       break;
@@ -221,7 +224,11 @@ static uint16_t rsid_code_for_mode(uint8_t mode_id) {
       return (s_submode == 40125UL)  ? 204 : (s_submode == 40250UL)  ? 55 :
              (s_submode == 80500UL)  ? 52  : (s_submode == 160500UL) ? 50 :
              (s_submode == 161000UL) ? 53  : (s_submode == 321000UL) ? 51 : 49; // 8/250
-    case MODE_MFSK16:   return 57;          // MFSK16_RSID_CODE
+    case MODE_MFSK16:
+      return (s_submode == 4UL)  ? 0   : (s_submode == 8UL)   ? 60  :
+             (s_submode == 11UL) ? 148 : (s_submode == 22UL)  ? 152 :
+             (s_submode == 31UL) ? 687 : (s_submode == 32UL)  ? 147 :
+             (s_submode == 64UL) ? 620 : (s_submode == 128UL) ? 625 : 57; // MFSK-16 по умолч.
     case MODE_THOR:
       return (s_submode == 4UL)  ? 136 : (s_submode == 5UL)  ? 139 :
              (s_submode == 8UL)  ? 137 : (s_submode == 16UL) ? 138 :
@@ -408,7 +415,10 @@ static bool seg_begin(uint8_t i) {
         case MODE_AX25: ok = ax25_load_message(buf);        break;
         case MODE_OLIVIA:   ok = olivia_load_message(buf);   break;
         case MODE_CONTESTIA:ok = contestia_load_message(buf);break;
-        case MODE_MFSK16:   ok = mfsk16_load_message(buf);   break;
+        case MODE_MFSK16:
+          mfsk16_set_submode(s_submode);
+          ok = mfsk16_load_message(buf);
+          break;
         case MODE_THOR:     ok = thor_load_message(buf);     break;
         case MODE_DOMINOEX: ok = dominoex_load_message(buf); break;
         case MODE_FSQ:      ok = fsq_load_message(buf);      break;

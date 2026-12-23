@@ -242,6 +242,7 @@ static void st_tx_prepare() {
     else if (mode_id == MODE_DOMINOEX)  dominoex_set_submode(sub);
     else if (mode_id == MODE_OLIVIA)    olivia_set_submode(sub);
     else if (mode_id == MODE_CONTESTIA) contestia_set_submode(sub);
+    else if (mode_id == MODE_MFSK16)    mfsk16_set_submode(sub);
   }
 
   // Сетка тонов: база = freq_hz + смещение мода        
