@@ -303,6 +303,7 @@ static void st_tx_prepare() {
   // Контекст телеметрии/секвенсора — всегда, не только при макросах:  
   // gui_status читает freq/mode отсюда, иначе [ST] показывает mode=CW freq=0.  
   bool manual = (g_tx_mode_override != 0xFF);   // как в rtty_set_params выше  
+  uint32_t sub = manual ? g_tx_submode : (t->active ? (uint32_t)t->param : 0);
   tx_seq_set_ctx(freq_hz,      
                  eff_wpm,               // wpm для CW и CW-сегментов секвенсора  
                  g_rsid_code,           // RSID по умолчанию — из конфига    
@@ -310,7 +311,8 @@ static void st_tx_prepare() {
                  manual ? g_rtty_baud_x100    
                         : (t->active ? t->rtty_baud_x100 : 0),  // RTTY baud x100    
                  manual ? g_rtty_shift_hz    
-                        : (t->active ? t->rtty_shift_hz  : 0)); // RTTY shift, <0=inv    
+                        : (t->active ? t->rtty_shift_hz  : 0),  // RTTY shift, <0=inv    
+                 sub);
   
   bool load_ok;    
   if (tx_seq_present(msg)) {    

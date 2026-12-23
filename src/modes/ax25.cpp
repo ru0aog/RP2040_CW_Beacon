@@ -238,7 +238,9 @@ static bool ax25_is_finished(void) { return s_finished; }
 // ----------------------------------------------------------------------------
 bool ax25_load_message(const char* payload) {
   if (!payload || !*payload) return false;
-  return ax25_encode(payload, nullptr, 0) > 0;
+  if (ax25_encode(payload, nullptr, 0) == 0) return false;
+  for (const char* p = payload; *p; p++) disp_putc(*p);
+  return true;
 }
 
 void ax25_prepare_frequencies(uint32_t center_hz, bool invert) {

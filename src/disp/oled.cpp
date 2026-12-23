@@ -4,14 +4,15 @@
 // статус-строка — состояние маяка вместо DSP.  
 // ============================================================================  
   
-#include "oled.h"  
-#include "../beacon_state.h"  
-#include "../board_init.h"  
-#include "../vfo/vfo_iface.h"  
-#include "../vfo/vfo.h"  
-#include "../vfo/vfo_pdds.h"  
-#include "../modes/rtty.h"  
-#include <Wire.h>  
+#include "oled.h"
+#include "../beacon_state.h"
+#include "../board_init.h"
+#include "../vfo/vfo_iface.h"
+#include "../vfo/vfo.h"
+#include "../vfo/vfo_pdds.h"
+#include "../modes/rtty.h"
+#include "../trx/tx_seq.h"
+#include <Wire.h>
   
 // ---------------------------------------------------------------------------  
 // Шрифт 5x7, ASCII 0x20..0x7F (классический SSD1306 font, column-major)  
@@ -289,6 +290,14 @@ static void oled_build_status(void) {
   if (oled_ovr[0] && (int32_t)(millis() - oled_ovr_until) < 0) {  
     strncpy(tmp, oled_ovr, sizeof(tmp) - 1);  
     tmp[sizeof(tmp) - 1] = 0;  
+  } else if (rt.is_transmitting || rt.state == ST_TX_PREPARE || rt.state == ST_TX_ACTIVE) {
+    oled_ovr[0] = 0;
+    if (rt.tx_owner == TX_OWNER_KEY) {
+      snprintf(tmp, sizeof(tmp), "KEY %s TX",
+               (rt.active_backend == VFO_BACKEND_SI5351) ? "SI" : "DDS");
+    } else {
+      tx_seq_status_line(tmp, sizeof(tmp));
+    }
   } else {  
     oled_ovr[0] = 0;  
     static const char* st_names[] = {  
@@ -298,8 +307,7 @@ static void oled_build_status(void) {
     const char* be = (rt.active_backend == VFO_BACKEND_DDS)    ? "DDS"  
                    : (rt.active_backend == VFO_BACKEND_SI5351) ? "SI"  
                    : "--";  
-    snprintf(tmp, sizeof(tmp), "%s %s%s", st, be,  
-             rt.is_transmitting ? " TX" : "");  
+    snprintf(tmp, sizeof(tmp), "%s %s", st, be);  
   }  
   oled_write_row(0, tmp);  
   if (memcmp(oled_lines[0], oled_status_prev, OLED_COLS) != 0) {  

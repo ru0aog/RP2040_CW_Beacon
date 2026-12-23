@@ -66,15 +66,17 @@ static uint8_t  s_param     = 0;       // fallback кода RSID (param зада
 static uint8_t  s_text_mode = MODE_CW; // мода текстовых сегментов = мода задачи    
 static uint16_t s_rtty_baud_x100 = 0;  // RTTY baud x100 из задачи (0 = дефолт)  
 static int16_t  s_rtty_shift_hz  = 0;  // RTTY shift, Гц; <0 = инверсия  
+static uint32_t s_submode        = 0;  // подрежим многоскоростных мод (8250, 22, 45 и т. д.)
     
 void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_id,    
-                    uint16_t rtty_baud_x100, int16_t rtty_shift_hz) {      
+                    uint16_t rtty_baud_x100, int16_t rtty_shift_hz, uint32_t submode) {      
   s_freq_hz   = freq_hz;      
   s_wpm       = wpm;      
   s_param     = param;      
   s_text_mode = mode_id;      
   s_rtty_baud_x100 = rtty_baud_x100;    
   s_rtty_shift_hz  = rtty_shift_hz;    
+  s_submode        = submode;
 }  
   
 // Геттеры для телеметрии [ST] (gui_status_poll): частота и имя активной моды.  
@@ -89,6 +91,76 @@ const char* tx_seq_mode_name(void) {
   };
   return (s_text_mode < MODE_COUNT) ? kNames[s_text_mode] : "?";    
 }
+
+void tx_seq_status_line(char* out, size_t len) {
+  if (!out || len == 0) return;
+
+  // Если сейчас идёт служебный сегмент секвенсора (RSID / CAR / PAUSE)
+  if (s_cur >= 0 && s_cur < s_nseg) {
+    const Seg* sg = &s_seg[s_cur];
+    if (sg->type == SEG_CAR) {
+      snprintf(out, len, "CAR %lu", (unsigned long)s_freq_hz);
+      return;
+    }
+    if (sg->type == SEG_PAUSE) {
+      snprintf(out, len, "PAUSE %lu", (unsigned long)s_freq_hz);
+      return;
+    }
+    if (sg->type == SEG_RSID) {
+      snprintf(out, len, "RSID #%u %lu", (unsigned)sg->arg, (unsigned long)s_freq_hz);
+      return;
+    }
+  }
+
+  const char* mn = tx_seq_mode_name();
+  switch (s_text_mode) {
+    case MODE_CW:
+      snprintf(out, len, "CW %uw %lu", (unsigned)s_wpm, (unsigned long)s_freq_hz);
+      break;
+    case MODE_RTTY: {
+      uint16_t b = s_rtty_baud_x100 ? (s_rtty_baud_x100 / 100u) : 45u;
+      int16_t sh = s_rtty_shift_hz  ? s_rtty_shift_hz : 170;
+      snprintf(out, len, "RTTY %u/%d %lu", (unsigned)b, (int)sh, (unsigned long)s_freq_hz);
+      break;
+    }
+    case MODE_RSID:
+      snprintf(out, len, "RSID #%u %lu", (unsigned)s_param, (unsigned long)s_freq_hz);
+      break;
+    case MODE_OLIVIA:
+    case MODE_CONTESTIA: {
+      uint32_t sub = s_submode ? s_submode : 8250UL; // дефолт 8/250
+      uint32_t bw  = (sub >= 100000UL) ? 1000UL : (sub % 1000UL);
+      uint32_t tn  = (sub >= 100000UL) ? (sub / 10000UL) : (sub / 1000UL);
+      snprintf(out, len, "%s %lu/%lu %lu", mn,
+               (unsigned long)tn, (unsigned long)bw, (unsigned long)s_freq_hz);
+      break;
+    }
+    case MODE_THOR:
+    case MODE_DOMINOEX: {
+      uint32_t sub = s_submode ? s_submode : ((s_text_mode == MODE_THOR) ? 11UL : 8UL);
+      snprintf(out, len, "%s %lu %lu", mn, (unsigned long)sub, (unsigned long)s_freq_hz);
+      break;
+    }
+    case MODE_FSQ: {
+      uint32_t sub = s_submode ? s_submode : 45UL;
+      snprintf(out, len, "FSQ %lu.%lu %lu",
+               (unsigned long)(sub / 10UL), (unsigned long)(sub % 10UL),
+               (unsigned long)s_freq_hz);
+      break;
+    }
+    case MODE_IFKP: {
+      uint32_t sub = s_submode ? s_submode : 20UL;
+      snprintf(out, len, "IFKP %lu.%lu %lu",
+               (unsigned long)(sub / 10UL), (unsigned long)(sub % 10UL),
+               (unsigned long)s_freq_hz);
+      break;
+    }
+    default:
+      snprintf(out, len, "%s %lu", mn, (unsigned long)s_freq_hz);
+      break;
+  }
+}
+
   
 // ----------------------------------------------------------------------------  
 // Код RSID по умолчанию для моды задачи.  
@@ -381,7 +453,10 @@ static bool seg_advance(void) {
   for (;;) {  
     s_cur++;  
     if (s_cur >= s_nseg) {  
-      if (--s_rep_left == 0) return false;   // все прогоны отработаны  
+      if (--s_rep_left == 0) {
+        s_cur = -1;
+        return false;   // все прогоны отработаны  
+      }
       s_cur = 0;  
     }  
     const Seg* sg = &s_seg[s_cur];  

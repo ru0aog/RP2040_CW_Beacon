@@ -26,7 +26,7 @@ const Mode* mode_seq(void);
 // mode_id — мода текстовых сегментов (MODE_CW/MODE_RTTY/MODE_JTTY),    
 // rtty_baud_x100/rtty_shift_hz — параметры RTTY из задачи (0 = дефолт).    
 void tx_seq_set_ctx(uint32_t freq_hz, uint8_t wpm, uint8_t param, uint8_t mode_id,  
-                    uint16_t rtty_baud_x100, int16_t rtty_shift_hz);
+                    uint16_t rtty_baud_x100, int16_t rtty_shift_hz, uint32_t submode = 0);
   
 // Есть ли в тексте макросы этапа 2 ({RSID}/{CAR=}/{PAUSE=}/{REP=}).  
 // Вызывается из st_tx_prepare ПОСЛЕ tpl_expand — до выбора мода.  
@@ -37,4 +37,8 @@ bool tx_seq_present(const char* text);
 // ctx ставится в обработчике команды (иначе вернут 0/"?").    
 const char* tx_seq_mode_name(void);   // имя моды текстовых сегментов ("CW"/"RTTY"/...)    
 uint32_t  tx_seq_freq_hz(void);       // частота задачи, Гц
+
+// Компактная строка статуса активной передачи для верхней строки OLED (до 21 симв.)
+void      tx_seq_status_line(char* out, size_t len);
+
 
