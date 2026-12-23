@@ -78,7 +78,16 @@ static volatile uint32_t dds_target_div_q8 = 256;
 static volatile uint32_t dds_target_step   = 0;    // шаг MASH-1-1, 32 бит
 static volatile bool     dds_tone_changed  = false;
 static volatile bool     dds_dither_reset  = false;  // только при tune_raw
-static volatile bool     dds_narrowband_mode = false; // MFSK/RTTY: дизер выкл
+static volatile bool     dds_narrowband_mode = false;
+volatile bool            dds_cw_mode       = false;
+
+static inline bool dds_is_simple_frac(uint8_t frac) {
+    return (frac == 0u   || frac == 128u ||
+            frac == 64u  || frac == 192u ||
+            frac == 32u  || frac == 96u  || frac == 160u || frac == 224u ||
+            frac == 85u  || frac == 171u ||
+            frac == 51u  || frac == 102u || frac == 154u || frac == 205u);
+}
 
 // Сетка тонов FSK: общий pll_out, у каждого тона свой div_q8 + step
 // Переключение — через dds_target_* без сброса накопителей (фаза непрерывна)
@@ -383,19 +392,20 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
                         int64_t err_a = (int64_t)fa_approx - (int64_t)f;  
                         uint64_t aerr_a = (err_a < 0) ? (uint64_t)(-err_a)  
                                                       : (uint64_t)err_a;  
-                        bool clean = ((dq8 & 0xFFu) == 0);  
+                        uint8_t frac = (uint8_t)(dq8 & 0xFFu);
+                        bool clean = (frac == 0u);  
+                        bool bad_frac = (st != 0u) && dds_is_simple_frac(frac);
+                        // Предпочитаем высокий pll_out (до 750 МГц) для мелкого шага swing
+                        uint64_t pll_pen = (pll_out < DDS_PLL_OUT_MAX)
+                                           ? ((DDS_PLL_OUT_MAX - pll_out) >> 14) : 0ULL;
   
                         if (aerr_a > 20000 + FA_APPROX_BOUND) continue;  
                         uint64_t step_dist = (st < (0xFFFFFFFFu - st))  
                                              ? st : (0xFFFFFFFFu - st);  
-                        uint64_t score_a = aerr_a + (step_dist >> 14);  
-                        if (clean && st != 0) score_a += (1ULL << 30);  
+                        uint64_t score_a = aerr_a + (step_dist >> 14) + pll_pen;  
+                        if (clean && st != 0) score_a += (1ULL << 32);  
+                        else if (bad_frac)    score_a += (1ULL << 26);  
   
-                        // Претендент: может улучшить best или best_clean  
-                        // с учётом границы ошибки оценки.  
-                        // score_a < best + E без переполнения: при  
-                        // best_*_score = UINT64_MAX сумма заворачивается в 0.  
-                        // Эквивалент: score_a < best ИЛИ score_a - best < E.  
                         bool contender =  
                             (score_a < best_score ||  
                              score_a - best_score < FA_APPROX_BOUND) ||  
@@ -411,8 +421,10 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
                         uint64_t aerr = (err < 0) ? (uint64_t)(-err) : (uint64_t)err;  
   
                         if (aerr > 20000) continue;  
-                        uint64_t score = aerr + (step_dist >> 14);  
-                        if (clean && st != 0) score += (1ULL << 30);  
+                        uint64_t score = aerr + (step_dist >> 14) + pll_pen;  
+                        if (clean && st != 0) score += (1ULL << 32);  
+                        else if (bad_frac)    score += (1ULL << 26);  
+
   
                         if (score < best_score) {  
                             best_score = score;  
@@ -520,46 +532,51 @@ void __not_in_flash_func(vfo_dds_poll)(void) {
     static uint32_t l_acc1       = 0;    
     static uint32_t l_acc2       = 0;    
     static uint32_t l_carry2_prv = 0;    
-    static uint32_t poll_cnt     = 0;    
     static volatile uint32_t* div_reg = nullptr;    
     
-    if (div_reg == nullptr) {    
-        div_reg = &clocks_hw->clk[dds_clk_idx].div;    
-    }    
-    
-    // Разряженный опрос смены тона (раз в 64 итерации — как в tg_poll)    
-    if ((poll_cnt & ((1u << 6) - 1u)) == 0u) {    
-        if (__builtin_expect(dds_tone_changed, 0)) {      
-            div_reg  = &clocks_hw->clk[dds_clk_idx].div;      
-            l_div_q8 = dds_target_div_q8;      
-            // Узкополосный режим (MFSK/RTTY): дизер выключен — только div_q8
-            l_step   = dds_narrowband_mode ? 0u : dds_target_step;      
-            if (dds_dither_reset) {          // только tune_raw    
-                l_acc1 = 0; l_acc2 = 0; l_carry2_prv = 0;    
-                dds_dither_reset = false;    
-            }    
-            dds_tone_changed = false;    
+    if (__builtin_expect(div_reg == nullptr || dds_tone_changed, 0)) {      
+        div_reg  = &clocks_hw->clk[dds_clk_idx].div;      
+        l_div_q8 = dds_target_div_q8;      
+        l_step   = dds_target_step;      
+        if (dds_dither_reset) {          // только tune_raw    
+            l_acc1 = 0; l_acc2 = 0; l_carry2_prv = 0;    
+            dds_dither_reset = false;    
         }    
+        dds_tone_changed = false;    
     }    
-    poll_cnt++;    
     
-    if (!l_step) {                    // CLEAN-тон: делитель статичен    
-        *div_reg = l_div_q8;    
+    volatile uint32_t* reg = div_reg;
+    uint32_t base_div = l_div_q8;
+    uint32_t step     = l_step;
+
+    if (!step) {                      // CLEAN-тон: делитель статичен    
+        *reg = base_div;    
         return;    
     }    
     
-    // MASH-1-1: вторая ступень интегрирует остаток первой  
-    uint32_t carry1 = __builtin_add_overflow(l_acc1, l_step, &l_acc1) ? 1u : 0u;  
-    uint32_t carry2 = __builtin_add_overflow(l_acc2, l_acc1, &l_acc2) ? 1u : 0u;  
-    int32_t corr = (int32_t)carry1 + (int32_t)carry2 - (int32_t)l_carry2_prv;  
-    l_carry2_prv = carry2;  
-  
-    // corr в -1..+2; применяем к младшим 8 битам делителя с переносом  
-    int32_t div = (int32_t)l_div_q8 + corr;  
-    if (div < 512) div = 512;         // дробь при int<2 запрещена  
-    if (div > 0xFFFFFF) div = 0xFFFFFF;  
-    *div_reg = (uint32_t)div;  
+    // 64-итерационный цикл MASH-1-1 2-го порядка в регистрах SRAM:
+    // повышает частоту обновления делителя в ~10 раз и выносит шум в ВЧ.
+    uint32_t a1 = l_acc1;
+    uint32_t a2 = l_acc2;
+    uint32_t c2p = l_carry2_prv;
+
+    for (uint32_t k = 0; k < 64u; k++) {
+        uint32_t c1 = __builtin_add_overflow(a1, step, &a1) ? 1u : 0u;
+        uint32_t c2 = __builtin_add_overflow(a2, a1, &a2) ? 1u : 0u;
+        int32_t corr = (int32_t)c1 + (int32_t)c2 - (int32_t)c2p;
+        c2p = c2;
+
+        int32_t div = (int32_t)base_div + corr;
+        if (div < 512) div = 512;
+        else if (div > 0xFFFFFF) div = 0xFFFFFF;
+        *reg = (uint32_t)div;
+    }
+
+    l_acc1 = a1;
+    l_acc2 = a2;
+    l_carry2_prv = c2p;
 }    
+
   
 // Ключевание: enable/disable clk_gpout. При key-off пин уходит в Hi-Z    
 // (SIO input) + внутренний pull-down — в паузах на выходе 0 В, а не    
@@ -636,8 +653,24 @@ static bool dds_eng_init(void) {
 }  
   
 static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
-                                 bool /*allow_snap*/) {
+                                 bool allow_snap) {
     if (ntones == 0 || ntones > DDS_MAX_TONES) return false;  
+    // Для одиночного тона CW с allow_snap притягиваемся к чистому узлу в пределах ±400 Гц
+    if (allow_snap && ntones == 1) {
+        uint32_t f_hz = (uint32_t)((base_mHz + 500ULL) / 1000ULL);
+        DdsPlan cp = vfo_dds_find_nearest(f_hz);
+        if (cp.valid && cp.clean && cp.pll.dither_step == 0 &&
+            llabs(cp.err_hz) <= 400) {
+            dds_tone_div_q8[0] = cp.pll.gpout_div_q8;
+            dds_tone_step[0]   = 0;
+            dds_tone_hz[0]     = (double)cp.f_act_hz;
+            dds_ntones         = 1;
+            Serial.printf("[1T] clean-snap: target=%lu actual=%lu err=%+ld Hz\n",
+                          (unsigned long)f_hz, (unsigned long)cp.f_act_hz, (long)cp.err_hz);
+            return vfo_dds_tune_raw((uint8_t)hw_cfg.pin_freq_out, &cp.pll);
+        }
+    }
+
     uint32_t base_hz = (uint32_t)(base_mHz / 1000ULL);
     uint64_t xosc = (uint64_t)calibrated_xosc_hz();
 #if DDS_GRID_TIMING

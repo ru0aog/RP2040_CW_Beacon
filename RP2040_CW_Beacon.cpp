@@ -255,6 +255,8 @@ static void st_tx_prepare() {
   // (mark = freq-100, space = freq+100). vfo_prepare_grid с md->step_mHz
   // поставил бы тон 0 на freq, а не на mark — используем ax25_prepare_frequencies().
   pdds_cw_mode = (mode_id == MODE_CW);
+  dds_cw_mode  = pdds_cw_mode;
+
   bool grid_ok;
   if (mode_id == MODE_AX25) {
     ax25_prepare_frequencies(freq_hz, hw_cfg.ax25_invert);
@@ -569,11 +571,13 @@ void setup() {
 
   led_set(0, 100, 0);
 
+  /*
   if (TinyUSBDevice.mounted()) {
     TinyUSBDevice.detach();
     delay(150);
     TinyUSBDevice.attach();
   }
+  */
 
   wd_init(8000);                // watchdog — последним, всё уже живо  
   diag_event(EV_SELFTEST_OK, 0);  
@@ -632,12 +636,13 @@ void loop1()  {
   core_sync_core1_poll();   // парковка Flash-операций — первой
   uint8_t sync_div = 0;
   while (vfo_pdds_running()) {
-    vfo_pdds_poll();        // 64 итерации в SRAM за один вызов
-    if ((++sync_div & 0x03u) == 0u) {
-      core_sync_core1_poll(); // проверка парковки Flash каждые 256 итераций (~20 мкс)
-    }
+    vfo_pdds_poll();
+    if ((++sync_div & 0xFFu) == 0u) core_sync_core1_poll();
   }
-  vfo_dds_poll();           // дизер clk_gpout.div (no-op, если !running)
+  while (vfo_dds_running()) {
+    vfo_dds_poll();
+    if ((++sync_div & 0xFFu) == 0u) core_sync_core1_poll();
+  }
   vfo_pdds_poll();          // обработка смены тона при key_up
   if (!vfo_dds_running() && !vfo_pdds_running()) sleep_ms(1);
 }
