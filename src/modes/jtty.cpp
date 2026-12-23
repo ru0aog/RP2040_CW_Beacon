@@ -33,7 +33,7 @@ static const ModeDesc s_desc = {
   .ntones          = JTTY_NTONES,
   .step_mHz        = JTTY_STEP_MHZ,
   .symbol_us       = JTTY_SYMBOL_US,
-  .narrowband      = true,
+  .narrowband      = false,
   .max_msg_len     = JTTY_MAX_MSG,
   .base_offset_mHz = 0,
 };
@@ -44,7 +44,7 @@ static const ModeDesc* jtty_desc(void) { return &s_desc; }
 // Кодирование: текст → кадры → плоский массив тонов
 // ----------------------------------------------------------------------------
 static uint16_t jtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
-  JttyFrameList fl;
+  static JttyFrameList fl;
   if (!jtty_pack_message(msg, &fl, 0, -1)) return 0;
 
   uint16_t total = (uint16_t)fl.nframes * JTTY_NSYMS;
@@ -94,12 +94,20 @@ static bool jtty_service(void) {
     vfo_si5351_set_deadline(t_slot + JTTY_SYMBOL_US);    
   }    
   
-  if (s_pos % JTTY_NSYMS == 0) {  
+  bool frame_start = ((s_pos % JTTY_NSYMS) == 0);
+
+  if (!vfo_tone(s_tones[s_pos])) {    
+    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);    
+    led_tx(false);
+    return false;                                  // → TX_ABORT    
+  }    
+
+  if (frame_start) {  
     led_tx(true);                                  // первый атом кадра — вспышка  
     gui_status_set_char(0,  
                         (uint16_t)(s_pos / JTTY_NSYMS),  
                         (uint16_t)(s_total / JTTY_NSYMS));  
-    // Поатомный вывод на OLED: каждый кадр (атом) JTTY несёт 4 символа
+    // Поатомный вывод на OLED после точного фронта 1-го символа кадра
     for (uint8_t k = 0; k < 4 && s_msg[s_msg_off]; k++) {
       uint8_t b = (uint8_t)s_msg[s_msg_off++];
       disp_putc((char)b);
@@ -110,11 +118,6 @@ static bool jtty_service(void) {
     disp_tx_slot_us(JTTY_SYMBOL_US);               // разрешить 1 страницу OLED внутри 32 мс слота
   }  
 
-  if (!vfo_tone(s_tones[s_pos])) {    
-    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);    
-    led_tx(false);
-    return false;                                  // → TX_ABORT    
-  }    
   s_pos++;    
 
   if (s_pos % JTTY_NSYMS == 0) led_tx(false);      // кадр закончен — гасим 

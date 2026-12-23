@@ -13,9 +13,8 @@
 #define JTTY_NSYNC        13        // sync-тонов  
 #define JTTY_INFO_BITS    46        // payload + CRC  
 #define JTTY_PAYLOAD_BITS 34  
-#define JTTY_MAX_MSG      1024      // макс. длина сообщения, байт UTF-8  
-                                    // (500 кириллицы = 1000 байт) 
-#define JTTY_MAX_FRAMES   160       // макс. кадров на сообщение, RU-атом = 4 символа: 500/4 = 125 + запас
+#define JTTY_MAX_MSG      320       // макс. длина сообщения, байт UTF-8  
+#define JTTY_MAX_FRAMES   64        // макс. кадров (до 256 кириллицы / 320 латиницы; 64*59 = 3776 Б)
   
 // Виды атомов сообщения  
 enum JttyAtomKind : uint8_t {  
