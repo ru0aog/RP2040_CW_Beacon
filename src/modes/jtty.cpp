@@ -24,6 +24,8 @@ static uint16_t s_total;                  // всего символов
 static uint16_t s_pos;                    // текущий символ  
 static uint64_t s_t0;                     // время старта, мкс  
 static bool     s_finished;  
+static char     s_msg[JTTY_MAX_MSG + 1];  // исходный текст для поатомного вывода на OLED
+static uint16_t s_msg_off;                // текущее смещение в s_msg
   
 // ----------------------------------------------------------------------------  
 static const ModeDesc s_desc = {
@@ -58,6 +60,7 @@ static uint16_t jtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
 static void jtty_start(uint64_t t0_us) {  
   s_t0       = t0_us;  
   s_pos      = 0;  
+  s_msg_off  = 0;  
   s_finished = (s_total == 0);  
 }  
   
@@ -93,11 +96,18 @@ static bool jtty_service(void) {
   
   if (s_pos % JTTY_NSYMS == 0) {  
     led_tx(true);                                  // первый атом кадра — вспышка  
-    // Телеметрия [ST]: у JTTY нет посимвольного эха (текст пакуется  
-    // в кадры целиком) — репортуем прогресс по кадрам, ch=0.  
     gui_status_set_char(0,  
                         (uint16_t)(s_pos / JTTY_NSYMS),  
                         (uint16_t)(s_total / JTTY_NSYMS));  
+    // Поатомный вывод на OLED: каждый кадр (атом) JTTY несёт 4 символа
+    for (uint8_t k = 0; k < 4 && s_msg[s_msg_off]; k++) {
+      uint8_t b = (uint8_t)s_msg[s_msg_off++];
+      disp_putc((char)b);
+      if ((b == 0xD0 || b == 0xD1) && s_msg[s_msg_off]) {
+        disp_putc(s_msg[s_msg_off++]);             // 2-й байт UTF-8 кириллицы
+      }
+    }
+    disp_tx_slot_us(JTTY_SYMBOL_US);               // разрешить 1 страницу OLED внутри 32 мс слота
   }  
 
   if (!vfo_tone(s_tones[s_pos])) {    
@@ -119,10 +129,10 @@ static bool jtty_is_finished(void) { return s_finished; }
 // Внешний стык: загрузка сообщения перед start()  
 // ----------------------------------------------------------------------------  
 bool jtty_load_message(const char* msg) {  
+  if (!msg) return false;
+  strncpy(s_msg, msg, JTTY_MAX_MSG);
+  s_msg[JTTY_MAX_MSG] = 0;
   s_total = jtty_encode(msg, s_tones, sizeof(s_tones));  
-  if (s_total > 0 && msg) {
-    for (const char* p = msg; *p; p++) disp_putc(*p);
-  }
   return s_total > 0;  
 }  
   
