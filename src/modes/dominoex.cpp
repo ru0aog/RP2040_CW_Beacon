@@ -36,14 +36,14 @@ static ModeDesc s_desc = {
 void dominoex_set_submode(uint32_t submode) {
   switch (submode) {
     case 4:
-      s_desc.step_mHz = 7812ULL;  s_desc.symbol_us = 256000UL;
-      s_desc.base_offset_mHz = -66402;  s_desc.narrowband = true;  break; // медленная мода - узкий тон включен
+      s_desc.step_mHz = 7813ULL;  s_desc.symbol_us = 256000UL;
+      s_desc.base_offset_mHz = -66406;  s_desc.narrowband = false; break;
     case 5:
       s_desc.step_mHz = 10767ULL; s_desc.symbol_us = 185760UL;
-      s_desc.base_offset_mHz = -91516;  s_desc.narrowband = true;  break; // медленная мода - узкий тон включен
+      s_desc.base_offset_mHz = -91516;  s_desc.narrowband = false; break;
     case 11:
       s_desc.step_mHz = 10767ULL; s_desc.symbol_us = 92880UL;
-      s_desc.base_offset_mHz = -91516;  s_desc.narrowband = true;  break; // медленная мода - узкий тон включен
+      s_desc.base_offset_mHz = -91516;  s_desc.narrowband = false; break;
     case 16:
       s_desc.step_mHz = 15625ULL; s_desc.symbol_us = 64000UL;
       s_desc.base_offset_mHz = -132812; s_desc.narrowband = false; break;
@@ -56,6 +56,7 @@ void dominoex_set_submode(uint32_t submode) {
       s_desc.base_offset_mHz = -132812; s_desc.narrowband = false; break;
   }
 }
+
 
 static const ModeDesc* dominoex_desc(void) { return &s_desc; }
 
@@ -232,9 +233,9 @@ static uint16_t dominoex_encode(const char* msg, uint8_t* tones, uint16_t buf_si
   if (!dominoex_send_char(4,    false, out, &n)) return 0;   // EOT
   if (!dominoex_send_char('\r', false, out, &n)) return 0;
 
-  // FLUSH: 4× idle
+  // FLUSH по fldigi flushtx(): 4 нулевых ниббла (пробелы первичного алфавита {0,0,0})
   for (int i = 0; i < 4; i++)
-    if (!dominoex_send_idle(out, &n)) return 0;
+    if (!dominoex_emit_sym(0, out, &n)) return 0;
 
   // Копия в s_tones
   for (uint16_t i = 0; i < n; i++) {
@@ -267,10 +268,11 @@ static bool dominoex_service(void) {
     return false;
   }
   uint8_t ci = s_tone_ci[s_pos];
-  uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
-  s_printed_ci = ci;
-  if (cp) disp_put_cp(cp);
-  disp_tx_slot_us(s_desc.symbol_us);
+  uint16_t cp = (ci > s_printed_ci) ? s_msg_cp[ci] : 0;
+  if (ci > s_printed_ci) {
+    s_printed_ci = ci;
+    if (cp) disp_put_cp(cp);
+  }
   gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
@@ -282,8 +284,21 @@ static void dominoex_start(uint64_t t0_us) {
   s_pos = 0;
   s_printed_ci = 0;
   s_finished = (s_total == 0);
-  if (!s_finished) gui_status_set_char(0, 0, s_total);
+  if (s_finished) {
+    vfo_key(false);
+    led_tx(false);
+    return;
+  }
   vfo_key(true);
+  if (!vfo_tone(s_tones[0])) {
+    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+    s_finished = true;
+    vfo_key(false);
+    led_tx(false);
+    return;
+  }
+  gui_status_set_char(0, 0, s_total);
+  s_pos = 1;
   led_tx(true);
 }
 
