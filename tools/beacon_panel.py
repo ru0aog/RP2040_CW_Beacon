@@ -247,6 +247,9 @@ class BeaconPanel(tk.Tk):
         self._probe_ports = []     # очередь портов для автопоиска маяка
         self._probing = False      # активен режим проверки порта на ответ PONG
         self._probe_job = None     # таймер ожидания ответа от проверяемого порта
+        self._tx_reading = False   # идёт чтение TX.TXT по GTXREAD
+        self._tx_read_lines = []   # накопленные строки TX.TXT
+        self._sched_win = None     # ссылка на окно редактора расписания
         self.after(50, self._drain_queue)        
 
 
@@ -334,6 +337,9 @@ class BeaconPanel(tk.Tk):
                            ("DIAG", "DIAG"), ("DEVICES", "SCAN")):        
             ttk.Button(row3, text=label, width=8,        
                        command=lambda c=cmd: self._send(c)).pack(side="left", padx=2)        
+        ttk.Button(row3, text="TX.TXT", width=8,
+                   command=self._open_sched_editor).pack(side="left", padx=2)
+
         # TIME — синхронизация RTC платы с часами ПК (SETTIME)  
         ttk.Button(row3, text="SETTIME", width=8,  
                    command=self._sync_time).pack(side="left", padx=2)  
@@ -705,6 +711,19 @@ class BeaconPanel(tk.Tk):
             while True:  
                 kind, text = self.ui_q.get_nowait()  
                 if kind == "rx":  
+                    stxt = text.strip()
+                    if stxt == "<<TX_BEGIN>>":
+                        self._tx_reading = True
+                        self._tx_read_lines = []
+                        continue
+                    if stxt == "<<TX_END>>" and self._tx_reading:
+                        self._tx_reading = False
+                        if self._sched_win and self._sched_win.winfo_exists():
+                            self._sched_win.load_raw_text("\n".join(self._tx_read_lines))
+                        continue
+                    if self._tx_reading:
+                        self._tx_read_lines.append(text)
+                        continue
                     ms = list(ST_RE.finditer(text))  # в строке может быть >1 [ST]  
                     if ms:  
                         if self._probing:
@@ -947,8 +966,386 @@ class BeaconPanel(tk.Tk):
     def _on_close(self):  
         self.worker.stop()  
         self.destroy()  
-  
-  
+
+    def _open_sched_editor(self):
+        if self._sched_win and self._sched_win.winfo_exists():
+            self._sched_win.lift()
+            self._sched_win.focus_force()
+            return
+        self._sched_win = ScheduleEditor(self)
+        if self.conn_btn["text"] == "Отключить":
+            self._send("GTXREAD")
+
+
+class ScheduleEditor(tk.Toplevel):
+    """Интерактивный редактор расписания TX.TXT (чтение/запись по USB CDC + файл)."""
+
+    SCHED_MODES = [
+        "CW", "RTTY", "JTTY", "HELL", "WHELL", "AX25",
+        "OLIVIA", "CONTESTIA", "MFSK16", "THOR", "DOMINOEX", "FSQ", "IFKP", "OFF",
+    ]
+    MACROS = [
+        "{CALL}", "{LOC}", "{FREQ}", "{MODE}", "{WPM}",
+        "{TIME}", "{DATE}", "{TEMP}", "{RSID}", "{CAR=3}", "{PAUSE=2}", "{REP=2}",
+    ]
+
+    def __init__(self, master: BeaconPanel):
+        super().__init__(master)
+        self.panel = master
+        self.title("Редактор расписания маяка (TX.TXT)")
+        self.geometry("820x580")
+        self.minsize(760, 500)
+
+        self.tasks = []  # список dict: active, mode, days, start, end, interval, freq, param, baud, shift
+        self._build_ui()
+
+    def _build_ui(self):
+        # Верхняя панель кнопок обмена
+        top = ttk.Frame(self)
+        top.pack(fill="x", padx=8, pady=6)
+        ttk.Button(top, text="📥 Прочитать с маяка", command=self._read_from_beacon).pack(side="left", padx=(0, 4))
+        ttk.Button(top, text="💾 Записать на маяк", command=self._write_to_beacon).pack(side="left", padx=4)
+        ttk.Separator(top, orient="vertical").pack(side="left", fill="y", padx=8)
+        ttk.Button(top, text="📂 Открыть файл...", command=self._open_file).pack(side="left", padx=4)
+        ttk.Button(top, text="💾 Сохранить в файл...", command=self._save_file).pack(side="left", padx=4)
+
+        # Общие параметры маяка ([CALL], [QTH], [MSG])
+        hdr = ttk.LabelFrame(self, text="Общие параметры (TX.TXT)")
+        hdr.pack(fill="x", padx=8, pady=4)
+
+        ttk.Label(hdr, text="Позывной [CALL]:").grid(row=0, column=0, sticky="w", padx=4, pady=3)
+        self.call_var = tk.StringVar(value="RU0AOG")
+        ttk.Entry(hdr, textvariable=self.call_var, width=14).grid(row=0, column=1, sticky="w", padx=4, pady=3)
+
+        ttk.Label(hdr, text="QTH [QTH]:").grid(row=0, column=2, sticky="w", padx=(12, 4), pady=3)
+        self.qth_var = tk.StringVar(value="NO66AA")
+        ttk.Entry(hdr, textvariable=self.qth_var, width=10).grid(row=0, column=3, sticky="w", padx=4, pady=3)
+
+        ttk.Label(hdr, text="Сообщение [MSG]:").grid(row=1, column=0, sticky="w", padx=4, pady=3)
+        self.msg_var = tk.StringVar(value="VVV DE {CALL}/B {LOC} {TEMP}")
+        self.msg_ent = ttk.Entry(hdr, textvariable=self.msg_var)
+        self.msg_ent.grid(row=1, column=1, columnspan=5, sticky="we", padx=4, pady=3)
+        hdr.columnconfigure(5, weight=1)
+
+        # Кнопки быстрой вставки макросов в [MSG]
+        mfr = ttk.Frame(hdr)
+        mfr.grid(row=2, column=1, columnspan=5, sticky="w", padx=4, pady=(0, 4))
+        for m in self.MACROS:
+            ttk.Button(mfr, text=m, width=len(m) + 1,
+                       command=lambda tok=m: self._insert_macro(tok)).pack(side="left", padx=1)
+
+        # Таблица задач [TASK_00..31]
+        tfr = ttk.LabelFrame(self, text="Задачи расписания (до 32 слотов)")
+        tfr.pack(fill="both", expand=True, padx=8, pady=4)
+
+        cols = ("idx", "en", "mode", "freq", "param", "days", "win", "ivl")
+        self.tree = ttk.Treeview(tfr, columns=cols, show="headings", height=9, selectmode="browse")
+        headers = [
+            ("idx", "№", 36), ("en", "Вкл", 44), ("mode", "Мода", 90),
+            ("freq", "Частота, Гц", 105), ("param", "Парам / Бод / Сдвиг", 145),
+            ("days", "Дни", 80), ("win", "Окно (UTC)", 95), ("ivl", "Интервал", 80),
+        ]
+        for cid, title, w in headers:
+            self.tree.heading(cid, text=title)
+            self.tree.column(cid, width=w, anchor="center" if cid in ("idx", "en", "days", "win", "ivl") else "w")
+        self.tree.pack(side="left", fill="both", expand=True, padx=(4, 0), pady=4)
+        self.tree.bind("<<TreeviewSelect>>", self._on_select_row)
+
+        sb = ttk.Scrollbar(tfr, orient="vertical", command=self.tree.yview)
+        sb.pack(side="right", fill="y", pady=4, padx=(0, 4))
+        self.tree.configure(yscrollcommand=sb.set)
+
+        # Кнопки управления списком задач
+        bfr = ttk.Frame(self)
+        bfr.pack(fill="x", padx=8, pady=2)
+        ttk.Button(bfr, text="+ Добавить", command=self._add_task).pack(side="left", padx=2)
+        ttk.Button(bfr, text="Дублировать", command=self._dup_task).pack(side="left", padx=2)
+        ttk.Button(bfr, text="▲ Вверх", command=lambda: self._move_task(-1)).pack(side="left", padx=2)
+        ttk.Button(bfr, text="▼ Вниз", command=lambda: self._move_task(1)).pack(side="left", padx=2)
+        ttk.Button(bfr, text="Удалить", command=self._del_task).pack(side="right", padx=2)
+
+        # Форма редактирования выбранной задачи
+        efr = ttk.LabelFrame(self, text="Параметры выбранной задачи")
+        efr.pack(fill="x", padx=8, pady=6)
+
+        self.t_en_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(efr, text="Активна", variable=self.t_en_var).grid(row=0, column=0, padx=4, pady=3, sticky="w")
+
+        ttk.Label(efr, text="Мода:").grid(row=0, column=1, padx=4, pady=3, sticky="e")
+        self.t_mode_var = tk.StringVar(value="CW")
+        self.t_mode_cb = ttk.Combobox(efr, textvariable=self.t_mode_var, values=self.SCHED_MODES, width=11, state="readonly")
+        self.t_mode_cb.grid(row=0, column=2, padx=4, pady=3, sticky="w")
+        self.t_mode_cb.bind("<<ComboboxSelected>>", self._on_edit_mode)
+
+        ttk.Label(efr, text="Частота (Гц):").grid(row=0, column=3, padx=4, pady=3, sticky="e")
+        self.t_freq_var = tk.StringVar(value="14065000")
+        ttk.Entry(efr, textvariable=self.t_freq_var, width=12).grid(row=0, column=4, padx=4, pady=3, sticky="w")
+
+        ttk.Label(efr, text="Парам/Подрежим:").grid(row=0, column=5, padx=4, pady=3, sticky="e")
+        self.t_param_var = tk.StringVar(value="20")
+        self.t_param_cb = ttk.Combobox(efr, textvariable=self.t_param_var, width=13)
+        self.t_param_cb.grid(row=0, column=6, padx=4, pady=3, sticky="w")
+
+        ttk.Label(efr, text="Дни (DAILY или 1..7):").grid(row=1, column=0, columnspan=2, padx=4, pady=3, sticky="e")
+        self.t_days_var = tk.StringVar(value="DAILY")
+        ttk.Entry(efr, textvariable=self.t_days_var, width=11).grid(row=1, column=2, padx=4, pady=3, sticky="w")
+
+        ttk.Label(efr, text="Окно:").grid(row=1, column=3, padx=4, pady=3, sticky="e")
+        wfr = ttk.Frame(efr)
+        wfr.grid(row=1, column=4, padx=4, pady=3, sticky="w")
+        self.t_start_var = tk.StringVar(value="00:00")
+        self.t_end_var = tk.StringVar(value="23:59")
+        ttk.Entry(wfr, textvariable=self.t_start_var, width=6).pack(side="left")
+        ttk.Label(wfr, text="-").pack(side="left", padx=2)
+        ttk.Entry(wfr, textvariable=self.t_end_var, width=6).pack(side="left")
+
+        ttk.Label(efr, text="Интервал (мин / Sсек):").grid(row=1, column=5, padx=4, pady=3, sticky="e")
+        self.t_ivl_var = tk.StringVar(value="S60")
+        ttk.Entry(efr, textvariable=self.t_ivl_var, width=8).grid(row=1, column=6, padx=4, pady=3, sticky="w")
+
+        # Доп. поля RTTY (бод и разнос)
+        ttk.Label(efr, text="RTTY бод / разнос:").grid(row=2, column=3, padx=4, pady=3, sticky="e")
+        rfr = ttk.Frame(efr)
+        rfr.grid(row=2, column=4, columnspan=2, padx=4, pady=3, sticky="w")
+        self.t_baud_var = tk.StringVar(value="45.45")
+        self.t_shift_var = tk.StringVar(value="170")
+        ttk.Entry(rfr, textvariable=self.t_baud_var, width=7).pack(side="left")
+        ttk.Label(rfr, text="/").pack(side="left", padx=2)
+        ttk.Entry(rfr, textvariable=self.t_shift_var, width=6).pack(side="left")
+
+        ttk.Button(efr, text="✔ Применить к строке", command=self._apply_row).grid(row=2, column=6, padx=4, pady=4, sticky="e")
+
+    def _insert_macro(self, tok):
+        pos = self.msg_ent.index(tk.INSERT)
+        self.msg_ent.insert(pos, tok)
+
+    def _on_edit_mode(self, _=None):
+        m = self.t_mode_var.get()
+        if m in SUBMODE_MAP:
+            opts = [f"{k} ({v[0]})" for k, v in SUBMODE_MAP[m].items()]
+            self.t_param_cb.config(values=opts)
+            dflt = SUBMODE_DEFAULTS[m]
+            self.t_param_var.set(f"{dflt} ({SUBMODE_MAP[m][dflt][0]})")
+        elif m == "CW":
+            self.t_param_cb.config(values=CW_WPM_PRESETS)
+            if not self.t_param_var.get().isdigit():
+                self.t_param_var.set("20")
+        elif m == "RSID":
+            self.t_param_cb.config(values=[f"{k} ({v})" for k, v in RSID_NAMES.items()])
+        else:
+            self.t_param_cb.config(values=())
+            self.t_param_var.set("0")
+
+    def _extract_param_num(self, raw):
+        raw = raw.strip()
+        m = re.search(r"\((\d+)\)", raw)
+        if m:
+            return m.group(1)
+        return raw if raw.isdigit() else "0"
+
+    def _format_param_display(self, t):
+        m = t["mode"]
+        p = t["param"]
+        if m == "RTTY":
+            b = t["baud"] or "45.45"
+            sh = t["shift"] or "170"
+            return f"{b} bd, {sh} Hz"
+        if m in SUBMODE_MAP:
+            for k, v in SUBMODE_MAP[m].items():
+                if str(v[0]) == str(p):
+                    return f"{k} ({p})"
+        if m == "CW":
+            return f"{p or '20'} WPM"
+        return p if p and p != "0" else "-"
+
+    def _refresh_tree(self, sel_idx=None):
+        self.tree.delete(*self.tree.get_children())
+        for i, t in enumerate(self.tasks):
+            self.tree.insert("", "end", iid=str(i), values=(
+                f"{i:02d}",
+                "ДА" if t["active"] else "нет",
+                t["mode"],
+                t["freq"],
+                self._format_param_display(t),
+                t["days"],
+                f"{t['start']}-{t['end']}",
+                t["interval"],
+            ))
+        if sel_idx is not None and 0 <= sel_idx < len(self.tasks):
+            self.tree.selection_set(str(sel_idx))
+            self._on_select_row()
+
+    def _on_select_row(self, _=None):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        t = self.tasks[idx]
+        self.t_en_var.set(t["active"])
+        self.t_mode_var.set(t["mode"])
+        self._on_edit_mode()
+        self.t_freq_var.set(t["freq"])
+        if t["mode"] in SUBMODE_MAP:
+            found = False
+            for k, v in SUBMODE_MAP[t["mode"]].items():
+                if str(v[0]) == str(t["param"]):
+                    self.t_param_var.set(f"{k} ({v[0]})")
+                    found = True
+                    break
+            if not found:
+                self.t_param_var.set(t["param"])
+        else:
+            self.t_param_var.set(t["param"])
+        self.t_days_var.set(t["days"])
+        self.t_start_var.set(t["start"])
+        self.t_end_var.set(t["end"])
+        self.t_ivl_var.set(t["interval"])
+        self.t_baud_var.set(t["baud"] or "45.45")
+        self.t_shift_var.set(t["shift"] or "170")
+
+    def _apply_row(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        freq = self.t_freq_var.get().strip()
+        if not freq.isdigit() or not (8000 <= int(freq) <= 256000000):
+            self.panel._log("!! Редактор: частота должна быть от 8000 до 256000000 Гц", "sys")
+            return
+        self.tasks[idx] = {
+            "active": self.t_en_var.get(),
+            "mode": self.t_mode_var.get(),
+            "days": self.t_days_var.get().strip() or "DAILY",
+            "start": self.t_start_var.get().strip() or "00:00",
+            "end": self.t_end_var.get().strip() or "23:59",
+            "interval": self.t_ivl_var.get().strip() or "S60",
+            "freq": freq,
+            "param": self._extract_param_num(self.t_param_var.get()),
+            "baud": self.t_baud_var.get().strip() or "45.45",
+            "shift": self.t_shift_var.get().strip() or "170",
+        }
+        self._refresh_tree(idx)
+
+    def _add_task(self):
+        if len(self.tasks) >= 32:
+            return
+        self.tasks.append({
+            "active": True, "mode": "CW", "days": "DAILY",
+            "start": "00:00", "end": "23:59", "interval": "S60",
+            "freq": self.panel.freq_var.get().strip() or "14065000",
+            "param": "20", "baud": "45.45", "shift": "170",
+        })
+        self._refresh_tree(len(self.tasks) - 1)
+
+    def _dup_task(self):
+        sel = self.tree.selection()
+        if not sel or len(self.tasks) >= 32:
+            return
+        idx = int(sel[0])
+        self.tasks.insert(idx + 1, dict(self.tasks[idx]))
+        self._refresh_tree(idx + 1)
+
+    def _move_task(self, delta):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        nxt = idx + delta
+        if 0 <= nxt < len(self.tasks):
+            self.tasks[idx], self.tasks[nxt] = self.tasks[nxt], self.tasks[idx]
+            self._refresh_tree(nxt)
+
+    def _del_task(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        del self.tasks[idx]
+        self._refresh_tree(min(idx, len(self.tasks) - 1))
+
+    def load_raw_text(self, raw):
+        self.tasks = []
+        for line in raw.splitlines():
+            s = line.strip()
+            if not s or s.startswith(";") or s.startswith("#"):
+                continue
+            if s.startswith("[CALL]="):
+                self.call_var.set(s[7:].strip())
+            elif s.startswith("[QTH]="):
+                self.qth_var.set(s[6:].strip())
+            elif s.startswith("[MSG]="):
+                self.msg_var.set(s[6:].strip())
+            elif re.match(r"^\[TASK_\d{2}\]=", s, re.I):
+                val = s.split("=", 1)[1].strip()
+                parts = [p.strip() for p in val.split(",")]
+                if len(parts) < 6:
+                    continue
+                m_raw = parts[0].upper()
+                active = (m_raw != "OFF")
+                mode = "CW" if not active else m_raw
+                self.tasks.append({
+                    "active": active,
+                    "mode": mode if mode in self.SCHED_MODES else "CW",
+                    "days": parts[1] or "DAILY",
+                    "start": parts[2] or "00:00",
+                    "end": parts[3] or "23:59",
+                    "interval": parts[4] or "S60",
+                    "freq": parts[5] or "14065000",
+                    "param": parts[6] if len(parts) > 6 else "0",
+                    "baud": parts[7] if len(parts) > 7 else "45.45",
+                    "shift": parts[8] if len(parts) > 8 else "170",
+                })
+        self._refresh_tree(0 if self.tasks else None)
+        self.panel._log(f"TX.TXT загружен: {len(self.tasks)} задач", "sys")
+
+    def build_raw_text(self):
+        lines = [
+            "; Расписание передач RP2040_CW_Beacon (сформировано панелью)",
+            f"[CALL]={self.call_var.get().strip() or 'N0CALL'}",
+            f"[QTH]={self.qth_var.get().strip() or 'XX00XX'}",
+            f"[MSG]={self.msg_var.get().strip() or 'DE {CALL}/B {LOC}'}",
+        ]
+        for i, t in enumerate(self.tasks[:32]):
+            mode_out = t["mode"] if t["active"] else "OFF"
+            row = [
+                mode_out, t["days"], t["start"], t["end"], t["interval"], t["freq"],
+            ]
+            if t["mode"] == "RTTY":
+                row.extend([t["param"] or "0", t["baud"] or "45.45", t["shift"] or "170"])
+            elif t["param"] and t["param"] != "0":
+                row.append(t["param"])
+            lines.append(f"[TASK_{i:02d}]=" + ",".join(row))
+        return "\r\n".join(lines) + "\r\n"
+
+    def _read_from_beacon(self):
+        self.panel._send("GTXREAD")
+
+    def _write_to_beacon(self):
+        raw = self.build_raw_text()
+        self.panel.tx_q.put("GTXWRITE")
+        self.panel.tx_q.put("<<TX_BEGIN>>")
+        for line in raw.splitlines():
+            self.panel.tx_q.put(line)
+        self.panel.tx_q.put("<<TX_END>>")
+        self.panel._log(">> GTXWRITE (обновление TX.TXT во Flash)", "tx")
+        self.panel.after(1200, lambda: self.panel._send("SCHED"))
+
+    def _open_file(self):
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(title="Открыть TX.TXT", filetypes=[("TXT", "*.txt"), ("Все файлы", "*.*")])
+        if path:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                self.load_raw_text(f.read())
+
+    def _save_file(self):
+        from tkinter import filedialog
+        path = filedialog.asksaveasfilename(title="Сохранить TX.TXT", defaultextension=".txt", initialfile="TX.TXT",
+                                            filetypes=[("TXT", "*.txt"), ("Все файлы", "*.*")])
+        if path:
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(self.build_raw_text())
+
+
 if __name__ == "__main__":  
     BeaconPanel().mainloop()
 

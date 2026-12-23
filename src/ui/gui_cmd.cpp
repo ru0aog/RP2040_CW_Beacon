@@ -247,3 +247,32 @@ void gui_cmd_gtx(char* arg) {
     beacon_set_state(ST_TX_PREPARE);  
 }
 
+// --- GTXREAD / GTXWRITE -----------------------------------------------------
+void gui_cmd_gtxread(void) {
+    const uint8_t* data = fm_file_data(FM_TX);
+    uint32_t len = fm_file_size(FM_TX);
+    Serial.println(F("<<TX_BEGIN>>"));
+    if (data && len > 0) {
+        Serial.write(data, len);
+        if (data[len - 1] != '\n') Serial.println();
+    }
+    Serial.println(F("<<TX_END>>"));
+}
+
+bool gui_cmd_gtxwrite_commit(const uint8_t* data, uint32_t len) {
+    if (!data || len == 0 || len > 4076u) {
+        Serial.println(F("ERR GTXWRITE: invalid size (1..4076 B)"));
+        return false;
+    }
+    if (rt.state == ST_TX_ACTIVE) {
+        rt.last_tx_stop_reason = TX_STOP_CONFIG;
+        beacon_set_state(ST_TX_STOP);
+    }
+    fm_file_write(FM_TX, data, len);
+    cfg_parse_tx(fm_file_data(FM_TX), fm_file_size(FM_TX), &tx_cfg);
+    flash_store_request(FREQ_CONFIG);
+    rt.config_pending = true;
+    Serial.printf("OK GTXWRITE: %lu bytes saved & parsed\r\n", (unsigned long)len);
+    return true;
+}
+

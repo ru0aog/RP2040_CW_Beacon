@@ -2,6 +2,7 @@
 // src/ui/gui_cmd.h — машинные команды для GUI-панели  
 // ============================================================================  
 #pragma once  
+#include <stdint.h>
   
 // GTX <мода> <freq_hz> [парам] <текст> — универсальная посылка.  
 // Мода: CW|JTTY|RTTY|HELL|WHELL. Парам: WPM для CW, бод[,разнос] для RTTY.  
@@ -12,4 +13,8 @@ void gui_cmd_stmon(char* arg);
 void gui_cmd_grev(char* arg);
 // GFREQ [freq_hz] — чтение/сохранение рабочей частоты [FREQ_PANEL] в SET.TXT
 void gui_cmd_gfreq(char* arg);
+// GTXREAD — выдача содержимого TX.TXT между <<TX_BEGIN>> и <<TX_END>>
+void gui_cmd_gtxread(void);
+// GTXWRITE — запись нового содержимого TX.TXT в RAM + парсер + Flash
+bool gui_cmd_gtxwrite_commit(const uint8_t* data, uint32_t len);
 
