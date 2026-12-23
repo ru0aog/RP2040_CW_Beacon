@@ -36,6 +36,7 @@ bool vfo_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,
   
 // Ключ передатчика: true = излучаем (тон 0), false = тишина.  
 bool vfo_key(bool on);  
+bool vfo_is_keyed(void);
   
 // Смена тона. false → вызывающий обязан beacon_request_tx_stop(TX_STOP_VFO_ERROR).  
 bool vfo_tone(uint8_t idx);  

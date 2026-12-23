@@ -78,7 +78,7 @@ static uint8_t  s_dur[RTTY_MAX_SYMS];     // длительность в пол�
 static uint16_t s_total;  
 static uint16_t s_pos;  
 static uint64_t s_t_next;                 // время начала текущего символа  
-static bool     s_finished;  
+static bool     s_finished = true;  
 static bool     s_invert;  
   
 // Эхо: символ посылки = 15 полубитовых слотов (start2 + 5×2 + stop3).  
@@ -118,6 +118,12 @@ void rtty_set_params(uint16_t baud_x100, int16_t shift_hz) {
 }  
   
 bool rtty_is_inverted(void) { return s_invert; }
+
+bool rtty_display_window_ok(void) {
+  // На скоростях <= 75 бод (s_half_us >= 6600 мкс) стоп-бит длится >= 19.8 мс.
+  // В этот момент тон MARK уже стоит, а I2C-страница OLED (~3.5 мс) укладывается с 5-кратным запасом.
+  return (!s_finished && s_half_us >= 6600UL && s_slot_in_sym == 6);
+}
   
 static const ModeDesc* rtty_desc(void) { return &s_desc; }  
   
@@ -256,8 +262,8 @@ static bool rtty_service(void) {
     char ec = s_sym_echo[s_sym_idx];      
     if (ec) {      
       if (Serial) Serial.print(ec);      
-      // disp_putc убран: OLED по I2C блокирует service на ~мс на символ,  
-      // что провоцировало skip-цикл и преждевременный финиш посылки  
+      if ((uint8_t)ec >= 0x80) disp_putc((char)0xD0); // ведущий байт UTF-8 для кириллицы на OLED
+      disp_putc(ec);
       // Телеметрия [ST]: ec для кириллицы = второй байт пары 0xD0    
       // (нормализован до заглавной в encode) — восстанавливаем CP.    
       uint8_t b = (uint8_t)ec;      

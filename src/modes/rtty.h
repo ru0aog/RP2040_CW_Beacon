@@ -24,3 +24,7 @@ void rtty_set_params(uint16_t baud_x100, int16_t shift_hz);
 // Текущая инверсия (для tx_seq: знак shift из rtty_set_params).  
 bool rtty_is_inverted(void);
 
+// Безопасное окно для вывода на OLED во время RTTY: стоп-бит (>= 19.8 мс) на скорости <= 75 бод
+bool rtty_display_window_ok(void);
+
+

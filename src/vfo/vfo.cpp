@@ -110,7 +110,9 @@ bool vfo_key(bool on) {
   }  
   return true;  
 }  
-  
+
+bool vfo_is_keyed(void) { return s_keyed; }
+
 bool vfo_tone(uint8_t idx) {  
   if (!s_eng || !s_keyed) return false;  
   if (s_reverse && s_ntones > 1 && idx < s_ntones) {

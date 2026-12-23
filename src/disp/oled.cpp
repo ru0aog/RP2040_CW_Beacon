@@ -8,6 +8,9 @@
 #include "../beacon_state.h"  
 #include "../board_init.h"  
 #include "../vfo/vfo_iface.h"  
+#include "../vfo/vfo.h"  
+#include "../vfo/vfo_pdds.h"  
+#include "../modes/rtty.h"  
 #include <Wire.h>  
   
 // ---------------------------------------------------------------------------  
@@ -188,7 +191,7 @@ static const uint8_t FONT5x7_RU[][5] = {
 // Состояние  
 // ---------------------------------------------------------------------------  
 static bool     oled_ok;  
-static bool     oled_dirty;  
+static uint8_t  oled_dirty_pages;   // битовая маска грязных страниц 0..3 (0x0F = все 4)
 static TwoWire* s_wire;  
 static uint8_t  s_wire_no;
 static uint8_t  s_sda;
@@ -236,26 +239,24 @@ static void oled_data(const uint8_t* d, uint16_t n) {
 }  
   
 // ---------------------------------------------------------------------------  
-// Рендер текстового буфера -> GDDRAM (page mode, 4 страницы по 8 px)  
+// Рендер одной страницы текстового буфера -> GDDRAM (page 0..3, ~3.5 мс на I2C)  
 // ---------------------------------------------------------------------------  
-static void oled_render(void) {  
-  for (uint8_t page = 0; page < OLED_ROWS; page++) {  
-    oled_cmd(0xB0 + page);  
-    oled_cmd(0x00);  
-    oled_cmd(0x10);  
-    uint8_t buf[OLED_W];  
-    for (uint8_t col = 0; col < OLED_COLS; col++) {  
-      uint8_t c = (uint8_t)oled_lines[page][col];  
-      const uint8_t* g;  
-      if (c >= 0x80 && c < 0x80 + 66)  g = FONT5x7_RU[c - 0x80];  
-      else if (c >= 0x20 && c <= 0x7E) g = FONT5x7[c - 0x20];  
-      else                             g = FONT5x7[0];  
-      for (uint8_t k = 0; k < 5; k++) buf[col * 6 + k] = g[k];  
-      buf[col * 6 + 5] = 0x00;  
-    }  
-    buf[126] = 0; buf[127] = 0;  
-    oled_data(buf, OLED_W);  
+static void oled_render_page(uint8_t page) {  
+  oled_cmd(0xB0 + page);  
+  oled_cmd(0x00);  
+  oled_cmd(0x10);  
+  uint8_t buf[OLED_W];  
+  for (uint8_t col = 0; col < OLED_COLS; col++) {  
+    uint8_t c = (uint8_t)oled_lines[page][col];  
+    const uint8_t* g;  
+    if (c >= 0x80 && c < 0x80 + 66)  g = FONT5x7_RU[c - 0x80];  
+    else if (c >= 0x20 && c <= 0x7E) g = FONT5x7[c - 0x20];  
+    else                             g = FONT5x7[0];  
+    for (uint8_t k = 0; k < 5; k++) buf[col * 6 + k] = g[k];  
+    buf[col * 6 + 5] = 0x00;  
   }  
+  buf[126] = 0; buf[127] = 0;  
+  oled_data(buf, OLED_W);  
 }  
   
 // ---------------------------------------------------------------------------  
@@ -303,7 +304,7 @@ static void oled_build_status(void) {
   oled_write_row(0, tmp);  
   if (memcmp(oled_lines[0], oled_status_prev, OLED_COLS) != 0) {  
     memcpy(oled_status_prev, oled_lines[0], OLED_COLS);  
-    oled_dirty = true;  
+    oled_dirty_pages |= 0x01u;  
   }  
 }  
   
@@ -357,18 +358,42 @@ static bool eng_init(uint8_t wire_no, uint8_t sda, uint8_t scl, uint8_t addr) {
     oled_lines[r][OLED_COLS] = '\0';  
   }  
   oled_col = 0;  
-  oled_dirty = true;  
+  oled_dirty_pages = 0x0Fu;  
   return true;  
 }  
   
 static void eng_poll(void) {  
   if (!oled_ok) return;  
   oled_build_status();                    // строка 0 — всегда актуальная  
-  if (!oled_dirty) return;  
-  if (beacon_i2c_busy()) return;          // шина занята Si5351 — отложим отрисовку до паузы
-  oled_dirty = false;  
-  oled_bus_restart();                     // вернуть пины дисплея (если RTC/Si5351 переключали Wire)
-  oled_render();  
+  if (!oled_dirty_pages) return;  
+
+  // Блокируем I2C дисплея ТОЛЬКО если передача реально идёт через Si5351 (на I2C)
+  if (rt.is_transmitting && rt.active_backend == VFO_BACKEND_SI5351) return;
+
+  // Во время активной передачи (ST_TX_ACTIVE):
+  // - в CW выводим посимвольно в паузах ключа (!vfo_is_keyed());
+  // - в RTTY (<= 75 бод) выводим посимвольно во время длинного стоп-бита (33 мс);
+  // - в остальных непрерывных цифровых модах ждём конца передачи (символы копятся в RAM).
+  if (rt.state == ST_TX_ACTIVE) {
+    bool cw_win   = (pdds_cw_mode && !vfo_is_keyed());
+    bool rtty_win = rtty_display_window_ok();
+    if (!cw_win && !rtty_win) return;
+  }
+
+  // Перепривязываем шину только если контроллер Wire/Wire1 делится с RTC или Si5351 на других пинах
+  if ((device_DS[0] == 1 && device_DS[1] == s_wire_no && (device_DS[2] != s_sda || device_DS[3] != s_scl)) ||
+      (device_SI[0] == 1 && device_SI[1] == s_wire_no && (device_SI[2] != s_sda || device_SI[3] != s_scl))) {
+    oled_bus_restart();
+  }
+
+  // За один тик loop() обновляем 1 грязную страницу (~3.5 мс) — без джиттера для CW!
+  for (uint8_t page = 0; page < OLED_ROWS; page++) {
+    if (oled_dirty_pages & (1u << page)) {
+      oled_dirty_pages &= ~(1u << page);
+      oled_render_page(page);
+      break;
+    }
+  }
 }  
   
 static void eng_putc(char c) {  
@@ -390,16 +415,17 @@ static void eng_putc(char c) {
     memset(oled_lines[3], ' ', OLED_COLS);  
     oled_lines[3][OLED_COLS] = '\0';  
     oled_col = 0;  
-    if (c == '\n') { oled_dirty = true; return; }  
+    oled_dirty_pages |= 0x0Eu;            // изменились строки 1..3
+    if (c == '\n') return;  
   }  
   oled_lines[3][oled_col++] = c;  
-  oled_dirty = true;  
+  oled_dirty_pages |= (1u << 3);          // изменилась только строка 3
 }  
   
 static void eng_text(uint8_t row, const char* s) {  
   if (!oled_ok || row >= OLED_ROWS) return;  
   oled_write_row(row, s);  
-  oled_dirty = true;  
+  oled_dirty_pages |= (1u << row);  
 }  
   
 static void eng_status(const char* s) {  
@@ -416,7 +442,7 @@ static void eng_clear(void) {
     oled_lines[r][OLED_COLS] = '\0';  
   }  
   oled_col = 0;  
-  oled_dirty = true;  
+  oled_dirty_pages = 0x0Fu;  
 }  
   
 static bool eng_present(void) { return oled_ok; }  

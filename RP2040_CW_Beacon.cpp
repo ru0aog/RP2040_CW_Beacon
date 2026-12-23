@@ -354,6 +354,10 @@ static void st_tx_prepare() {
     return;  
   }  
 
+  // Обновляем строку состояния дисплея ДО поднятия несущей (для потоковых мод)
+  rt.is_transmitting = true;
+  disp_poll();
+
   // Поднимаем тракт: AMP → несущая → индикация → старт мода
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);
   if (!vfo_key(true)) {  
