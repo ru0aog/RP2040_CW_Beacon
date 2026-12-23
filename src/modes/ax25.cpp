@@ -187,7 +187,6 @@ static bool ax25_service(void) {
     vfo_key(false);
     led_tx(false);
     if (Serial) Serial.println('"');
-    disp_putc('\n');
     return true;
   }
 
@@ -220,7 +219,6 @@ static void ax25_start(uint64_t t0_us) {
   if (!s_finished) gui_status_set_char(0, 0, s_total);
   vfo_key(true);
   led_tx(true);
-  disp_putc('>');
 }
 
 static void ax25_abort(void) {
@@ -228,7 +226,6 @@ static void ax25_abort(void) {
   vfo_key(false);
   led_tx(false);
   if (Serial) Serial.println(F("\" (abort)"));
-  disp_putc('\n');
 }
 
 static bool ax25_is_finished(void) { return s_finished; }

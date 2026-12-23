@@ -346,7 +346,6 @@ static bool whell_service(void) {
         s_key_state = false;  
         led_tx(false);  
         if (Serial) Serial.println('"');  
-        disp_putc('\n');  
         return true;  
     }  
   
@@ -418,8 +417,8 @@ static void whell_abort(void) {
     s_key_state = false;  
     led_tx(false);  
     if (Serial) Serial.println(F("\" (abort)"));  
-    disp_putc('\n');  
 }  
+
 static bool whell_is_finished(void) { return s_finished; }  
   
 // ----------------------------------------------------------------------------  

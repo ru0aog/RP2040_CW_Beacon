@@ -256,7 +256,6 @@ static bool ifkp_service(void) {
     led_tx(false);
 
     if (Serial) Serial.println(F("[IFKP] TX complete"));
-    disp_putc('\n');
     return true;
   }
 
@@ -273,6 +272,8 @@ static bool ifkp_service(void) {
   uint8_t ci = s_tone_ci[s_pos];
   uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
   s_printed_ci = ci;
+  if (cp) disp_put_cp(cp);
+  disp_tx_slot_us(s_desc.symbol_us);
   gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
@@ -307,10 +308,12 @@ static void ifkp_start(uint64_t t0_us) {
   // Первый тон уже установлен. Следующий — в слоте №1.
   uint8_t ci0 = s_tone_ci[0];
   s_printed_ci = ci0;
-  gui_status_set_char(ci0 ? s_msg_cp[ci0] : 0, 0, s_total);
+  uint16_t cp0 = ci0 ? s_msg_cp[ci0] : 0;
+  if (cp0) disp_put_cp(cp0);
+  disp_tx_slot_us(s_desc.symbol_us);
+  gui_status_set_char(cp0, 0, s_total);
   s_pos = 1;
   led_tx(true);
-  disp_putc('>');
 }
 
 static void ifkp_abort(void) {
@@ -321,7 +324,6 @@ static void ifkp_abort(void) {
   led_tx(false);
 
   if (Serial) Serial.println(F("[IFKP] TX aborted"));
-  disp_putc('\n');
 }
 
 static bool ifkp_is_finished(void) { return s_finished; }

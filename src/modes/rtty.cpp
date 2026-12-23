@@ -225,7 +225,6 @@ static void rtty_start(uint64_t t0_us) {
   s_slot_in_sym = 0;
   s_finished = (s_total == 0);
   if (Serial) Serial.print('"');          // открыть эхо-строку, как в CW  
-  disp_putc('"'); 
 }  
   
 // ----------------------------------------------------------------------------  
@@ -288,7 +287,6 @@ static bool rtty_service(void) {
   if (s_pos >= s_total) {  
     s_finished = true; led_tx(false);  
     if (Serial) Serial.println('"');      // закрыть эхо-строку  
-    disp_putc('\n');  
   }  
   return true;
 }  
@@ -296,8 +294,8 @@ static bool rtty_service(void) {
 static void rtty_abort(void) {  
   s_finished = true; led_tx(false);  
   if (Serial) Serial.println('"');        // закрыть эхо-строку при обрыве  
-  disp_putc('\n');  
 }
+
 static bool rtty_is_finished(void) { return s_finished; }  
   
 // ----------------------------------------------------------------------------  

@@ -9,6 +9,7 @@
 #include "../vfo/vfo.h"  
 #include "../diagnostics.h"  
 #include "../beacon_state.h"  
+#include "../disp/disp.h"          // disp_putc — эхо текста на OLED
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
 #include "../ui/gui_status.h"      // gui_status_set_char — телеметрия [ST]
 
@@ -119,6 +120,9 @@ static bool jtty_is_finished(void) { return s_finished; }
 // ----------------------------------------------------------------------------  
 bool jtty_load_message(const char* msg) {  
   s_total = jtty_encode(msg, s_tones, sizeof(s_tones));  
+  if (s_total > 0 && msg) {
+    for (const char* p = msg; *p; p++) disp_putc(*p);
+  }
   return s_total > 0;  
 }  
   

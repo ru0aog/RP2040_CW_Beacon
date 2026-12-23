@@ -297,7 +297,6 @@ static bool thor_service_common(uint32_t symbol_us) {
     vfo_key(false);
     led_tx(false);
     if (Serial) Serial.println(F("[THOR] TX complete"));
-    disp_putc('\n');
     return true;
   }
 
@@ -311,6 +310,8 @@ static bool thor_service_common(uint32_t symbol_us) {
   uint8_t ci = s_tone_ci[s_pos];
   uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
   s_printed_ci = ci;
+  if (cp) disp_put_cp(cp);
+  disp_tx_slot_us(symbol_us);
   gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
@@ -331,7 +332,6 @@ static void thor_start_common(uint64_t t0_us) {
   if (!s_finished) gui_status_set_char(0, 0, s_total);
   vfo_key(true);
   led_tx(true);
-  disp_putc('>');
 }
 
 static void thor_start(uint64_t t0_us)  { thor_start_common(t0_us); }
@@ -342,8 +342,8 @@ static void thor_abort(void) {
   vfo_key(false);
   led_tx(false);
   if (Serial) Serial.println(F("\" (abort)"));
-  disp_putc('\n');
 }
+
 
 static bool thor_is_finished(void) { return s_finished; }
 

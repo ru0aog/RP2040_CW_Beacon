@@ -317,7 +317,6 @@ static void hell_start(uint64_t t0_us) {
     s_key_state   = true;
     s_finished    = (s_total == 0);  
     s_printed_chr = -1;  
-    disp_putc('>');                      // префикс передачи в скролл-буфере  
 }  
   
 // ----------------------------------------------------------------------------  
@@ -338,7 +337,6 @@ static bool hell_service(void) {
         if (s_key_state) { vfo_key(false); s_key_state = false; }  
         led_tx(false);  
         if (Serial) Serial.println('"'); // закрыть эхо-строку  
-        disp_putc('\n');  
         return true;  
     }  
   
@@ -390,8 +388,8 @@ static void hell_abort(void) {
     s_key_state = false;  
     led_tx(false);  
     if (Serial) Serial.println(F("\" (abort)"));  
-    disp_putc('\n');  
 }  
+
 static bool hell_is_finished(void) { return s_finished; }  
   
 // ----------------------------------------------------------------------------  

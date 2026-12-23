@@ -200,7 +200,6 @@ static void cw_start(uint64_t t0_us) {
     s_pos         = 0;    
     s_finished    = (s_total == 0);    
     s_printed_chr = -1;    
-    disp_putc('>');                      // префикс передачи в скролл-буфере
 }
   
 // ----------------------------------------------------------------------------  
@@ -224,9 +223,9 @@ static bool cw_service(void) {
         s_finished = true;
         led_tx(false);                   // TX-пин в тишину на выходе
         if (Serial) Serial.println('"'); // закрыть эхо-строку
-        disp_putc('\n');                 // перевод строки скролла
         return true;    
     }    
+
     if (now < s_t_next) return true;    
     
     // Эхо: первый элемент нового символа → печатаем сам символ    
@@ -266,7 +265,6 @@ static bool cw_service(void) {
         s_finished = true;
         led_tx(false);                   // TX-пин в тишину на выходе
         if (Serial) Serial.println('"');   // закрыть эхо-строку
-        disp_putc('\n');    
     }    
     return true;
 }  
@@ -276,8 +274,8 @@ static void cw_abort(void) {
     vfo_key(false);                          // ключ в тишину при аварии
     led_tx(false);                           // TX-пин тоже в тишину
     if (Serial) Serial.println(F("\" (abort)"));  // закрыть эхо-строку
-    disp_putc('\n');
 }  
+
 static bool cw_is_finished(void) { return s_finished; }  
   
 // ----------------------------------------------------------------------------  
