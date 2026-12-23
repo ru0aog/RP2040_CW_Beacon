@@ -244,7 +244,11 @@ class BeaconPanel(tk.Tk):
         self._pending_gtx = None   # отложенная команда основной моды после RSID
         self._rsid_seen_tx = False # флаг: RSID уже вошёл в TX_ACTIVE (state=7)
         self._pending_job = None   # after-таймер паузы между RSID и модой
+        self._probe_ports = []     # очередь портов для автопоиска маяка
+        self._probing = False      # активен режим проверки порта на ответ PONG
+        self._probe_job = None     # таймер ожидания ответа от проверяемого порта
         self.after(50, self._drain_queue)        
+
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)  
   
@@ -437,27 +441,69 @@ class BeaconPanel(tk.Tk):
   
     # --- логика ------------------------------------------------------------  
     def _refresh_ports(self):  
-        ports = [p.device for p in list_ports.comports()] if list_ports else []  
+        raw_ports = [p.device for p in list_ports.comports()] if list_ports else []  
+        ports = [p for p in raw_ports if p.upper() != "COM1"]  
         self.port_box["values"] = ports  
-        if ports and not self.port_var.get():  
+        if ports and self.port_var.get() not in ports:  
             self.port_var.set(ports[0])  
+        elif not ports:  
+            self.port_var.set("")  
   
+    def _cancel_probe(self):
+        self._probing = False
+        self._probe_ports = []
+        if self._probe_job:
+            self.after_cancel(self._probe_job)
+            self._probe_job = None
+
     def _connect(self):    
         if self.conn_btn["text"] == "Подключить":    
-            self.worker.set_port(self.port_var.get())    
+            port = self.port_var.get().strip()
+            if not port or port.upper() == "COM1":
+                self._log("подключение к COM1 запрещено или порт не выбран", "sys")
+                return
+            self.worker.set_port(port)    
         else:    
+            self._cancel_probe()
             self.worker.disconnect()    
 
     def _auto_connect(self):  
         if self.conn_btn["text"] == "Отключить":  
             return                      # уже подключены  
-        ports = self.port_box["values"]  
+        self._refresh_ports()
+        ports = list(self.port_box["values"])  
         if not ports:  
-            self._log("автоподключение: COM-порты не найдены", "err")  
+            self._log("автоподключение: подходящие COM-порты (кроме COM1) не найдены", "sys")  
             return  
-        if not self.port_var.get():  
-            self.port_var.set(ports[0])  
-        self._connect()  
+        self._probe_ports = ports
+        self._probing = True
+        self._probe_next_port()
+
+    def _probe_next_port(self):
+        if self._probe_job:
+            self.after_cancel(self._probe_job)
+            self._probe_job = None
+        if not self._probing:
+            return
+        if not self._probe_ports:
+            self._probing = False
+            self._log("автопоиск: маяк RP2040_CW_Beacon не ответил ни на одном порту", "sys")
+            self.worker.disconnect()
+            return
+        port = self._probe_ports.pop(0)
+        self.port_var.set(port)
+        self._log(f"автопоиск: проверка порта {port}...", "sys")
+        self.worker.set_port(port)
+        # Ждём валидный ответ (PONG / [ST] / баннер) в течение 2.0 с
+        self._probe_job = self.after(2000, self._on_probe_timeout)
+
+    def _on_probe_timeout(self):
+        self._probe_job = None
+        if not self._probing:
+            return
+        cur = self.port_var.get()
+        self._log(f"автопоиск: {cur} не ответил за 2.0 с, пробуем следующий...", "sys")
+        self._probe_next_port()
 
     def _rtty_rsid_code(self):
         """Определить код RSID по скорости RTTY (39=45.45, 40=50, 41=75, 0=нет в таблице)."""
@@ -661,17 +707,23 @@ class BeaconPanel(tk.Tk):
                 if kind == "rx":  
                     ms = list(ST_RE.finditer(text))  # в строке может быть >1 [ST]  
                     if ms:  
+                        if self._probing:
+                            self._confirm_probed_port()
                         for m in ms:  
                             self._update_status(m)  
                         self._log(text, "st")        # [ST]-строки — в лог зелёным  
                         continue  
                     if text.strip() == "PONG":      # ответ на heartbeat — не в лог  
+                        if self._probing:
+                            self._confirm_probed_port()
                         self._on_pong()  
                         continue  
                     if re.search(r">>\s*PING\s*$", text):  
                         continue  
                     mver = re.search(r"RP2040_CW_Beacon\s+(\S+)\s+\((\d{4}-\d{2}-\d{2})\)", text)  
                     if mver:  
+                        if self._probing:
+                            self._confirm_probed_port()
                         self.title(f"RP2040 Beacon Panel — v{mver.group(1)} ({mver.group(2)})")  
                     mrev = re.match(r"^GREV=([01])$", text.strip())  
                     if mrev:  
@@ -696,12 +748,19 @@ class BeaconPanel(tk.Tk):
                     self.tx_q.put("GREV")      # запросить текущее состояние [REVERSE] из SET.TXT  
                     self.tx_q.put("GFREQ")     # запросить сохранённую частоту [FREQ_PANEL] из SET.TXT  
 
-                    self._set_lamp("#00dd00", "READY")    
-                    self.st_info_var.set("IDLE")        
+                    if self._probing:
+                        # Во время автопоиска сразу шлём PING для быстрой проверки ответа
+                        self._set_lamp("#ffd977", "PROBING")
+                        self.st_info_var.set("проверка...")
+                        self.tx_q.put("PING")
+                    else:
+                        self._set_lamp("#00dd00", "READY")    
+                        self.st_info_var.set("IDLE")        
                     # heartbeat: grace-период до первого PONG, запуск цикла    
                     self._last_pong = time.monotonic()    
                     if self._hb_job is None:    
                         self._hb_job = self.after(HB_PERIOD_MS, self._heartbeat)    
+
                 elif kind == "disc":  
                     self.status_var.set(" нет соединения")  
                     self.title("RP2040 Beacon Panel")  
@@ -729,6 +788,13 @@ class BeaconPanel(tk.Tk):
         except queue.Empty:  
             pass  
         self.after(50, self._drain_queue)  
+
+    def _confirm_probed_port(self):
+        port = self.port_var.get()
+        self._cancel_probe()
+        self._log(f"автопоиск: маяк подтверждён на {port}", "sys")
+        self._set_lamp("#00dd00", "READY")
+        self.st_info_var.set("IDLE")
 
     def _set_lamp(self, color, name):    
         """Базовый цвет лампы + подпись (вспышка вернётся к color)."""    
