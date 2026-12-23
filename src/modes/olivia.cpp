@@ -215,9 +215,11 @@ static bool olivia_service(void) {
   }
 
   uint8_t ci = s_tone_ci[s_pos];
-  uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
-  s_printed_ci = ci;
-  if (cp) disp_put_cp(cp);
+  uint16_t cp = (ci > s_printed_ci) ? s_msg_cp[ci] : 0;
+  if (ci > s_printed_ci) {
+    s_printed_ci = ci;
+    if (cp) disp_put_cp(cp);
+  }
   disp_tx_slot_us(s_desc.symbol_us);
   gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);

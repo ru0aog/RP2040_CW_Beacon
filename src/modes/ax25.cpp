@@ -203,8 +203,14 @@ static bool ax25_service(void) {
     led_tx(mark);
   }
   uint16_t ci = s_bit_ci[s_pos];
-  uint16_t cp = (ci != s_printed_ci) ? s_msg_cp[ci] : 0;
-  s_printed_ci = ci;
+  uint16_t cp = (ci > s_printed_ci) ? s_msg_cp[ci] : 0;
+  if (ci > s_printed_ci) {
+    s_printed_ci = ci;
+    if (cp) {
+      disp_put_cp(cp);
+      disp_tx_slot_us(25000UL);
+    }
+  }
   gui_status_set_char(cp, s_pos, s_total);
   s_pos++;
   return true;
@@ -235,9 +241,7 @@ static bool ax25_is_finished(void) { return s_finished; }
 // ----------------------------------------------------------------------------
 bool ax25_load_message(const char* payload) {
   if (!payload || !*payload) return false;
-  if (ax25_encode(payload, nullptr, 0) == 0) return false;
-  for (const char* p = payload; *p; p++) disp_putc(*p);
-  return true;
+  return ax25_encode(payload, nullptr, 0) > 0;
 }
 
 void ax25_prepare_frequencies(uint32_t center_hz, bool invert) {

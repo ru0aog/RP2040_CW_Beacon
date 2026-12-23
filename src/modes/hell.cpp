@@ -361,6 +361,7 @@ static bool hell_service(void) {
                         if (Serial) Serial.write(s_msg[i]);      
                         disp_putc(s_msg[i]);      
                     }      
+                    disp_tx_slot_us(20000UL);     // разрешить 1 страницу OLED в начале глифа
                     break;      
                 }      
                 i = j;    

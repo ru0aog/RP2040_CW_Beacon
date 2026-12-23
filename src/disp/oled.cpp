@@ -342,12 +342,10 @@ static void oled_build_status(void) {
     oled_dirty_pages |= 0x01u;  
   }  
 
-  if (line1[0]) {
-    oled_write_row(1, line1);
-    if (memcmp(oled_lines[1], oled_status1_prev, OLED_COLS) != 0) {
-      memcpy(oled_status1_prev, oled_lines[1], OLED_COLS);
-      oled_dirty_pages |= 0x02u;
-    }
+  oled_write_row(1, line1);
+  if (memcmp(oled_lines[1], oled_status1_prev, OLED_COLS) != 0) {
+    memcpy(oled_status1_prev, oled_lines[1], OLED_COLS);
+    oled_dirty_pages |= 0x02u;
   }
 }  
   
