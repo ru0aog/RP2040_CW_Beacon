@@ -104,6 +104,7 @@ static void key_hw(bool on) {
   if (on == s_key_down) return;    
   s_key_down = on;    
   vfo_key(on);    
+  led_tx(on);
   if (on) tone_on(); else tone_off();    
 }    
   
@@ -117,14 +118,14 @@ static bool key_timer_cb(repeating_timer_t* t) {
   (void)t;  
   uint32_t now = millis();  
   if (s_st == KS_ELEMENT && (int32_t)(now - s_phase_end) >= 0) {  
-    if (!(s_mode == KM_BUG && s_dah_lvl)) { s_key_down = false; vfo_key(false); }  
+    if (!(s_mode == KM_BUG && s_dah_lvl)) { s_key_down = false; vfo_key(false); led_tx(false); }  
     s_phase_end = now + space_ms();  
     s_st = KS_SPACE;  
   } else if (s_st == KS_SPACE && (int32_t)(now - s_phase_end) >= 0) {  
     uint8_t el = next_element();  
     if (el) {  
       s_dash = (el == 2);  
-      s_key_down = true; vfo_key(true);  
+      s_key_down = true; vfo_key(true); led_tx(true);  
       s_phase_end = now + elem_ms(s_dash);  
       s_st = KS_ELEMENT;  
     } else if (s_mode == KM_IAMBIC_B && s_squeeze_mem &&  
@@ -132,7 +133,7 @@ static bool key_timer_cb(repeating_timer_t* t) {
       s_squeeze_mem = false;  
       s_dash = !s_last_dash;  
       s_last_dash = s_dash;  
-      s_key_down = true; vfo_key(true);  
+      s_key_down = true; vfo_key(true); led_tx(true);  
       s_phase_end = now + elem_ms(s_dash);  
       s_st = KS_ELEMENT;  
     } else if (s_mode == KM_BUG && s_dah_lvl) {  
@@ -190,7 +191,6 @@ static void tx_begin(void) {
   }  
   s_grid_freq = f;  
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);    
-  led_tx(true);                       // индикация TX — как st_tx_prepare для CW    
   rt.is_transmitting = true;          // планировщик видит тракт занятым    
   s_tx_own = true;    
 }    

@@ -354,7 +354,7 @@ static void st_tx_prepare() {
     return;  
   }  
 
-  // Поднимаем тракт: AMP → несущая → старт мода
+  // Поднимаем тракт: AMP → несущая → индикация → старт мода
   if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);
   if (!vfo_key(true)) {  
     diag_event(EV_TX_ABORT, 0xE2);        // vfo_key/start fail  
@@ -364,6 +364,7 @@ static void st_tx_prepare() {
     beacon_set_state(ST_IDLE);  
     return;  
   }  
+  led_tx(true);
   
   rt.is_transmitting = true;
   wd_resume(WD_CH_TX);
@@ -524,7 +525,6 @@ void setup() {
   cfg_parse_tx (fm_file_data(FM_TX),  fm_file_size(FM_TX),  &tx_cfg);  
   memcpy(scheduler_tasks(), tx_cfg.tasks, sizeof(tx_cfg.tasks));  // задачи → планировщик    
   debug_flag = hw_cfg.debug_flag;  
-  led_tx_init((uint8_t)hw_cfg.pin_led);   // TX-индикатор на [PIN_LED]
   led_set_enabled(hw_cfg.led_enable);     // [LED_ENABLE] — только RGB-heartbeat 
 
   power_init();                 // hw_cfg заполнен — пины корректны    
@@ -559,6 +559,7 @@ void setup() {
   vfo_init();                   // после cfg_parse — hw_cfg.vfo_backend известен    
   vfo_set_reverse(hw_cfg.vfo_reverse); // применить [REVERSE] из SET.TXT при старте
   keyer_init();                 // внешний ключ: пины/режим из hw_cfg (no-op при KEY_MODE=0)  
+  led_tx_init((uint8_t)hw_cfg.pin_led);   // последним после периферии — гарантирует GPIO_FUNC_SIO
 
   led_set(0, 100, 0);
 

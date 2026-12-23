@@ -6,9 +6,9 @@
   
 #include "oled.h"  
 #include "../beacon_state.h"  
+#include "../board_init.h"  
 #include "../vfo/vfo_iface.h"  
 #include <Wire.h>  
-  
   
 // ---------------------------------------------------------------------------  
 // Шрифт 5x7, ASCII 0x20..0x7F (классический SSD1306 font, column-major)  
@@ -190,6 +190,9 @@ static const uint8_t FONT5x7_RU[][5] = {
 static bool     oled_ok;  
 static bool     oled_dirty;  
 static TwoWire* s_wire;  
+static uint8_t  s_wire_no;
+static uint8_t  s_sda;
+static uint8_t  s_scl;
 static uint8_t  s_addr;  
 static char     oled_lines[OLED_ROWS][OLED_COLS + 1];  
 static uint8_t  oled_col;  
@@ -199,9 +202,20 @@ static char     oled_status_prev[OLED_COLS];
 // Override служебной строки (msg_status): текст + дедлайн возврата к статусу  
 static char     oled_ovr[OLED_COLS + 1];  
 static uint32_t oled_ovr_until;  
+
+// Возврат пинов и частоты шины перед отрисовкой кадра (если Wire/Wire1 делится с RTC/Si5351)
+static void oled_bus_restart(void) {
+  if (!s_wire) return;
+  s_wire->end();
+  i2c_bus_recovery(s_sda, s_scl);
+  s_wire->setSDA(s_sda);
+  s_wire->setSCL(s_scl);
+  s_wire->begin();
+  s_wire->setClock(400000);
+}
   
 // ---------------------------------------------------------------------------  
-// SSD1306 primitives (аппаратный I2C)  
+// SSD1306 primitives (аппаратный I2C, чанки <= 16 байт под TX-буфер TwoWire)  
 // ---------------------------------------------------------------------------  
 static bool oled_cmd(uint8_t c) {  
   s_wire->beginTransmission(s_addr);  
@@ -211,10 +225,14 @@ static bool oled_cmd(uint8_t c) {
 }  
   
 static void oled_data(const uint8_t* d, uint16_t n) {  
-  s_wire->beginTransmission(s_addr);  
-  s_wire->write(0x40);                    // Co=0, D/C=1 — данные  
-  while (n--) s_wire->write(*d++);  
-  s_wire->endTransmission();  
+  while (n > 0) {
+    uint16_t chunk = (n > 16u) ? 16u : n;
+    s_wire->beginTransmission(s_addr);  
+    s_wire->write(0x40);                  // Co=0, D/C=1 — данные  
+    for (uint16_t i = 0; i < chunk; i++) s_wire->write(*d++);  
+    s_wire->endTransmission();  
+    n -= chunk;
+  }
 }  
   
 // ---------------------------------------------------------------------------  
@@ -293,8 +311,11 @@ static void oled_build_status(void) {
 // Реализация DispEngine  
 // ---------------------------------------------------------------------------  
 static bool eng_init(uint8_t wire_no, uint8_t sda, uint8_t scl, uint8_t addr) {  
-  s_wire = wire_no ? &Wire1 : &Wire;  
-  s_addr = addr;  
+  s_wire_no = wire_no;
+  s_sda     = sda;
+  s_scl     = scl;
+  s_wire    = wire_no ? &Wire1 : &Wire;  
+  s_addr    = addr;  
   s_wire->end();  
   s_wire->setSDA(sda);  
   s_wire->setSCL(scl);  
@@ -344,7 +365,9 @@ static void eng_poll(void) {
   if (!oled_ok) return;  
   oled_build_status();                    // строка 0 — всегда актуальная  
   if (!oled_dirty) return;  
+  if (beacon_i2c_busy()) return;          // шина занята Si5351 — отложим отрисовку до паузы
   oled_dirty = false;  
+  oled_bus_restart();                     // вернуть пины дисплея (если RTC/Si5351 переключали Wire)
   oled_render();  
 }  
   
