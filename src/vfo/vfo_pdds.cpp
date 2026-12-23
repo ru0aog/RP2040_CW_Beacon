@@ -33,12 +33,12 @@ extern HwConfig hw_cfg;
 #define PDDS_SPUR_MIN_OFFSET_HZ 1000000ULL  
 #define PDDS_K8_BELT            (1u << 25)  
 #define PDDS_SPUR_HORIZON_HZ    3000000ULL  
-// Ниже этой частоты frac=0+dds_step (целочисленный делитель + MASH)    
-// разрешён без запрета 2^42 — swing дробного делителя там слишком грубый    
-#define PDDS_FRAC0_OK_MAX_HZ    7500000ULL    
+// frac=0+dds_step (1-битный перенос без MASH-2) запрещён на всех частотах:
+// везде при dds_step != 0 выгоднее дробный делитель с MASH-1-1 + RPDF (dmask=3).
+#define PDDS_FRAC0_OK_MAX_HZ    0ULL    
 // swing (Гц на frac-LSB) выше порога — квадратичный штраф в метрике    
 #define PDDS_SWING_WARN_HZ      50ULL    
-  
+
 // ----------------------------------------------------------------------------  
 // Типы  
 // ----------------------------------------------------------------------------  
@@ -595,7 +595,9 @@ static uint64_t pdds_pll_metric_verbose(uint64_t clk_sys_hz, uint64_t target_mhz
             double swing = (double)clk_sys_hz / (2.0 * 256.0 * D * D);  
             if (swing > (double)PDDS_SWING_WARN_HZ) {  
                 double over = swing / (double)PDDS_SWING_WARN_HZ;  
-                b->total_metric += (uint64_t)(over * over) << 20;  
+                if (over > 64.0) over = 64.0; // защита от доминирования над остальной метрикой
+                uint32_t shift_w = pdds_cw_mode ? 20u : 24u;
+                b->total_metric += (uint64_t)(over * over) << shift_w;  
             }  
         }  
     }  
@@ -715,10 +717,12 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
                             uint32_t pi    = (uint32_t)(hd >> 1);
                             uint8_t  pf    = (hd & 1) ? 128u : 0u;
                             uint64_t f_out = clk_sys_hz / (uint64_t)hd;  
-                            uint64_t err   = (f_out > tgt) ? f_out - tgt  
-                                                           : tgt - f_out;  
-                            uint64_t cost  = err + (pf ? 10ULL : 0ULL); // приоритет frac=0
+                            uint64_t err     = (f_out > tgt) ? f_out - tgt  
+                                                             : tgt - f_out;  
+                            uint64_t low_pen = (clk_sys_hz < 180000000ULL) ? 4ULL : 0ULL;
+                            uint64_t cost    = err + (pf ? 10ULL : 0ULL) + low_pen;
                             if (cost < clean_cost) {  
+
                                 clean_cost            = cost;
                                 clean_err             = err;  
                                 clean_found           = true;  
@@ -763,15 +767,26 @@ PddsPllConfig vfo_pdds_find_optimal_pll(unsigned long target_freq_hz,
                                     : anchor - test.pio_frac;  
                                 if (d < danger_zone) { simple_frac = true; break; }  
                             }  
-                        }  
-                    }  
-                    bool frac_forbidden = (test.pio_frac != 0u) &&  
-                        ((spur_off_hz < PDDS_SPUR_MIN_OFFSET_HZ) || simple_frac);  
+                        }
+                    }
+
+                    bool frac_forbidden = (test.pio_frac != 0u) &&
+                        ((spur_off_hz < PDDS_SPUR_MIN_OFFSET_HZ) || simple_frac);
+
+                    n_arbit++;
   
-                    n_arbit++;  
-  
-                    uint64_t arb_metric = cur_metric;    
-                    if (frac_forbidden) arb_metric += (1ULL << 40);    
+                    uint64_t arb_metric = cur_metric;
+                    if (frac_forbidden) arb_metric += (1ULL << 40);
+
+                    // Для цифровых мод (!pdds_cw_mode) мягко отодвигаем дробные спуры
+                    // дальше 1.5 МГц (НЧ) и 2.5 МГц (ВЧ 20 м) без бинарного запрета сетки.
+                    if (!pdds_cw_mode && test.pio_frac != 0u && spur_off_hz != UINT64_MAX) {
+                        uint64_t target_off = (target_freq_hz > 10000000UL) ? 2500000ULL : 1500000ULL;
+                        if (spur_off_hz < target_off) {
+                            uint64_t def_khz = (target_off - spur_off_hz) / 1000ULL;
+                            arb_metric += (def_khz * def_khz) << 12;
+                        }
+                    }
 
                     if (test.pio_frac == 0u && test.dds_step != 0u &&    
                         target_freq_hz > PDDS_FRAC0_OK_MAX_HZ)    
