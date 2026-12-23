@@ -25,9 +25,10 @@ except ImportError:
 BAUD          = 115200          # USB CDC — baud формальный, но pyserial требует  
 READ_TIMEOUT  = 0.1             # с, таймаут чтения в reader-потоке  
 RECONNECT_S   = 2.0             # пауза между попытками переподключения    
-HB_PERIOD_MS  = 1000            # период PING    
-HB_TIMEOUT_S  = 3.0             # нет PONG дольше — NO LINK    
+HB_PERIOD_MS  = 10000           # период PING (10 с)    
+HB_TIMEOUT_S  = 12.0            # нет PONG дольше — NO LINK (с запасом к 10 с)    
 HB_FLASH_MS   = 120             # длительность вспышки лампы на PONG    
+
 LOG_FILE      = "beacon_panel_log.jsonl"   # TODO: JSONL-лог сессии (пока не используется)    
   
 MODES = [
