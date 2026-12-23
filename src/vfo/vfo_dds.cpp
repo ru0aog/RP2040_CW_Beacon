@@ -503,7 +503,9 @@ bool vfo_dds_tune_raw(uint8_t pin, const DdsPllConfig* pll) {
     dds_target_step   = 0;                  // обходочка: статичный делитель    
 #endif    
     dds_dither_reset  = true;               // накопитель с нуля на новой раскладке      
+    __dmb();
     dds_tone_changed  = true;      
+
     
     Serial.printf("[1T] pin=%u pll_out=%lu div_q8=%lu (%lu.%03lu) step=%lu %s\n",  
                 (unsigned)pin, (unsigned long)out_hz,  
@@ -543,6 +545,7 @@ void __not_in_flash_func(vfo_dds_poll)(void) {
     static volatile uint32_t* div_reg = nullptr;    
     
     if (__builtin_expect(div_reg == nullptr || dds_tone_changed, 0)) {      
+        __dmb();
         div_reg  = &clocks_hw->clk[dds_clk_idx].div;      
         l_div_q8 = dds_target_div_q8;      
         l_step   = dds_target_step;      
@@ -550,6 +553,7 @@ void __not_in_flash_func(vfo_dds_poll)(void) {
             l_acc1 = 0; l_acc2 = 0; l_carry2_prv = 0;    
             dds_dither_reset = false;    
         }    
+        __dmb();
         dds_tone_changed = false;    
     }    
     
@@ -562,27 +566,27 @@ void __not_in_flash_func(vfo_dds_poll)(void) {
         return;    
     }    
     
-    // 64-итерационный цикл MASH-1-1 2-го порядка в регистрах SRAM:
-    // повышает частоту обновления делителя в ~10 раз и выносит шум в ВЧ.
-    uint32_t a1 = l_acc1;
-    uint32_t a2 = l_acc2;
-    uint32_t c2p = l_carry2_prv;
-
-    for (uint32_t k = 0; k < 64u; k++) {
-        uint32_t c1 = __builtin_add_overflow(a1, step, &a1) ? 1u : 0u;
-        uint32_t c2 = __builtin_add_overflow(a2, a1, &a2) ? 1u : 0u;
-        int32_t corr = (int32_t)c1 + (int32_t)c2 - (int32_t)c2p;
-        c2p = c2;
-
-        int32_t div = (int32_t)base_div + corr;
-        if (div < 512) div = 512;
-        else if (div > 0xFFFFFF) div = 0xFFFFFF;
-        *reg = (uint32_t)div;
+    // Выдерживаем интервал не короче периода выходного такта CLK_GPOUT0,
+    // чтобы не перезаписывать теневой регистр div до его загрузки счётчиком.
+    static uint32_t last_us = 0;
+    uint32_t min_us = (base_div >> 11); // ~1 мкс на каждые 8 ед. int (на 14 МГц = 6 мкс, на 3.5 МГц = 26 мкс)
+    if (min_us > 0u) {
+        uint32_t now_us = time_us_32();
+        if ((uint32_t)(now_us - last_us) < min_us) return;
+        last_us = now_us;
     }
 
-    l_acc1 = a1;
-    l_acc2 = a2;
-    l_carry2_prv = c2p;
+    // 1 шаг MASH-1-1 2-го порядка за период обновления (без потери переносов)
+    uint32_t c1 = __builtin_add_overflow(l_acc1, step, &l_acc1) ? 1u : 0u;
+    uint32_t c2 = __builtin_add_overflow(l_acc2, l_acc1, &l_acc2) ? 1u : 0u;
+    int32_t corr = (int32_t)c1 + (int32_t)c2 - (int32_t)l_carry2_prv;
+    l_carry2_prv = c2;
+
+    int32_t div = (int32_t)base_div + corr;
+    if (div < 512) div = 512;
+    else if (div > 0xFFFFFF) div = 0xFFFFFF;
+    *reg = (uint32_t)div;
+
 }    
 
   
@@ -953,6 +957,7 @@ static bool dds_eng_set_tone(uint8_t idx) {
     dds_target_step   = dds_tone_step[idx];  
     // dds_dither_reset НЕ трогаем: накопители живут между тонами —  
     // фазово-непрерывный FSK, без щелчка на фронте.  
+    __dmb();
     dds_tone_changed  = true;  
     return true;  
 }  
