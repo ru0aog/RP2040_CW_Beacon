@@ -74,6 +74,8 @@ static void rtc_bus_restart() {
   s_wire->setSCL(device_DS[3]);  
   s_wire->begin();  
   s_wire->setClock(100000);  
+  s_wire->setTimeout(50);
+  delayMicroseconds(200);
 }  
   
 static bool rtc_ping() {    
@@ -160,21 +162,24 @@ static bool rtc_plausible(uint16_t y, uint8_t mo, uint8_t d) {
 // Инициализация  
 // ----------------------------------------------------------------------------  
 void rtc_dev_init(TwoWire* pWire) {  
+  (void)pWire;
   memset(&s_st, 0, sizeof(s_st));    
     
-  // Шина/пины/адрес — из DEVICES.TBL (device_DS), а не дефолтный Wire.    
-  // pWire используется как fallback, если таблица пуста.    
+  // Шина/пины/адрес — строго из DEVICES.TBL (device_DS).
+  // Если в таблице нет DS3231/DS1307, шину не дёргаем — сразу переходим на внутренний RTC.
   if (device_DS[0] == 1) {    
     s_wire = (device_DS[1] == 0) ? &Wire : &Wire1;    
     s_addr = device_DS[4];    
+    s_wire->end();
+    i2c_bus_recovery(device_DS[2], device_DS[3]);
     s_wire->setSDA(device_DS[2]);    
     s_wire->setSCL(device_DS[3]);    
     s_wire->begin();    
     s_wire->setClock(100000);    
+    s_wire->setTimeout(50);
+    delay(2);
   } else {    
-    s_wire = pWire;    
-    s_addr = RTC_I2C_ADDRESS;    
-    if (s_wire) { s_wire->begin(); s_wire->setClock(100000); }    
+    s_wire = nullptr;    
   }    
     
   if (!s_wire || !rtc_ping()) {      

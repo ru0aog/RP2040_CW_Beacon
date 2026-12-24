@@ -126,7 +126,7 @@ static void st_idle() {
 }  
   
 static void st_measure() {  
-  sensors_measure_now();
+  //sensors_measure_now();
   beacon_set_state(ST_IDLE);  
 }  
   
@@ -147,8 +147,8 @@ static void st_config_update() {
   led_tx_init(hw_cfg.pin_led, hw_cfg.led_invert); // [PIN_LED] и [LED_INV] без ребута
   led_init(hw_cfg.pin_rgb);                       // [PIN_RGB] применяется без ребута  
   power_init();                                   // ключи питания, УМ и ФНЧ без ребута
-  sensors_init();                                 // переинициализация 1-Wire/DS18B20 без ребута
-  gps_init();                                     // переинициализация GPS UART/PPS/питания без ребута
+  //sensors_init();                                 // переинициализация 1-Wire/DS18B20 без ребута
+  //gps_init();                                     // переинициализация GPS UART/PPS/питания без ребута
   keyer_init();                                   // пины/режим/WPM/сидетон ключа — без ребута
   enc_ui_init();                          // пины энкодера A/B/BTN — без ребута
   vfo_set_reverse(hw_cfg.vfo_reverse);    // [REVERSE] применяется без ребута
@@ -607,8 +607,8 @@ void setup() {
   power_init();                 // после board_init/disp_init — занятые пины шин уже известны и защищены
   power_set_ds(true);           // подать питание на DS3231 (если [PIN_PWR_DS] >= 0)
   rtc_dev_init(&Wire);          // после board_init — шина жива  
-  sensors_init();               // после rtc_dev_init — опрос DS18B20 (1-Wire) и резерв RTC
-  gps_init();                   // запуск NMEA GPS (UART RX + 1PPS + ключ питания)
+  //sensors_init();               // после rtc_dev_init — опрос DS18B20 (1-Wire) и резерв RTC
+  //gps_init();                   // запуск NMEA GPS (UART RX + 1PPS + ключ питания)
   led_set(0, 100, 100);
 
   vfo_init();                   // после cfg_parse — hw_cfg.vfo_backend известен    
@@ -656,8 +656,8 @@ void loop() {
   // чтобы отклик на замыкание ключа был < 1 мс
   if (!keyer_paddle() && !keyer_tx()) {
     rtc_poll();
-    sensors_poll(); // фоновый неблокирующий опрос DS18B20 (1-Wire)
-    gps_poll();     // разбор NMEA и контроль питания GPS
+    //sensors_poll(); // фоновый неблокирующий опрос DS18B20 (1-Wire)
+    //gps_poll();     // разбор NMEA и контроль питания GPS
     led_poll();
   }
   
