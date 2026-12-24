@@ -9,7 +9,7 @@
   
 #include <Arduino.h>  
   
-void led_init(void);                            // пин на выход, погашен  
+void led_init(int8_t pin);                      // пин WS2812B (-1 = отключён)
 void led_poll(void);                            // heartbeat, вызывать из loop()  
 void led_set(uint8_t r, uint8_t g, uint8_t b);  // произвольный цвет 0..255  
 void led_off(void);                             // погасить  

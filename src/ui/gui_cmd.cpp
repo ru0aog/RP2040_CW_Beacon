@@ -10,6 +10,8 @@
 #include "../storage/file_manager.h"  
 #include "../storage/flash_store.h"  
 #include "../storage/config_parser.h"
+#include "../board_init.h"
+#include "../disp/oled.h"
 
 #include "pico/stdlib.h"  
 #include <stdio.h>  
@@ -322,6 +324,26 @@ void gui_cmd_gsetread(void) {
         Serial.write(data, len);
         if (data[len - 1] != '\n') Serial.println();
     }
+    // Передаём панели список пинов, занятых обнаруженными на плате устройствами
+    Serial.print(F(";SYS_USED="));
+    bool first = true;
+    const uint8_t* dt = board_devices_table();
+    static const char* kDevNames[6] = { "Si5351", "DS3231", "BMP280", "AHT20", "AT24C32", "OLED" };
+    if (dt) {
+        for (uint8_t i = 0; i < 6; i++) {
+            const uint8_t* d = dt + i * 5;
+            if (d[0] == 0) continue;
+            if (!first) Serial.print(',');
+            Serial.printf("%u:%s(SDA),%u:%s(SCL)", (unsigned)d[2], kDevNames[i], (unsigned)d[3], kDevNames[i]);
+            first = false;
+        }
+    }
+    uint8_t osda = 0, oscl = 0;
+    if (oled_get_pins(&osda, &oscl)) {
+        if (!first) Serial.print(',');
+        Serial.printf("%u:OLED(SDA),%u:OLED(SCL)", (unsigned)osda, (unsigned)oscl);
+    }
+    Serial.println();
     Serial.println(F("<<SET_END>>"));
 }
 

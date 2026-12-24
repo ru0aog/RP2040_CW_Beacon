@@ -142,7 +142,7 @@ static void st_config_update() {
 
   debug_flag = hw_cfg.debug_flag;
   led_tx_init((uint8_t)hw_cfg.pin_led);   // [PIN_LED] применяется без ребута    
-  led_set_enabled(hw_cfg.led_enable);     // [LED_ENABLE] применяется без ребута  
+  led_init(hw_cfg.pin_rgb);               // [PIN_RGB] применяется без ребута  
   keyer_init();                           // пины/режим/WPM/сидетон ключа — без ребута
   enc_ui_init();                          // пины энкодера A/B/BTN — без ребута
   vfo_set_reverse(hw_cfg.vfo_reverse);    // [REVERSE] применяется без ребута
@@ -537,7 +537,7 @@ void setup() {
     
   fm_msc_register();            // MSC-дескрипторы ПЕРВЫМИ — до энумерации      
   Serial.begin(115200);
-  led_init();  
+  led_init(hw_cfg.pin_rgb);  
   led_set(0, 0, 100);  
   
   // Маркер OCTEST: МГц ступени, на которой плата умерла (0 = не было)  
@@ -568,7 +568,7 @@ void setup() {
   cfg_parse_tx (fm_file_data(FM_TX),  fm_file_size(FM_TX),  &tx_cfg);  
   memcpy(scheduler_tasks(), tx_cfg.tasks, sizeof(tx_cfg.tasks));  // задачи → планировщик    
   debug_flag = hw_cfg.debug_flag;  
-  led_set_enabled(hw_cfg.led_enable);     // [LED_ENABLE] — только RGB-heartbeat 
+  led_init(hw_cfg.pin_rgb);               // [PIN_RGB] — адресный RGB WS2812B 
 
   power_init();                 // hw_cfg заполнен — пины корректны    
   

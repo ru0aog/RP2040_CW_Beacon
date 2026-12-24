@@ -35,7 +35,7 @@ struct HwConfig {
   
   // Система  
   bool    debug_flag;         // отладочный вывод          [DEBUG]  
-  bool    led_enable;         // светодиод разрешён        [LED_ENABLE]  
+  int8_t  pin_rgb;            // пин WS2812B (-1 = выкл)   [PIN_RGB]
   int32_t xosc_corr_ppb;      // коррекция кварца, ppb     [XOSC_PPB]  
   uint8_t clim_sample_min;    // интервал климат-замера    [CLIM_SAMPLE_MIN]  
   uint8_t log_format;         // формат LOG.TXT: 0=CSV, 1=таблица [LOG_FORMAT]  

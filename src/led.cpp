@@ -11,11 +11,9 @@
   
 // Как в af_led.cpp: адресные LED на GP16 (Zero) и GP23 (YD-RP2040)  
 // драйвятся параллельно одной маской — прошивка работает на обеих платах.  
-#define LED_ZERO_PIN  16  
-#define LED_YD_PIN    23  
 #define LED_PICO_PIN  25  
-static const uint32_t RGB_PINS_MASK = (1u << LED_ZERO_PIN) | (1u << LED_YD_PIN);  
-static const uint32_t ALL_PINS_MASK = RGB_PINS_MASK | (1u << LED_PICO_PIN);   
+static int8_t   s_rgb_pin  = -1;
+static uint32_t s_rgb_mask = 0;
   
 static bool s_enabled = true;
 
@@ -65,20 +63,21 @@ static void __time_critical_func(send_byte)(uint8_t v) {
   if (d0h < 2) d0h = 2;                            // минимальный фронт '0'  
   for (int i = 7; i >= 0; i--) {  
     if ((v >> i) & 1) {  
-      sio_hw->gpio_set = RGB_PINS_MASK;  
+      sio_hw->gpio_set = s_rgb_mask;  
       for (volatile uint32_t d = 0; d < d1h; d++);  
-      sio_hw->gpio_clr = RGB_PINS_MASK;  
+      sio_hw->gpio_clr = s_rgb_mask;  
       for (volatile uint32_t d = 0; d < d1l; d++);  
     } else {  
-      sio_hw->gpio_set = RGB_PINS_MASK;  
+      sio_hw->gpio_set = s_rgb_mask;  
       for (volatile uint32_t d = 0; d < d0h; d++);  
-      sio_hw->gpio_clr = RGB_PINS_MASK;  
+      sio_hw->gpio_clr = s_rgb_mask;  
       for (volatile uint32_t d = 0; d < d0l; d++);  
     }      
   }      
 } 
   
 void __not_in_flash_func(led_set)(uint8_t r, uint8_t g, uint8_t b) {  
+  if (!s_rgb_mask) return;
   uint32_t irq = save_and_disable_interrupts();  
   send_byte(g);   // WS2812B: порядок GRB  
   send_byte(r);  
@@ -90,20 +89,29 @@ void __not_in_flash_func(led_set)(uint8_t r, uint8_t g, uint8_t b) {
   
 void __not_in_flash_func(led_off)(void) { led_set(0, 0, 0); }  
   
-void led_init(void) {        
-  gpio_init(LED_ZERO_PIN); gpio_set_dir(LED_ZERO_PIN, GPIO_OUT);      
-  gpio_init(LED_YD_PIN);   gpio_set_dir(LED_YD_PIN,   GPIO_OUT);      
-  gpio_init(LED_PICO_PIN); gpio_set_dir(LED_PICO_PIN, GPIO_OUT);      
-  sio_hw->gpio_clr = ALL_PINS_MASK;      
-  if (s_enabled)  
-    led_set(0, 0, 10);   // слабый синий — маркер старта (GP16 и GP23)      
+void led_init(int8_t pin) {        
+  if (s_rgb_mask && s_rgb_pin != pin && s_rgb_pin >= 0) {
+    sio_hw->gpio_clr = s_rgb_mask;
+    gpio_set_dir((uint8_t)s_rgb_pin, GPIO_IN);
+  }
+  s_rgb_pin = pin;
+  if (pin >= 0 && pin < 30) {
+    s_rgb_mask = (1u << (uint8_t)pin);
+    gpio_init((uint8_t)pin);
+    gpio_set_dir((uint8_t)pin, GPIO_OUT);
+    sio_hw->gpio_clr = s_rgb_mask;
+    if (s_enabled) led_set(0, 0, 10);
+  } else {
+    s_rgb_pin = -1;
+    s_rgb_mask = 0;
+  }
 }
   
 // ----------------------------------------------------------------------------  
 // Heartbeat: огибающая 0..50 по фазе 1 с; цвет — по состоянию маяка.  
 // ----------------------------------------------------------------------------  
-void led_poll(void) {  
-  if (!s_enabled) return;  
+void led_poll(void) {
+  if (!s_enabled || !s_rgb_mask) return;
   
   static uint32_t t0 = 0;  
   static uint8_t last_r = 0xFF, last_g = 0xFF, last_b = 0xFF;  

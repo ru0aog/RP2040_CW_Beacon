@@ -208,6 +208,14 @@ static uint8_t  s_wire_no;
 static uint8_t  s_sda;
 static uint8_t  s_scl;
 static uint8_t  s_addr;  
+
+bool oled_get_pins(uint8_t* sda, uint8_t* scl) {
+  if (!oled_ok || s_sda == 0xFF || s_scl == 0xFF) return false;
+  if (sda) *sda = s_sda;
+  if (scl) *scl = s_scl;
+  return true;
+}
+
 static char     oled_lines[OLED_ROWS][OLED_COLS + 1];  
 static uint8_t  oled_col;  
 static uint8_t  oled_utf8_hi;  

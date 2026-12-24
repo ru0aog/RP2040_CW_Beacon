@@ -11,3 +11,7 @@
 #define OLED_H     32u  
 #define OLED_ROWS  4u  
 #define OLED_COLS  21u
+
+// Получить активные пины SDA/SCL дисплея (false, если дисплей не найден)
+bool oled_get_pins(uint8_t* sda, uint8_t* scl);
+

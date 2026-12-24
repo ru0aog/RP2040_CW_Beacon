@@ -1472,20 +1472,20 @@ class ScheduleEditor(tk.Toplevel):
 
 
 class PinSettingsEditor(tk.Toplevel):
-    """Окно визуальной настройки GPIO-пинов и параметров SET.TXT с проверкой конфликтов."""
+    """Окно визуальной настройки GPIO-пинов SET.TXT с учётом занятых пинов устройств."""
 
     PIN_CHOICES = ["-1"] + [str(i) for i in range(30)]
 
-    # (Тег SET.TXT, Описание, Дефолт, Список допустимых значений или None = свободный ввод)
     PIN_GROUPS = [
-        ("ВЧ-выход, LED и режимы", [
+        ("ВЧ-выход, LED и управление", [
             ("PIN_FREQ_OUT", "ВЧ-выход DDS (21/23/24/25=GPOUT, прочие=PIO)", "15", PIN_CHOICES),
-            ("PIN_LED",      "Светодиод индикации TX (16=WS2812 на RP2040-Zero)", "16", PIN_CHOICES),
-            ("LED_ENABLE",   "Разрешить светодиод (1=вкл, 0=выкл)", "1", ["0", "1"]),
+            ("PIN_RGB",      "Адресный RGB WS2812 (16=Zero, 23=YD, -1=выкл)", "16", PIN_CHOICES),
+            ("PIN_LED",      "Внешний светодиод индикации TX (-1 = выкл)", "-1", PIN_CHOICES),
             ("PIN_MODE_SW",  "Тумблер режима на GND (LOW=CW-TX, HIGH=Маяк)", "-1", PIN_CHOICES),
             ("PIN_ENC_A",    "Валкодер: фаза A", "-1", PIN_CHOICES),
             ("PIN_ENC_B",    "Валкодер: фаза B", "-1", PIN_CHOICES),
             ("PIN_ENC_BTN",  "Валкодер: кнопка (на GND)", "-1", PIN_CHOICES),
+            ("PIN_1WIRE",    "Датчик температуры 1-Wire (DS18B20)", "-1", PIN_CHOICES),
         ]),
         ("Внешний телеграфный ключ", [
             ("PIN_KEY_DIT",   "Педаль «точка» / прямой ключ (на GND)", "-1", PIN_CHOICES),
@@ -1498,16 +1498,6 @@ class PinSettingsEditor(tk.Toplevel):
             ("KEY_WPM_MAX",   "Макс. скорость потенциометра (WPM)", "40", None),
             ("KEY_TONE_HZ",   "Тон самоконтроля (200..2000 Гц)", "700", None),
         ]),
-        ("Шины I2C и датчики", [
-            ("PIN_I2C0_SDA", "I2C0 SDA (-1 = не используется)", "-1", PIN_CHOICES),
-            ("PIN_I2C0_SCL", "I2C0 SCL (-1 = не используется)", "-1", PIN_CHOICES),
-            ("PIN_I2C1_SDA", "I2C1 SDA (-1 = не используется)", "-1", PIN_CHOICES),
-            ("PIN_I2C1_SCL", "I2C1 SCL (-1 = не используется)", "-1", PIN_CHOICES),
-            ("PIN_1WIRE",    "Шина 1-Wire (DS18B20)", "-1", PIN_CHOICES),
-            ("PIN_GPS_RX",   "UART GPS RX", "-1", PIN_CHOICES),
-            ("PIN_GPS_TX",   "UART GPS TX", "-1", PIN_CHOICES),
-            ("PIN_GPS_PPS",  "GPS PPS (1 Гц)", "-1", PIN_CHOICES),
-        ]),
     ]
 
     def __init__(self, master: BeaconPanel):
@@ -1518,9 +1508,8 @@ class PinSettingsEditor(tk.Toplevel):
         self.minsize(680, 520)
 
         self.vars = {}          # tag -> tk.StringVar
-        self.widgets = {}       # tag -> widget (для подсветки конфликтов)
-        self.extra_lines = []   # прочие строки SET.TXT (XOSC_PPB, REVERSE и т.д.)
-        self.raw_comments = []  # комментарии из SET.TXT
+        self.sys_used = {}      # int(gpio) -> "DS3231(SDA), OLED(SDA)"
+        self.extra_lines = []   # прочие строки SET.TXT (PIN_I2C*, XOSC_PPB, REVERSE и т.д.)
 
         self._build_ui()
 
@@ -1537,7 +1526,6 @@ class PinSettingsEditor(tk.Toplevel):
         self.warn_lbl = ttk.Label(self, textvariable=self.warn_var, foreground="darkgreen", font=("Segoe UI", 9, "bold"))
         self.warn_lbl.pack(fill="x", padx=10, pady=(0, 4))
 
-        # Прокручиваемая область с группами пинов
         canvas = tk.Canvas(self, highlightthickness=0)
         sb = ttk.Scrollbar(self, orient="vertical", command=canvas.yview)
         body = ttk.Frame(canvas)
@@ -1546,6 +1534,14 @@ class PinSettingsEditor(tk.Toplevel):
         canvas.configure(yscrollcommand=sb.set)
         canvas.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=4)
         sb.pack(side="right", fill="y", padx=(0, 6), pady=4)
+
+        # Секция системных пинов, занятых обнаруженными на плате устройствами (только чтение)
+        self.sys_lf = ttk.LabelFrame(body, text="Занятые пины (обнаруженные устройства на плате — только просмотр)")
+        self.sys_lf.pack(fill="x", padx=4, pady=4)
+        self.sys_info_var = tk.StringVar(value="Нажмите «Прочитать с маяка» для опроса занятых пинов")
+        ttk.Label(self.sys_lf, textvariable=self.sys_info_var, foreground="#444444", font=("Consolas", 9)).pack(
+            fill="x", padx=8, pady=4
+        )
 
         for grp_title, items in self.PIN_GROUPS:
             lf = ttk.LabelFrame(body, text=grp_title)
@@ -1560,43 +1556,73 @@ class PinSettingsEditor(tk.Toplevel):
                 else:
                     w = ttk.Entry(lf, textvariable=var, width=10)
                 w.grid(row=r, column=1, sticky="w", padx=4, pady=2)
-                self.widgets[tag] = w
                 ttk.Label(lf, text=desc).grid(row=r, column=2, sticky="w", padx=8, pady=2)
 
     def _check_conflicts(self):
-        used = {}
+        # Начинаем проверку с пинов, уже занятых системными устройствами (I2C / OLED)
+        used = {p: f"Устройство ({names})" for p, names in self.sys_used.items()}
         conflicts = []
+        user_cnt = 0
         for tag, var in self.vars.items():
             if not tag.startswith("PIN_"):
                 continue
             val = var.get().strip()
             if val.isdigit() and int(val) >= 0:
                 p = int(val)
+                user_cnt += 1
                 if p in used:
-                    conflicts.append(f"GPIO {p}: [{used[p]}] и [{tag}]")
+                    conflicts.append(f"GPIO {p}: {used[p]} и [{tag}]")
                 else:
-                    used[p] = tag
+                    used[p] = f"[{tag}]"
         if conflicts:
             self.warn_var.set("⚠ КОНФЛИКТ ПИНОВ: " + "; ".join(conflicts))
             self.warn_lbl.config(foreground="red")
         else:
-            self.warn_var.set("✔ Конфликтов GPIO не обнаружено (активных пинов: " + str(len(used)) + ")")
+            self.warn_var.set(f"✔ Конфликтов GPIO не обнаружено (системных: {len(self.sys_used)}, назначено: {user_cnt})")
             self.warn_lbl.config(foreground="darkgreen")
 
     def load_raw_text(self, raw):
         self.extra_lines = []
+        self.sys_used = {}
         known = set(self.vars.keys())
         for line in raw.splitlines():
             s = line.strip()
-            if not s or s.startswith(";") or s.startswith("#"):
+            if not s:
+                continue
+            if s.startswith(";SYS_USED="):
+                payload = s[len(";SYS_USED="):].strip()
+                by_pin = {}
+                for item in payload.split(","):
+                    if ":" not in item:
+                        continue
+                    p_str, dev_str = item.split(":", 1)
+                    if p_str.strip().isdigit():
+                        p = int(p_str.strip())
+                        by_pin.setdefault(p, [])
+                        if dev_str.strip() not in by_pin[p]:
+                            by_pin[p].append(dev_str.strip())
+                self.sys_used = {p: ", ".join(devs) for p, devs in sorted(by_pin.items())}
+                continue
+            if s.startswith(";") or s.startswith("#"):
                 continue
             m = re.match(r"^\[([A-Za-z0-9_]+)\]\s*=\s*(.*)$", s)
             if m:
                 tag, val = m.group(1).upper(), m.group(2).strip()
+                if tag in ("LED_ENABLE", "RGB_ENABLE"):
+                    if val == "0" and "PIN_RGB" in self.vars:
+                        self.vars["PIN_RGB"].set("-1")
+                    continue
                 if tag in known:
                     self.vars[tag].set(val)
-                else:
+                elif not tag.startswith("PIN_GPS_"):
                     self.extra_lines.append(f"[{tag}]={val}")
+
+        if self.sys_used:
+            rows = [f"GPIO {p:<2d} -> {devs} (занято устройством)" for p, devs in self.sys_used.items()]
+            self.sys_info_var.set("\n".join(rows))
+        else:
+            self.sys_info_var.set("Активных I2C/OLED устройств не обнаружено")
+
         self._check_conflicts()
         self.panel._log("SET.TXT загружен в окно настроек пинов", "sys")
 
@@ -1638,6 +1664,7 @@ class PinSettingsEditor(tk.Toplevel):
         if path:
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(self.build_raw_text())
+
 
 if __name__ == "__main__":  
     BeaconPanel().mainloop()

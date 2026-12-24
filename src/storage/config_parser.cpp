@@ -101,7 +101,7 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->panel_freq_hz  = 14075300UL;  // рабочая частота панели по умолчанию
 
   hw->debug_flag     = true;  
-  hw->led_enable     = true;  
+  hw->pin_rgb        = 16;          // 16 = RP2040-Zero, 23 = YD-RP2040, -1 = выкл
   hw->xosc_corr_ppb  = 0;  
   hw->clim_sample_min = 10;  
   hw->log_format      = 0;          // CSV    
@@ -183,7 +183,9 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
   }
   if (find_tag(t, len, "SCAN_EXCLUDE", &s)) hw->scan_exclude = s;  
   if (find_tag(t, len, "DEBUG", &s))        hw->debug_flag = (s.toInt() != 0);  
-  if (find_tag(t, len, "LED_ENABLE", &s))   hw->led_enable = (s.toInt() != 0);  
+  if (find_tag(t, len, "LED_ENABLE", &s) && s.toInt() == 0) hw->pin_rgb = -1;
+  if (find_tag(t, len, "RGB_ENABLE", &s) && s.toInt() == 0) hw->pin_rgb = -1;
+  if (find_tag(t, len, "PIN_RGB", &s))      hw->pin_rgb    = parse_pin(s, hw->pin_rgb);
   if (find_tag(t, len, "XOSC_PPB", &s))  
     hw->xosc_corr_ppb = constrain(s.toInt(), -100000, 100000);  
   if (find_tag(t, len, "CLIM_SAMPLE_MIN", &s))  
@@ -438,7 +440,8 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[FREQ_PANEL]=14065000\r\n"
     "[SCAN_EXCLUDE]=16,25\r\n"
     "[DEBUG]=1\r\n"  
-    "[LED_ENABLE]=1\r\n"
+    ";[PIN_RGB] — пин адресного RGB WS2812 (16=RP2040-Zero, 23=YD-RP2040, -1=выкл)\r\n"
+    "[PIN_RGB]=16\r\n"
     ";[XOSC_PPB] — коррекция кварца, ppb: +N = кварц быстрее 12 МГц на N ppb\r\n"  
     ";   (положительное значение понижает выходную частоту)\r\n"
     "[XOSC_PPB]=28200\r\n"  
