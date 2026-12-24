@@ -8,6 +8,7 @@
 #include "../storage/config_parser.h"   // tx_cfg  
 #include "../modes/mode_iface.h"        // mode_by_id, ModeDesc
 #include "../sensors/sensors.h"         // sensors_temp_x10 (DS18B20 -> DS3231)
+#include "../gps/gps.h"                 // gps_coords_str, gps_locator_str
 #include "../diagnostics.h"             // diag_event (предупреждения)  
   
 extern uint32_t g_tx_seq;               // счётчик успешных TX (RP2040_CW_Beacon.cpp)  
@@ -17,10 +18,10 @@ extern bool     debug_flag;             // [DEBUG] из SET.TXT
 // Имена макросов  
 // ----------------------------------------------------------------------------  
 static const char* const kNames[] = {  
-  "CALL","LOC","FREQ","MODE","WPM","SEQ","TIME","DATE","UP","TEMP","BAT"  
+  "CALL","LOC","FREQ","MODE","WPM","SEQ","TIME","DATE","UP","TEMP","BAT","GPS","GLOC","GPSLOC"  
 };  
 enum { M_CALL, M_LOC, M_FREQ, M_MODE, M_WPM, M_SEQ,  
-       M_TIME, M_DATE, M_UP, M_TEMP, M_BAT, M_COUNT };  
+       M_TIME, M_DATE, M_UP, M_TEMP, M_BAT, M_GPS, M_GLOC, M_GPSLOC, M_COUNT };  
   
 // Зарезервированные под этап 2 — литерал + отдельная диагностика  
 static const char* const kReserved[] = { "RSID", "CAR", "PAUSE", "REP" };  
@@ -80,6 +81,9 @@ static void tpl_emit(TplW* w, uint8_t mid, const TxTplCtx* ctx) {
       break;  
     }  
     case M_BAT:  tw_puts(w, "NA");                    break; // ADC нет  
+    case M_GPS:  tw_puts(w, gps_coords_str());        break; // координаты по GPS
+    case M_GLOC:
+    case M_GPSLOC: tw_puts(w, gps_locator_str());     break; // QTH-локатор по GPS
     case M_TIME:  
     case M_DATE: {  
       uint16_t y; uint8_t mo, d, h, mi, s, wd;  

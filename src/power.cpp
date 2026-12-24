@@ -73,6 +73,13 @@ void power_set_bm(bool on) {
   write_pwr_pin(hw_cfg.pin_pwr_bm, on);
 }
 
+void power_set_gps(bool on) {
+  if (hw_cfg.pin_pwr_gps < 0) return;
+  if (hw_cfg.pwr_gps_mode == 0) on = false;
+  else if (hw_cfg.pwr_gps_mode == 2) on = true;
+  write_pwr_pin(hw_cfg.pin_pwr_gps, on);
+}
+
 void power_subband_off(void) {
   for (int i = 0; i < 4; i++) {
     int8_t p = hw_cfg.subband_pins[i];
@@ -109,6 +116,7 @@ void power_init() {
   power_set_si(hw_cfg.pwr_si_mode == 2);
   power_set_ds(hw_cfg.pwr_ds_mode == 2);
   power_set_bm(hw_cfg.pwr_bm_mode == 2);
+  power_set_gps(hw_cfg.pwr_gps_mode == 2);
 }  
   
 // ----------------------------------------------------------------------------  

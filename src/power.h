@@ -46,6 +46,7 @@ void power_set_amp(bool on);
 void power_set_si(bool on);
 void power_set_ds(bool on);
 void power_set_bm(bool on);
+void power_set_gps(bool on);
 
 // Коммутация поддиапазонов ФНЧ [PIN_SUBBAND_1..4] по частоте (прямой/двоичный, прямой/инверсный)
 void power_set_subband(uint32_t freq_hz);

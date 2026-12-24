@@ -94,9 +94,13 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->pin_pwr_ds     = -1;  
   hw->pin_pwr_bm     = -1;  
   hw->pin_1wire      = -1;  
+  hw->pin_gps_rx     = -1;
+  hw->pin_gps_pps    = -1;
+  hw->pin_pwr_gps    = -1;
   hw->pwr_si_mode    = 1;           // 1 = авто по требованию
   hw->pwr_ds_mode    = 1;
   hw->pwr_bm_mode    = 1;
+  hw->pwr_gps_mode   = 1;
   hw->pwr_invert     = false;       // 0 = прямой HIGH
   hw->pin_led        = -1;  
   hw->led_invert     = false;       // 0 = прямой HIGH
@@ -172,9 +176,13 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
   if (find_tag(t, len, "PIN_PWR_DS",   &s)) hw->pin_pwr_ds   = parse_pin(s, hw->pin_pwr_ds);
   if (find_tag(t, len, "PIN_PWR_BM",   &s)) hw->pin_pwr_bm   = parse_pin(s, hw->pin_pwr_bm);
   if (find_tag(t, len, "PIN_1WIRE",    &s)) hw->pin_1wire    = parse_pin(s, hw->pin_1wire);
+  if (find_tag(t, len, "PIN_GPS_RX",   &s)) hw->pin_gps_rx   = parse_pin(s, hw->pin_gps_rx);
+  if (find_tag(t, len, "PIN_GPS_PPS",  &s)) hw->pin_gps_pps  = parse_pin(s, hw->pin_gps_pps);
+  if (find_tag(t, len, "PIN_PWR_GPS",  &s)) hw->pin_pwr_gps  = parse_pin(s, hw->pin_pwr_gps);
   if (find_tag(t, len, "PWR_SI_MODE",  &s)) hw->pwr_si_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
   if (find_tag(t, len, "PWR_DS_MODE",  &s)) hw->pwr_ds_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
   if (find_tag(t, len, "PWR_BM_MODE",  &s)) hw->pwr_bm_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
+  if (find_tag(t, len, "PWR_GPS_MODE", &s)) hw->pwr_gps_mode = (uint8_t)constrain(s.toInt(), 0, 2);
   if (find_tag(t, len, "PWR_INV",      &s)) hw->pwr_invert   = (s.toInt() != 0);
   if (find_tag(t, len, "PIN_LED",      &s)) hw->pin_led      = parse_pin(s, hw->pin_led);
   if (find_tag(t, len, "LED_INV",      &s)) hw->led_invert   = (s.toInt() != 0);
@@ -459,9 +467,13 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[PIN_PWR_DS]=-1\r\n"  
     "[PIN_PWR_BM]=-1\r\n"  
     "[PIN_1WIRE]=-1\r\n"  
+    "[PIN_GPS_RX]=-1\r\n"
+    "[PIN_GPS_PPS]=-1\r\n"
+    "[PIN_PWR_GPS]=-1\r\n"
     "[PWR_SI_MODE]=1\r\n"
     "[PWR_DS_MODE]=1\r\n"
     "[PWR_BM_MODE]=1\r\n"
+    "[PWR_GPS_MODE]=1\r\n"
     "[PWR_INV]=0\r\n"
     "[PIN_LED]=-1\r\n"  
     "[LED_INV]=0\r\n"
