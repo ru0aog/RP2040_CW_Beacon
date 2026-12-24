@@ -8,6 +8,9 @@
 #include "../scheduler.h"
 #include "../beacon_state.h"
 #include "../disp/oled.h"
+#include "../trx/tx_seq.h"
+#include "../sensors/sensors.h"
+#include "../gps/gps.h"
 #include "../modes/mode_iface.h"
 #include "../storage/config_parser.h"
 #include "../storage/file_manager.h"
@@ -41,9 +44,13 @@ static void enc_isr(void) {
                  (uint8_t)(digitalRead(s_pin_b) == LOW);
   uint8_t idx = (s_ab_prev << 2) | cur;
   s_ab_prev = cur;
-  s_ab_acc += kQuadTab[idx];
-  if (s_ab_acc >= 4) { s_enc_steps++; s_ab_acc = 0; }
-  else if (s_ab_acc <= -4) { s_enc_steps--; s_ab_acc = 0; }
+  int8_t d = kQuadTab[idx];
+  if (d != 0) {
+    oled_notify_activity();
+    s_ab_acc += d;
+    if (s_ab_acc >= 4) { s_enc_steps++; s_ab_acc = 0; }
+    else if (s_ab_acc <= -4) { s_enc_steps--; s_ab_acc = 0; }
+  }
 }
 
 // ----------------------------------------------------------------------------
@@ -69,6 +76,16 @@ static bool     s_locked      = false;
 static bool     s_cursor_mode = false;
 static uint8_t  s_digit_idx   = 5; // индекс 5 = разряд 1 кГц (0=100МГц .. 7=10Гц)
 static uint8_t  s_menu_idx    = 0;
+static uint8_t  s_bcn_view    = 0; // 0=Статус, 1=Часы, 2=Телеметрия, 3+=Задачи TX.TXT
+
+static uint8_t bcn_collect_tasks(uint8_t out_idx[MAX_SCHEDULE_TASKS]) {
+  TaskItem* tasks = scheduler_tasks();
+  uint8_t cnt = 0;
+  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {
+    if (tasks[i].freq_hz > 0) out_idx[cnt++] = i;
+  }
+  return cnt;
+}
 
 // Редактируемая задача TX.TXT
 static uint8_t  s_task_idx    = 0;
@@ -354,7 +371,12 @@ static void handle_rotate(int32_t steps) {
   if (steps == 0 || s_locked) return;
 
   if (s_screen == UI_NORMAL) {
-    if (!keyer_cw_tx_mode()) return;
+    if (!keyer_cw_tx_mode()) {
+      uint8_t tlist[MAX_SCHEDULE_TASKS];
+      uint8_t total = (uint8_t)(3 + bcn_collect_tasks(tlist));
+      s_bcn_view = (uint8_t)wrap_idx((int)s_bcn_view, (int)steps, (int)total);
+      return;
+    }
     if (s_cursor_mode) {
       s_digit_idx = (uint8_t)wrap_idx((int)s_digit_idx, (int)steps, 8);
     } else {
@@ -485,7 +507,17 @@ static void handle_rotate(int32_t steps) {
 
 static void on_single_click(void) {
   if (s_screen == UI_NORMAL) {
-    if (keyer_cw_tx_mode()) s_cursor_mode = !s_cursor_mode;
+    if (keyer_cw_tx_mode()) {
+      s_cursor_mode = !s_cursor_mode;
+    } else if (s_bcn_view >= 3) {
+      uint8_t tlist[MAX_SCHEDULE_TASKS];
+      uint8_t n = bcn_collect_tasks(tlist);
+      uint8_t pos = (uint8_t)(s_bcn_view - 3);
+      if (pos < n) {
+        beacon_manual_run_task(tlist[pos]);
+        s_bcn_view = 0; // вернуться на экран статуса и бегущей строки передачи
+      }
+    }
   } else if (s_screen == UI_CW_LIST) {
     s_screen = UI_CW_EDIT;
   } else if (s_screen == UI_CW_EDIT) {
@@ -613,22 +645,49 @@ void enc_ui_poll(void) {
   if ((s_dirty_set || s_dirty_tx) && (int32_t)(now - s_save_due_ms) >= 0) flush_autosave_to_flash();
 }
 
-bool enc_ui_owns_oled(void) { return keyer_cw_tx_mode() || (s_screen != UI_NORMAL); }
+bool enc_ui_owns_oled(void) {
+  if (s_locked) return true;
+  if (keyer_cw_tx_mode()) return true;
+  if (s_screen != UI_NORMAL) return true;
+  return (s_bcn_view > 0);
+}
 
 bool enc_ui_is_big_freq(void) {
+  if (s_locked) return true;
   return (s_screen == UI_NORMAL && keyer_cw_tx_mode()) || (s_screen == UI_BCN_TASK_FREQ);
 }
 
 void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underline_col) {
-  uint32_t f = (s_screen == UI_BCN_TASK_FREQ) ? scheduler_tasks()[s_task_idx].freq_hz : keyer_get_freq_hz();
+  uint32_t f = 0;
+  if (s_locked) {
+    if (keyer_cw_tx_mode()) {
+      f = keyer_get_freq_hz();
+    } else {
+      f = tx_seq_freq_hz();
+      if (f == 0) {
+        TaskItem* tasks = scheduler_tasks();
+        for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {
+          if (tasks[i].active && tasks[i].freq_hz > 0) { f = tasks[i].freq_hz; break; }
+        }
+      }
+      if (f == 0) f = keyer_get_freq_hz();
+    }
+    if (f > 256000000UL) f = 256000000UL;
+    snprintf(big8, 9, "%8lu", (unsigned long)(f / 10UL));
+    snprintf(line0, len0, "     БЛОКИРОВКА");
+    *underline_col = -1;
+    return;
+  }
+
+  f = (s_screen == UI_BCN_TASK_FREQ) ? scheduler_tasks()[s_task_idx].freq_hz : keyer_get_freq_hz();
   if (f > 256000000UL) f = 256000000UL;
   // Делим на 10 (отбрасываем единицы Гц) — получаем 8 разрядов: MMM kkk hh
   snprintf(big8, 9, "%8lu", (unsigned long)(f / 10UL));
   if (s_screen == UI_BCN_TASK_FREQ) {
-    snprintf(line0, len0, "TASK_%02u FREQ %s", (unsigned)s_task_idx, s_locked ? "[LOCK]" : "(Hz)");
+    snprintf(line0, len0, "TASK_%02u FREQ (Hz)", (unsigned)s_task_idx);
   } else {
-    snprintf(line0, len0, "%s %s %2uWPM %4uHz",
-             keyer_tx() ? " TX" : "OFF", s_locked ? "[L]" : "KEY",
+    snprintf(line0, len0, "%s KEY %2uWPM %4uHz",
+             keyer_tx() ? " TX" : "OFF",
              (unsigned)keyer_wpm(), (unsigned)keyer_tone_hz());
   }
   *underline_col = s_cursor_mode ? (int8_t)s_digit_idx : -1;
@@ -636,6 +695,57 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underl
 
 void enc_ui_render_menu(char lines[4][22]) {
   for (uint8_t r = 0; r < 4; r++) lines[r][0] = 0;
+
+  if (s_screen == UI_NORMAL && !keyer_cw_tx_mode() && s_bcn_view > 0) {
+    uint8_t tlist[MAX_SCHEDULE_TASKS];
+    uint8_t n = bcn_collect_tasks(tlist);
+    uint8_t total = (uint8_t)(3 + n);
+    if (s_bcn_view >= total) s_bcn_view = 0;
+
+    if (s_bcn_view == 1) {
+      uint16_t y; uint8_t mo, d, h, mi, se, wd;
+      static const char* kWd[7] = { "ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС" };
+      snprintf(lines[0], 22, "[2/%u] ЧАСЫ UTC %s", (unsigned)total, s_locked ? "[L]" : "");
+      if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd)) {
+        snprintf(lines[1], 22, "Время: %02u:%02u:%02u UTC", (unsigned)h, (unsigned)mi, (unsigned)se);
+        snprintf(lines[2], 22, "Дата : %04u-%02u-%02u %s", (unsigned)y, (unsigned)mo, (unsigned)d,
+                 kWd[(wd >= 1 && wd <= 7) ? (wd - 1) : 0]);
+        snprintf(lines[3], 22, "GPS  : %s", gps_has_fix() ? "SYNC OK" : (hw_cfg.pin_gps_rx >= 0 ? "ПОИСК..." : "ВЫКЛ"));
+      } else {
+        snprintf(lines[1], 22, "Время RTC не задано");
+        snprintf(lines[2], 22, "Установите в меню");
+      }
+      return;
+    }
+
+    if (s_bcn_view == 2) {
+      int16_t t10 = sensors_temp_x10();
+      snprintf(lines[0], 22, "[3/%u] ТЕЛЕМЕТРИЯ", (unsigned)total);
+      if (t10 != INT16_MIN)
+        snprintf(lines[1], 22, "%s T:%s%d.%dC", tx_cfg.callsign.c_str(),
+                 (t10 < 0 ? "-" : "+"), (int)(abs(t10) / 10), (int)(abs(t10) % 10));
+      else
+        snprintf(lines[1], 22, "%s Temp: N/A", tx_cfg.callsign.c_str());
+      snprintf(lines[2], 22, "LOC:%s GL:%s", tx_cfg.qth.c_str(), gps_locator_str());
+      snprintf(lines[3], 22, "GPS:%s", gps_coords_str());
+      return;
+    }
+
+    // Карточка задачи TX.TXT (s_bcn_view >= 3)
+    uint8_t ti = tlist[s_bcn_view - 3];
+    TaskItem* t = &scheduler_tasks()[ti];
+    snprintf(lines[0], 22, "[%u/%u] TASK_%02u %s",
+             (unsigned)(s_bcn_view + 1), (unsigned)total, (unsigned)ti, t->active ? "ВКЛ" : "ВЫКЛ");
+    snprintf(lines[1], 22, "%s %lu Hz", mode_to_tx_str(t->mode), (unsigned long)t->freq_hz);
+    if (t->is_next)
+      snprintf(lines[2], 22, "Запуск: NEXT (S%u)", (unsigned)t->interval_sec);
+    else if (t->interval_sec)
+      snprintf(lines[2], 22, "Пауза : %u сек", (unsigned)t->interval_sec);
+    else
+      snprintf(lines[2], 22, "Сетка : %u мин", (unsigned)t->interval_min);
+    snprintf(lines[3], 22, "Клик -> ПУСК СЕЙЧАС");
+    return;
+  }
 
   if (s_screen == UI_CW_LIST || s_screen == UI_CW_EDIT) {
     snprintf(lines[0], 22, "=== МЕНЮ CW %s ===", s_locked ? "[LOCK]" : "");

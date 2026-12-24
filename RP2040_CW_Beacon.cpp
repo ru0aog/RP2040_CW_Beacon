@@ -68,6 +68,7 @@ bool          debug_flag = true;   // до загрузки SET.TXT — отла
 // ----------------------------------------------------------------------------  
 static const Mode* s_mode = nullptr;      // активная мода сеанса  
 static int8_t      s_tx_task = -1;        // задача расписания в работе  
+static int8_t      s_queued_manual_task = -1; // задача ручного пуска поверх текущей TX
 static bool        s_tx_loop = false;     // TXLOOP: кадр перезапускается бесконечно  
   
 void txloop_set(bool on) { s_tx_loop = on; }   // вызывается из serial_cmd    
@@ -487,6 +488,15 @@ static void st_tx_stop() {
   g_rtty_invert = false;        
   g_rsid_code = 39;                  // и код RSID — к умолчанию        
   beacon_tx_release(TX_OWNER_SCHED); // тракт свободен — ключ может работать  
+  if (s_queued_manual_task >= 0 && s_queued_manual_task < MAX_SCHEDULE_TASKS) {
+    s_tx_task = s_queued_manual_task;
+    s_queued_manual_task = -1;
+    g_tx_mode_override = 0xFF;
+    g_tx_freq_override = 0;
+    s_idle_enter_ms = 0;
+    beacon_set_state(ST_TX_PREPARE);
+    return;
+  }
   beacon_set_state(ST_IDLE);      
 }    
   
@@ -503,7 +513,17 @@ static void st_error_recovery() {
 }  
 
 void beacon_manual_run_task(uint8_t idx) {
-  if (idx >= MAX_SCHEDULE_TASKS || rt.is_transmitting) return;
+  if (idx >= MAX_SCHEDULE_TASKS) return;
+  if (rt.is_transmitting) {
+    // Если сейчас идёт другая передача (расписание или ключ) — прерываем её и ставим новую в очередь
+    s_queued_manual_task = (int8_t)idx;
+    if (rt.tx_owner == TX_OWNER_KEY) {
+      keyer_init(); // сбросить горячий хвост ключа
+    } else {
+      beacon_request_tx_stop(TX_STOP_CMD);
+    }
+    return;
+  }
   s_tx_task = (int8_t)idx;
   g_tx_mode_override = 0xFF;
   g_tx_freq_override = 0;

@@ -483,13 +483,23 @@ static void eng_poll(void) {
                     (device_SI[0] == 1 && device_SI[1] == s_wire_no && (device_SI[2] != s_sda || device_SI[3] != s_scl));
 
   if (target_contrast != s_cur_contrast) {
-    if (!rt.is_transmitting || rt.active_backend != VFO_BACKEND_SI5351) {
+    bool si_tx = (rt.is_transmitting && rt.active_backend == VFO_BACKEND_SI5351);
+    if (true) {
       if (shared_bus) oled_bus_restart();
       oled_cmd(0x81);
       oled_cmd(target_contrast);
       s_cur_contrast = target_contrast;
+      if (si_tx && device_SI[0] == 1 && device_SI[1] == s_wire_no) {
+        s_wire->end();
+        s_wire->setSDA(device_SI[2]);
+        s_wire->setSCL(device_SI[3]);
+        s_wire->begin();
+        s_wire->setClock(400000);
+        s_oled_owns_bus = false;
+      }
     }
   }
+
 
   static bool s_was_enc_ui = false;
   static char prev_menu[4][OLED_COLS];
@@ -546,13 +556,19 @@ static void eng_poll(void) {
   }
 
   if (!oled_dirty_pages) return;
-  if (rt.is_transmitting && rt.active_backend == VFO_BACKEND_SI5351) return;
 
-  if (rt.state == ST_TX_ACTIVE) {
+  bool fast_enc = enc_ui_owns_oled();
+  bool si_tx    = (rt.is_transmitting && rt.active_backend == VFO_BACKEND_SI5351);
+  // Разрешаем мгновенную перерисовку при любом недавнем действии валкодера (в т.ч. при возврате на экран 1/5)
+  bool enc_just_used = fast_enc || (s_last_act_ms != 0 && (uint32_t)(millis() - s_last_act_ms) < 500UL);
+
+  if (si_tx) {
+    if (!enc_just_used) return;
+  } else if (rt.state == ST_TX_ACTIVE) {
     bool cw_win   = (pdds_cw_mode && !vfo_is_keyed());
     bool rtty_win = rtty_display_window_ok();
     bool slot_win = (oled_slot_until_us != 0 && time_us_64() < oled_slot_until_us);
-    if (!cw_win && !rtty_win && !slot_win) return;
+    if (!cw_win && !rtty_win && !slot_win && !enc_just_used) return;
     oled_slot_until_us = 0;
   }
 
@@ -560,7 +576,6 @@ static void eng_poll(void) {
     oled_bus_restart();
   }
 
-  bool fast_enc = enc_ui_owns_oled();
   for (uint8_t page = 0; page < OLED_ROWS; page++) {
     if (oled_dirty_pages & (1u << page)) {
       oled_dirty_pages &= ~(1u << page);
@@ -569,8 +584,18 @@ static void eng_poll(void) {
       } else {
         oled_render_page(page);
       }
-      if (!fast_enc) break;
+      if (!enc_just_used) break;
     }
+  }
+
+  // Если шина Wire1 общая с Si5351 и идёт передача — сразу возвращаем пины синтезатору
+  if (si_tx && device_SI[0] == 1 && device_SI[1] == s_wire_no) {
+    s_wire->end();
+    s_wire->setSDA(device_SI[2]);
+    s_wire->setSCL(device_SI[3]);
+    s_wire->begin();
+    s_wire->setClock(400000);
+    s_oled_owns_bus = false;
   }
 }
   
