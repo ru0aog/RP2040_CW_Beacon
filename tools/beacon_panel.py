@@ -921,7 +921,7 @@ class BeaconPanel(tk.Tk):
                                    if (self._set_win and self._set_win.winfo_exists()) else None)
                     if self._probing:
                         # Во время автопоиска сразу шлём PING для быстрой проверки ответа
-                        self._set_lamp("#ffd977", "PROBING")
+                        self._set_lamp("#ffee00", "PROBING")
                         self.st_info_var.set("проверка...")
                         self.tx_q.put("PING")
                     else:
@@ -1053,8 +1053,8 @@ class BeaconPanel(tk.Tk):
         prog = f" sym={idx}/{total}" if idx else ""        
         self.status_var.set(f" {name}  mode={mode}  freq={freq}{prog}{sym}")  
         # лампа + строка состояния + прогресс-бар  
-        lamp = {2: ("#00dd00", "READY"), 6: ("#ffd977", "PREPARE"),    
-                7: ("#ff3131", "ON AIR"), 8: ("#ffd977", "STOPPING")}    
+        lamp = {2: ("#00dd00", "READY"), 6: ("#ffee00", "PREPARE"),    
+                7: ("#ff3131", "ON AIR"), 8: ("#ffee00", "STOPPING")}    
         color, lname = lamp.get(st, ("gray", name))    
         self._set_lamp(color, lname)    
         self._st_state = st          # для цвета вспышки PONG    
