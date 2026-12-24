@@ -648,14 +648,19 @@ void loop() {
   fm_update();      
   serial_cmd_poll();  
   gui_status_poll();            // репортер [ST] — Core 0, рядом с serial_cmd  
-  rtc_poll();
-  sensors_poll(); // фоновый неблокирующий опрос DS18B20 (1-Wire)
-  gps_poll();     // разбор NMEA и контроль питания GPS
   vfo_poll();
   keyer_poll();   // опрос педалей 1 мс; внутри — конфликт с расписанием и сторож
   enc_ui_poll();  // опрос энкодера, жестов кнопки и таймера автосохранения 10 с
-  led_poll();        
-  disp_poll();                  // статус-строка + перерисовка по dirty  
+  if (!keyer_paddle()) disp_poll(); // обновление экрана при отпущенных педалях
+
+  // Во время работы на ключе пропускаем тяжёлые опросы датчиков/GPS/RTC,
+  // чтобы отклик на замыкание ключа был < 1 мс
+  if (!keyer_paddle() && !keyer_tx()) {
+    rtc_poll();
+    sensors_poll(); // фоновый неблокирующий опрос DS18B20 (1-Wire)
+    gps_poll();     // разбор NMEA и контроль питания GPS
+    led_poll();
+  }
   
   switch (rt.state) {    
     case ST_IDLE:           if (!rt.is_transmitting) st_idle();  break;  // ключ держит тракт — idle-активность глушим  

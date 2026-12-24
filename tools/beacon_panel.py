@@ -1183,7 +1183,7 @@ class ScheduleEditor(tk.Toplevel):
         "OLIVIA", "CONTESTIA", "MFSK", "THOR", "DOMINOEX", "FSQ", "IFKP", "OFF",
     ]
     MACROS = [
-        "{CALL}", "{LOC}", "{FREQ}", "{MODE}", "{WPM}",
+        "{CALL}", "{LOC}", "{GPS}", "{GLOC}", "{FREQ}", "{MODE}", "{WPM}",
         "{TIME}", "{DATE}", "{TEMP}", "{RSID}", "{CAR=3}", "{PAUSE=2}", "{REP=2}",
     ]
 
@@ -1658,6 +1658,8 @@ class PinSettingsEditor(tk.Toplevel):
             ("PWR_DS_MODE",  "Режим питания часов DS3231", "1: Авто", PWR_MODES),
             ("PIN_PWR_BM",   "Питание термодатчика DS18B20 / климата", "-1", PIN_CHOICES),
             ("PWR_BM_MODE",  "Режим питания термодатчика DS18B20", "1: Авто", PWR_MODES),
+            ("PIN_PWR_GPS",  "Ключ питания GPS-приёмника (NEO)", "-1", PIN_CHOICES),
+            ("PWR_GPS_MODE", "Режим питания GPS-приёмника", "1: Авто", PWR_MODES),
             ("PWR_INV",      "Полярность ключей питания и УМ", "0: Прямой (HIGH)", INV_CHOICES),
         ]),
     ]
@@ -1686,11 +1688,14 @@ class PinSettingsEditor(tk.Toplevel):
             ("SUBBAND_F2",    "Граница диапазонов 2 -> 3, Гц", "11000000", None),
             ("SUBBAND_F3",    "Граница диапазонов 3 -> 4, Гц", "22000000", None),
         ]),
+        ("GPS-приёмник (NMEA 9600 бод / 1PPS)", [
+            ("PIN_GPS_RX",   "UART RX от GPS (1,5,9,13,17,21,25,29)", "-1", ["-1", "1", "5", "9", "13", "17", "21", "25", "29"]),
+            ("PIN_GPS_PPS",  "Импульс 1PPS от GPS (-1 = не используется)", "-1", PIN_CHOICES),
+        ]),
         ("Калибровка опорного генератора", [
             ("XOSC_PPB",     "Коррекция кварца XOSC (ppb, со знаком +/-)", "0", None),
         ]),
     ]
-
 
     def __init__(self, master: BeaconPanel):
         super().__init__(master)
@@ -1846,7 +1851,7 @@ class PinSettingsEditor(tk.Toplevel):
                     continue
                 if tag in known:
                     self._set_choice_val(tag, val)
-                elif not tag.startswith("PIN_GPS_"):
+                else:
                     self.extra_lines.append(f"[{tag}]={val}")
 
         self._cancel_read_timeout()

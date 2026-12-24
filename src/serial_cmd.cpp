@@ -21,6 +21,7 @@
 #include "vfo/vfo_pdds.h"           // PIO-DDS: pll_sys автотюн + MASH на sm.clkdiv
 #include "ui/gui_cmd.h"             // GTX/STMON — машинный интерфейс для панели
 #include "sensors/sensors.h"
+#include "gps/gps.h"
 
 #include <hardware/flash.h>    
 #include <pico/platform.h>          // XIP_BASE   
@@ -60,6 +61,7 @@ static void cmd_help() {
   Serial.println(F("-- Система --"));
   Serial.println(F("STATS   — состояние: state/usb/rtc/vfo/tx, clk_sys, vsel, паспорт"));
   Serial.println(F("SENSORS — состояние датчиков климата (DS18B20 / RTC)"));
+  Serial.println(F("GPS     — статус GPS-модуля NEO, координаты, QTH-локатор и 1PPS"));
   Serial.println(F("PING    — heartbeat: ответ PONG (для GUI-панели)"));
   Serial.println(F("SCAN    — полный рескан I2C + пересборка DEVICES.TBL"));
   Serial.println(F("DEVICES — дамп DEVICES.TBL, DEVTABLE — таблица устройств"));
@@ -169,6 +171,7 @@ static void cmd_status() {
     Serial.println(F(" Данные аппаратного паспорта отсутствуют (не найдены во Flash)"));
   }
   sensors_print_stats();
+  gps_print_stats();
   Serial.println(F("============================================================================\r\n"));
 }
   
@@ -887,6 +890,8 @@ static void serial_cmd_exec(char* cmd) {
   else if (!strcmp(cmd, "PING"))   Serial.println(F("PONG"));  // heartbeat панели  
   else if (!strcmp(cmd, "STATS"))  cmd_status();
   else if (!strcmp(cmd, "SENSORS")) sensors_print_stats();
+  else if (!strcmp(cmd, "GPS"))    gps_print_stats();
+  else if (!strcmp(cmd, "GGPS"))   gui_cmd_ggps();
   else if (!strcmp(cmd, "DIAG"))   diag_print_log();
   else if (!strcmp(cmd, "GTXREAD")) {
             gui_cmd_gtxread(); }

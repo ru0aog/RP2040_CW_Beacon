@@ -54,8 +54,14 @@ static volatile bool s_squeeze_mem;       // squeeze memory для Iambic B (IRQ
 static volatile bool s_last_dash;         // чередование в squeeze (IRQ пишет)    
 static volatile bool s_last_paddle_dash;  // plain/ultimatic: последняя нажатая (poll пишет, IRQ читает)  
   
+// Время удержания тракта ключа в «горячей» готовности после последнего знака (мс).
+// Пока таймер не истёк, УМ и реле ФНЧ не отключаются — отклик на нажатие мгновенный (< 1 мс).
+static const uint32_t KEY_TAIL_MS = 2500UL; // 2.5 секунды (можно задать 1500..5000 мс)
+
 // сессия TX  
 static bool     s_tx_own;         // мы держим TX_OWNER_KEY  
+static uint32_t s_tail_until_ms;  // дедлайн горячего удержания тракта (0 = не активен)
+static uint32_t s_subband_freq;   // частота, на которую уже выставлены реле ФНЧ
 static uint32_t s_down_since;     // начало непрерывного нажатия (сторож)  
 static bool     s_wd_latch;       // сторож сработал — ждём отпускания обеих  
   
@@ -104,6 +110,10 @@ void keyer_set_freq_hz(uint32_t hz) {
   if (hz < 8000UL || hz > 256000000UL) return;
   s_active_freq = hz;
   s_grid_freq = 0;              // при следующем нажатии VFO перестроится на новую частоту
+  if (keyer_cw_tx_mode() || s_tx_own) {
+    power_set_subband(hz);
+    s_subband_freq = hz;
+  }
 }
 
 uint16_t keyer_tone_hz(void) {
@@ -210,59 +220,78 @@ static void dah_isr(void) { key_isr(hw_cfg.pin_key_dah, &s_dah_isr_raw, &s_dah_i
 // ----------------------------------------------------------------------------  
 // Сессия TX: захват/освобождение тракта  
 // ----------------------------------------------------------------------------  
+static void tx_release_hot(void) {
+  key_hw(false);
+  if (s_tx_own) {
+    power_set_amp(false);
+    if (!keyer_cw_tx_mode()) {
+      power_subband_off();
+      s_subband_freq = 0;
+    }
+    if (vfo_active_backend() == VFO_BACKEND_DDS) power_set_si(false);
+    led_tx(false);
+    rt.is_transmitting = false;
+    beacon_tx_release(TX_OWNER_KEY);
+    s_tx_own = false;
+  }
+  s_tail_until_ms = 0;
+  s_dit_mem = s_dah_mem = s_squeeze_mem = false;
+  s_st = KS_IDLE;
+}
+
 static void tx_begin(void) {  
-  if (s_tx_own) return;  
-  if (rt.is_transmitting) {  
-    // конфликт с расписанием: снимаем задачу, ждём release в KS_ACQUIRE  
-    beacon_request_tx_stop(TX_STOP_KEY);  
-    s_st = KS_ACQUIRE;  
-    return;  
-  }  
-  if (!beacon_tx_acquire(TX_OWNER_KEY)) { s_st = KS_ACQUIRE; return; }  
-  // частота: активная частота ключа (KEY_FREQ / валкодер / последняя CW / FREQ_PANEL)
   uint32_t f = keyer_get_freq_hz();  
   if (!f) {                                   // нет частоты — нечего ключить  
-    beacon_tx_release(TX_OWNER_KEY);  
     s_st = KS_IDLE;  
     return;  
   }  
-  // Свой кэш не держим: внутренний кэш pdds_eng_prepare_grid сам  
-  // отслеживает base/step/ntones/clk_sys/snap — на повторном вызове с теми  
-  // же параметрами будет кэш-хит без переinit. А если между нажатиями  
-  // кто-то снял clk-boost или перестроил сетку — здесь честный переinit,  
-  // а не выход на протухшей тон-таблице (это и была «посадка» на каждом  
-  // символе: boost снимался, а наш кэш пропускал переinit).  
+
+  // Если тракт уже прогрет (горячее удержание) и частота не менялась — стартуем за 0 мс!
+  if (s_tx_own && s_grid_freq == f) {
+    s_tail_until_ms = millis() + KEY_TAIL_MS;
+    return;
+  }
+
+  if (!s_tx_own) {
+    if (rt.is_transmitting) {  
+      // конфликт с расписанием: снимаем задачу, ждём release в KS_ACQUIRE  
+      beacon_request_tx_stop(TX_STOP_KEY);  
+      s_st = KS_ACQUIRE;  
+      return;  
+    }  
+    if (!beacon_tx_acquire(TX_OWNER_KEY)) { s_st = KS_ACQUIRE; return; }  
+  }
+
   if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {  
     diag_count_vfo_error(vfo_active_backend());  
-    beacon_tx_release(TX_OWNER_KEY);  
+    if (!s_tx_own) beacon_tx_release(TX_OWNER_KEY);  
     s_st = KS_IDLE;  
     return;  
   }  
   s_grid_freq = f;  
-  power_set_subband(f);
+
+  bool need_relay_wait = (s_subband_freq != f);
+  if (need_relay_wait) {
+    power_set_subband(f);
+    s_subband_freq = f;
+  }
   if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
-  busy_wait_us(5000); // дать реле ФНЧ сработать до подачи несущей
+  if (need_relay_wait) {
+    busy_wait_us(5000); // задержка только если реле ФНЧ реально переключалось
+  }
   power_set_amp(true);
   rt.is_transmitting = true;          // планировщик видит тракт занятым    
   s_tx_own = true;    
+  s_tail_until_ms = millis() + KEY_TAIL_MS;
 }    
   
 static void tx_end(void) {  
-  key_hw(false);                          // гасим несущую даже при рассинхроне флагов  
-  if (s_tx_own) {  
-    power_set_amp(false);
-    power_subband_off();
-    if (vfo_active_backend() == VFO_BACKEND_DDS) power_set_si(false);
-    led_tx(false);  
-    rt.is_transmitting = false;  
-    beacon_tx_release(TX_OWNER_KEY);  
-    s_tx_own = false;  
+  key_hw(false);                          // гасим несущую и пищалку, но УМ и ФНЧ держим в хвосте!
+  if (s_tx_own) {
+    s_tail_until_ms = millis() + KEY_TAIL_MS;
   }
-  // VFO НЕ разбираем: сетка остаётся на s_grid_freq, следующее нажатие  
-  // ключится без переinit — фаза/clk_sys не дёргаются, тон чистый.  
-  // Расписание при своём захвате переинициализирует VFO под себя. 
-  s_dit_mem = s_dah_mem = s_squeeze_mem = false;   // баг №9: чистим память  
-  s_st = KS_IDLE;                         // баг №1: иначе автомат играет без захвата  
+  s_dit_mem = s_dah_mem = s_squeeze_mem = false;
+  s_st = KS_IDLE;
 }  
   
 // ----------------------------------------------------------------------------  
@@ -302,7 +331,7 @@ static uint8_t next_element(void) {
 // ----------------------------------------------------------------------------  
 void keyer_init(void) {    
   // повторный вызов из st_config_update: активную сессию закрываем корректно    
-  if (s_tx_own) tx_end();    
+  if (s_tx_own) tx_release_hot();    
   tone_off();                              // сидетон не должен залипать    
   s_st = KS_IDLE;    
   s_key_down = false;    
@@ -366,7 +395,7 @@ void keyer_init(void) {
   
 void keyer_set_mode(uint8_t m) {    
   if (m > 6) return;    
-  if (s_tx_own) tx_end();    
+  if (s_tx_own) tx_release_hot();    
   tone_off();    
   s_mode = m;  
   s_dit_mem = s_dah_mem = s_squeeze_mem = false;  
@@ -401,13 +430,15 @@ void keyer_poll(void) {
       Serial.printf("[MODE_SW] переключён в режим %s\n",
                     s_cw_tx_active ? "CW-TX (ключ)" : "BEACON (маяк)");
       if (s_cw_tx_active) {
-        // Перешли в режим CW-передатчика: если шла передача маяка — немедленно гасим
+        // Перешли в режим CW-передатчика: заранее выставляем реле ФНЧ на рабочую частоту
+        uint32_t f0 = keyer_get_freq_hz();
+        if (f0) { power_set_subband(f0); s_subband_freq = f0; }
         if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) {
           beacon_request_tx_stop(TX_STOP_KEY);
         }
       } else {
-        // Перешли в режим Маяка: немедленно отпускаем тракт ключа
-        if (s_key_down || s_tx_own) tx_end();
+        // Перешли в режим Маяка: немедленно отпускаем тракт ключа и реле ФНЧ
+        if (s_key_down || s_tx_own) tx_release_hot();
         s_dit_lvl = s_dah_lvl = false;
         s_dit_mem = s_dah_mem = s_squeeze_mem = false;
       }
@@ -416,7 +447,7 @@ void keyer_poll(void) {
 
   // В режиме МАЯКА (при назначенном PIN_MODE_SW) внешний ключ полностью заблокирован
   if (s_mode == KM_OFF || keyer_locked_by_beacon_mode()) {  
-    if (s_key_down || s_tx_own) tx_end();   // гасим ключ И отпускаем тракт  
+    if (s_key_down || s_tx_own) tx_release_hot();   // немедленно освобождаем тракт
     return;  
   }   
   
@@ -479,7 +510,7 @@ void keyer_poll(void) {
         now - s_down_since > (uint32_t)hw_cfg.key_wd_s * 1000UL) {  
       s_wd_latch = true;  
       diag_event(EV_TX_ABORT, TX_STOP_KEY);   // маркер в журнал  
-      tx_end();  
+      tx_release_hot();  
       Serial.println(F("[KEY] watchdog — key-up"));  
     }  
   } else { s_down_since = 0; s_wd_latch = false; }  
@@ -491,7 +522,7 @@ void keyer_poll(void) {
   if (s_mode == KM_STRAIGHT || s_mode == KM_BUG) {  
     bool straight_pin = (s_mode == KM_STRAIGHT) ? s_dit_lvl : s_dah_lvl;  
     if (straight_pin) {  
-      if (!s_tx_own) tx_begin();  
+      if (!s_tx_own || s_grid_freq != keyer_get_freq_hz()) tx_begin();  
       // bug: поднимаем ключ в IDLE и в паузе между точками — тире не рвётся  
       if (s_tx_own && (s_mode == KM_STRAIGHT || s_st == KS_IDLE || s_st == KS_SPACE))  
         key_hw(true);  
@@ -517,8 +548,8 @@ void keyer_poll(void) {
         key_hw(true);  
         s_phase_end = now + elem_ms(s_dash);  
         s_st = KS_ELEMENT;  
-      } else if (s_tx_own) {  
-        tx_end();                             // педали отпущены, а тракт наш — отпустить  
+      } else if (s_tx_own && s_tail_until_ms != 0 && (int32_t)(now - s_tail_until_ms) >= 0) {  
+        tx_release_hot();                     // время горячего удержания истекло — отпустить тракт
       }  
       break;  
   

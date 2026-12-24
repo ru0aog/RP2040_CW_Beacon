@@ -12,6 +12,7 @@
 #include "../storage/config_parser.h"
 #include "../board_init.h"
 #include "../disp/oled.h"
+#include "../gps/gps.h"
 #include "../watchdog.h"
 
 #include <Adafruit_TinyUSB.h>
@@ -396,4 +397,14 @@ bool gui_cmd_gsetwrite_commit(const uint8_t* data, uint32_t len) {
     Serial.printf("OK GSETWRITE: %lu bytes saved & parsed\r\n", (unsigned long)len);
     return true;
 }
+
+// --- GGPS -------------------------------------------------------------------
+void gui_cmd_ggps(void) {
+    Serial.printf("GGPS=%d coords=\"%s\" loc=%s pps=%lu\r\n",
+                  gps_has_fix() ? 1 : 0,
+                  gps_coords_str(),
+                  gps_locator_str(),
+                  (unsigned long)gps_pps_count());
+}
+
 

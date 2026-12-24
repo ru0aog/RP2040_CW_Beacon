@@ -21,5 +21,6 @@ bool gui_cmd_gtxwrite_commit(const uint8_t* data, uint32_t len);
 void gui_cmd_gsetread(void);
 // GSETWRITE — запись нового содержимого SET.TXT в RAM + парсер + Flash
 bool gui_cmd_gsetwrite_commit(const uint8_t* data, uint32_t len);
-
+// GGPS — компактный машинный статус GPS для панели управления
+void gui_cmd_ggps(void);
 
