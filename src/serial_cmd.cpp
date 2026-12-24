@@ -20,6 +20,7 @@
 #include "vfo/vfo_dds.h"            // DDS-тонгенератор на PLL_USB + CLOCK_GPOUT
 #include "vfo/vfo_pdds.h"           // PIO-DDS: pll_sys автотюн + MASH на sm.clkdiv
 #include "ui/gui_cmd.h"             // GTX/STMON — машинный интерфейс для панели
+#include "sensors/sensors.h"
 
 #include <hardware/flash.h>    
 #include <pico/platform.h>          // XIP_BASE   
@@ -58,6 +59,7 @@ static void cmd_help() {
   Serial.println(F("--- Команды (? = HELP) ---"));
   Serial.println(F("-- Система --"));
   Serial.println(F("STATS   — состояние: state/usb/rtc/vfo/tx, clk_sys, vsel, паспорт"));
+  Serial.println(F("SENSORS — состояние датчиков климата (DS18B20 / RTC)"));
   Serial.println(F("PING    — heartbeat: ответ PONG (для GUI-панели)"));
   Serial.println(F("SCAN    — полный рескан I2C + пересборка DEVICES.TBL"));
   Serial.println(F("DEVICES — дамп DEVICES.TBL, DEVTABLE — таблица устройств"));
@@ -166,10 +168,9 @@ static void cmd_status() {
   } else {
     Serial.println(F(" Данные аппаратного паспорта отсутствуют (не найдены во Flash)"));
   }
+  sensors_print_stats();
   Serial.println(F("============================================================================\r\n"));
 }
-
-
   
 static void cmd_fmtable() {  
   static const char* names[FM_COUNT] =  
@@ -885,6 +886,7 @@ static void serial_cmd_exec(char* cmd) {
   if      (!strcmp(cmd, "HELP") || !strcmp(cmd, "?"))  cmd_help();  
   else if (!strcmp(cmd, "PING"))   Serial.println(F("PONG"));  // heartbeat панели  
   else if (!strcmp(cmd, "STATS"))  cmd_status();
+  else if (!strcmp(cmd, "SENSORS")) sensors_print_stats();
   else if (!strcmp(cmd, "DIAG"))   diag_print_log();
   else if (!strcmp(cmd, "GTXREAD")) {
             gui_cmd_gtxread(); }

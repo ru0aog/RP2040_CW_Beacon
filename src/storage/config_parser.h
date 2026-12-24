@@ -21,6 +21,7 @@ struct HwConfig {
   int8_t  pin_pwr_si;         // питание Si5351            [PIN_PWR_SI]  
   int8_t  pin_pwr_ds;         // питание RTC (не отключаем основной!) [PIN_PWR_DS]  
   int8_t  pin_pwr_bm;         // питание датчиков          [PIN_PWR_BM]  
+  int8_t  pin_1wire;          // шина 1-Wire (DS18B20)     [PIN_1WIRE]
   uint8_t pwr_si_mode;        // 0=выкл, 1=авто, 2=всегда вкл [PWR_SI_MODE]
   uint8_t pwr_ds_mode;        // 0=выкл, 1=авто, 2=всегда вкл [PWR_DS_MODE]
   uint8_t pwr_bm_mode;        // 0=выкл, 1=авто, 2=всегда вкл [PWR_BM_MODE]

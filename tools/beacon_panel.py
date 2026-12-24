@@ -1651,7 +1651,11 @@ class PinSettingsEditor(tk.Toplevel):
             ("SUBBAND_F2",    "Граница диапазонов 2 -> 3, Гц", "11000000", None),
             ("SUBBAND_F3",    "Граница диапазонов 3 -> 4, Гц", "22000000", None),
         ]),
+        ("Калибровка опорного генератора", [
+            ("XOSC_PPB",     "Коррекция кварца XOSC (ppb, со знаком +/-)", "0", None),
+        ]),
     ]
+
 
     def __init__(self, master: BeaconPanel):
         super().__init__(master)

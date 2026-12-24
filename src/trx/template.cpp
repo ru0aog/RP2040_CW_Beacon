@@ -6,7 +6,8 @@
 #include "../config.h"  
 #include "../rtc.h"  
 #include "../storage/config_parser.h"   // tx_cfg  
-#include "../modes/mode_iface.h"        // mode_by_id, ModeDesc  
+#include "../modes/mode_iface.h"        // mode_by_id, ModeDesc
+#include "../sensors/sensors.h"         // sensors_temp_x10 (DS18B20 -> DS3231)
 #include "../diagnostics.h"             // diag_event (предупреждения)  
   
 extern uint32_t g_tx_seq;               // счётчик успешных TX (RP2040_CW_Beacon.cpp)  
@@ -72,7 +73,7 @@ static void tpl_emit(TplW* w, uint8_t mid, const TxTplCtx* ctx) {
     case M_SEQ:  tw_u32(w, g_tx_seq + 1);             break; // номер ЭТОЙ передачи  
     case M_UP:   tw_u32(w, millis() / 1000);          break;  
     case M_TEMP: {  
-      int16_t t = rtc_temperature_x10();  
+      int16_t t = sensors_temp_x10();  
       if (t == INT16_MIN) { tw_puts(w, "NA"); break; }  
       snprintf(b, sizeof(b), "%d.%d", t / 10, abs(t % 10));  
       tw_puts(w, b);  

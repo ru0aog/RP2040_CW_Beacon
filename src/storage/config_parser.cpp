@@ -93,6 +93,7 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->pin_pwr_si     = -1;  
   hw->pin_pwr_ds     = -1;  
   hw->pin_pwr_bm     = -1;  
+  hw->pin_1wire      = -1;  
   hw->pwr_si_mode    = 1;           // 1 = авто по требованию
   hw->pwr_ds_mode    = 1;
   hw->pwr_bm_mode    = 1;
@@ -170,6 +171,7 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
   if (find_tag(t, len, "PIN_PWR_SI",   &s)) hw->pin_pwr_si   = parse_pin(s, hw->pin_pwr_si);
   if (find_tag(t, len, "PIN_PWR_DS",   &s)) hw->pin_pwr_ds   = parse_pin(s, hw->pin_pwr_ds);
   if (find_tag(t, len, "PIN_PWR_BM",   &s)) hw->pin_pwr_bm   = parse_pin(s, hw->pin_pwr_bm);
+  if (find_tag(t, len, "PIN_1WIRE",    &s)) hw->pin_1wire    = parse_pin(s, hw->pin_1wire);
   if (find_tag(t, len, "PWR_SI_MODE",  &s)) hw->pwr_si_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
   if (find_tag(t, len, "PWR_DS_MODE",  &s)) hw->pwr_ds_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
   if (find_tag(t, len, "PWR_BM_MODE",  &s)) hw->pwr_bm_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
@@ -456,6 +458,7 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[PIN_PWR_SI]=-1\r\n"  
     "[PIN_PWR_DS]=-1\r\n"  
     "[PIN_PWR_BM]=-1\r\n"  
+    "[PIN_1WIRE]=-1\r\n"  
     "[PWR_SI_MODE]=1\r\n"
     "[PWR_DS_MODE]=1\r\n"
     "[PWR_BM_MODE]=1\r\n"
