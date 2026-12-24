@@ -204,7 +204,7 @@ static bool   s_big_active = false;
 // ===========================================================================
 // НАСТРОЙКИ АВТОМАТИЧЕСКОЙ ЯРКОСТИ OLED (в одном месте)
 // ===========================================================================
-static const uint8_t  OLED_DIM_CONTRAST   = 127u;     // дежурная яркость (~50%, 0..255)
+static const uint8_t  OLED_DIM_CONTRAST   = 8u;      // дежурная яркость (сильное затухание, 0..255)
 static const uint8_t  OLED_FULL_CONTRAST  = 255u;     // полная яркость при активности (100%)
 static const uint32_t OLED_DIM_TIMEOUT_MS = 10000UL;  // время до снижения яркости, мс
 // ===========================================================================
@@ -261,15 +261,18 @@ void disp_tx_slot_us(uint32_t dur_us) {
   }
 }
 
+static bool s_oled_owns_bus = false;
+
 // Возврат пинов и частоты шины перед отрисовкой кадра (если Wire/Wire1 делится с RTC/Si5351)
 static void oled_bus_restart(void) {
   if (!s_wire) return;
   s_wire->end();
-  i2c_bus_recovery(s_sda, s_scl);
   s_wire->setSDA(s_sda);
   s_wire->setSCL(s_scl);
   s_wire->begin();
   s_wire->setClock(400000);
+  s_wire->setTimeout(50);
+  s_oled_owns_bus = true;
 }
   
 // ---------------------------------------------------------------------------  
@@ -464,8 +467,9 @@ static bool eng_init(uint8_t wire_no, uint8_t sda, uint8_t scl, uint8_t addr) {
   }  
   oled_col = 0;  
   oled_dirty_pages = 0x0Fu;  
-  s_cur_contrast = OLED_DIM_CONTRAST;
-  s_last_act_ms  = 0;
+  s_cur_contrast  = OLED_DIM_CONTRAST;
+  s_last_act_ms   = 0;
+  s_oled_owns_bus = true;
   return true;  
 }  
   
@@ -475,12 +479,12 @@ static void eng_poll(void) {
   uint8_t target_contrast = (s_last_act_ms != 0 && (uint32_t)(millis() - s_last_act_ms) < OLED_DIM_TIMEOUT_MS)
                             ? OLED_FULL_CONTRAST
                             : OLED_DIM_CONTRAST;
+  bool shared_bus = (device_DS[0] == 1 && device_DS[1] == s_wire_no && (device_DS[2] != s_sda || device_DS[3] != s_scl)) ||
+                    (device_SI[0] == 1 && device_SI[1] == s_wire_no && (device_SI[2] != s_sda || device_SI[3] != s_scl));
+
   if (target_contrast != s_cur_contrast) {
     if (!rt.is_transmitting || rt.active_backend != VFO_BACKEND_SI5351) {
-      if ((device_DS[0] == 1 && device_DS[1] == s_wire_no && (device_DS[2] != s_sda || device_DS[3] != s_scl)) ||
-          (device_SI[0] == 1 && device_SI[1] == s_wire_no && (device_SI[2] != s_sda || device_SI[3] != s_scl))) {
-        oled_bus_restart();
-      }
+      if (shared_bus) oled_bus_restart();
       oled_cmd(0x81);
       oled_cmd(target_contrast);
       s_cur_contrast = target_contrast;
@@ -552,11 +556,11 @@ static void eng_poll(void) {
     oled_slot_until_us = 0;
   }
 
-  if ((device_DS[0] == 1 && device_DS[1] == s_wire_no && (device_DS[2] != s_sda || device_DS[3] != s_scl)) ||
-      (device_SI[0] == 1 && device_SI[1] == s_wire_no && (device_SI[2] != s_sda || device_SI[3] != s_scl))) {
+  if (shared_bus) {
     oled_bus_restart();
   }
 
+  bool fast_enc = enc_ui_owns_oled();
   for (uint8_t page = 0; page < OLED_ROWS; page++) {
     if (oled_dirty_pages & (1u << page)) {
       oled_dirty_pages &= ~(1u << page);
@@ -565,7 +569,7 @@ static void eng_poll(void) {
       } else {
         oled_render_page(page);
       }
-      break;
+      if (!fast_enc) break;
     }
   }
 }

@@ -1706,8 +1706,8 @@ class PinSettingsEditor(tk.Toplevel):
         win_w = min(1320, max(1120, scr_w - 60))    # стартовая ширина окна
         win_h = min(760, max(620, scr_h - 80))      # стартовая высота окна
         # self.geometry(f"{win_w}x{win_h}")
-        self.geometry("1120x620")                   # задать размер окна жёстко
-        self.minsize(1120, 620)                     # минимальные размеры окна
+        self.geometry("1120x680")                   # задать размер окна жёстко
+        self.minsize(1120, 680)                     # минимальные размеры окна
 
 
         self.vars = {}          # tag -> tk.StringVar
