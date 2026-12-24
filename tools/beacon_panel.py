@@ -8,7 +8,8 @@
 import queue  
 import re  
 import threading  
-import time  
+import time
+import traceback
 import tkinter as tk  
 from tkinter import ttk, scrolledtext  
   
@@ -187,14 +188,12 @@ class SerialWorker(threading.Thread):
                     ser.baudrate = BAUD
                     ser.timeout = READ_TIMEOUT
                     ser.write_timeout = 0.5
+                    ser.xonxoff = False
+                    ser.rtscts = False
+                    ser.dsrdtr = False
                     ser.dtr = True
                     ser.rts = True
                     ser.open()
-                    try:
-                        ser.setDTR(True)
-                        ser.setRTS(True)
-                    except Exception:
-                        pass
                     with self._lock:
                         if not self._want_conn or self.port_name != port:
                             try: ser.close()
@@ -781,7 +780,25 @@ class BeaconPanel(tk.Tk):
         else:
             self._send(main_cmd)
   
-    def _drain_queue(self):  
+    def _drain_queue(self):
+        """Неубиваемый планировщик обработки очереди Tkinter."""
+        try:
+            self._drain_queue_impl()
+        except Exception:
+            err = traceback.format_exc()
+            try:
+                print("[GUI QUEUE EXCEPTION]\n" + err, flush=True)
+                self._log("!! Ошибка обработки очереди GUI:\n" + err.strip().splitlines()[-1], "sys")
+            except Exception:
+                pass
+        finally:
+            try:
+                if self.winfo_exists():
+                    self.after(50, self._drain_queue)
+            except tk.TclError:
+                pass
+
+    def _drain_queue_impl(self):  
         try:  
             while True:  
                 kind, text = self.ui_q.get_nowait()  
@@ -828,10 +845,9 @@ class BeaconPanel(tk.Tk):
                     if "<<SET_END>>" in stxt and self._set_reading:
                         self._set_reading = False
                         self._set_request_pending = False
+                        self._log(f"SET.TXT принят ({len(self._set_read_lines)} строк)", "sys")
                         if self._set_win and self._set_win.winfo_exists():
                             self._set_win.load_raw_text("\n".join(self._set_read_lines))
-                        else:
-                            self._log(f"SET.TXT получен ({len(self._set_read_lines)} строк)", "sys")
                         continue
                     if self._set_reading:
                         self._set_read_lines.append(text)
@@ -927,7 +943,6 @@ class BeaconPanel(tk.Tk):
             self._log("!! таймаут чтения TX.TXT (нет <<TX_END>>)", "sys")
             if self._sched_win and self._sched_win.winfo_exists():
                 self._sched_win.load_raw_text("\n".join(self._tx_read_lines))
-        self.after(50, self._drain_queue)  
 
     def _confirm_probed_port(self):
         port = self.port_var.get()
@@ -1642,8 +1657,13 @@ class PinSettingsEditor(tk.Toplevel):
         super().__init__(master)
         self.panel = master
         self.title("Настройки пинов, питания и поддиапазонов (SET.TXT)")
-        self.geometry("1260x640")
-        self.minsize(1120, 560)
+        scr_w = self.winfo_screenwidth()
+        scr_h = self.winfo_screenheight()
+        win_w = min(1320, max(1120, scr_w - 60))
+        win_h = min(760, max(620, scr_h - 80))
+        self.geometry(f"{win_w}x{win_h}")
+        self.minsize(1120, 620)
+
 
         self.vars = {}          # tag -> tk.StringVar
         self.widgets = {}       # tag -> tk.Widget
@@ -1694,9 +1714,9 @@ class PinSettingsEditor(tk.Toplevel):
     def _build_groups(self, parent, groups):
         for grp_title, items in groups:
             lf = ttk.LabelFrame(parent, text=grp_title)
-            lf.pack(fill="x", pady=4)
+            lf.pack(fill="x", pady=3)
             for r, (tag, desc, dflt, choices) in enumerate(items):
-                ttk.Label(lf, text=f"[{tag}]", font=("Consolas", 9, "bold"), width=15).grid(row=r, column=0, sticky="w", padx=4, pady=2)
+                ttk.Label(lf, text=f"[{tag}]", font=("Consolas", 9, "bold"), width=15).grid(row=r, column=0, sticky="w", padx=4, pady=1)
                 var = tk.StringVar(value=dflt)
                 var.trace_add("write", lambda *_: self._check_conflicts())
                 self.vars[tag] = var
@@ -1705,10 +1725,10 @@ class PinSettingsEditor(tk.Toplevel):
                     w = ttk.Combobox(lf, textvariable=var, values=choices, width=w_width, state="readonly")
                 else:
                     w = ttk.Entry(lf, textvariable=var, width=10)
-                w.grid(row=r, column=1, sticky="w", padx=4, pady=2)
+                w.grid(row=r, column=1, sticky="w", padx=4, pady=1)
                 self.widgets[tag] = w
-                ttk.Label(lf, text=desc, wraplength=245, justify="left").grid(
-                    row=r, column=2, sticky="w", padx=6, pady=2
+                ttk.Label(lf, text=desc, wraplength=280, justify="left").grid(
+                    row=r, column=2, sticky="w", padx=6, pady=1
                 )
 
     def _raw_val(self, tag, dflt=""):
@@ -1718,17 +1738,17 @@ class PinSettingsEditor(tk.Toplevel):
     def _set_choice_val(self, tag, num_str):
         if tag not in self.vars:
             return
-        for grp in (self.LEFT_GROUPS, self.RIGHT_GROUPS):
-            for t, _, _, choices in grp:
-                if t == tag and choices:
-                    for ch in choices:
-                        if ch.split(":", 1)[0].strip() == num_str:
-                            self.vars[tag].set(ch)
-                            return
-                    # Если значение с маяка отсутствует в списке — временно добавляем его
-                    w = self.widgets.get(tag)
-                    if w is not None:
-                        w.config(values=list(choices) + [num_str])
+        for grp_list in (self.LEFT_GROUPS, self.RIGHT_GROUPS):
+            for _, items in grp_list:
+                for t, _, _, choices in items:
+                    if t == tag and choices:
+                        for ch in choices:
+                            if ch.split(":", 1)[0].strip() == num_str:
+                                self.vars[tag].set(ch)
+                                return
+                        w = self.widgets.get(tag)
+                        if w is not None:
+                            w.config(values=list(choices) + [num_str])
         self.vars[tag].set(num_str)
 
     def _check_conflicts(self):
