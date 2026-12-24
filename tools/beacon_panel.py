@@ -286,6 +286,8 @@ class BeaconPanel(tk.Tk):
         self._set_read_lines = []          # накопленные строки SET.TXT
         self._set_win = None               # ссылка на окно настроек пинов SET.TXT
         self._read_deadline = 0.0          # скользящий дедлайн получения данных
+        self._cmd_history = []             # история введённых вручную команд (стрелки Вверх/Вниз)
+        self._cmd_hist_idx = 0             # текущий индекс в истории
         self.after(50, self._drain_queue)        
  
         self.protocol("WM_DELETE_WINDOW", self._on_close)  
@@ -466,18 +468,20 @@ class BeaconPanel(tk.Tk):
         # инициализировать строку 1 под начальную моду (CW)
         self._on_mode()
 
-  
         # строка ручных команд  
         cmd = ttk.Frame(self)  
         cmd.pack(fill="x", padx=6, pady=4)  
         ttk.Label(cmd, text="Команда:").pack(side="left")  
         self.cmd_var = tk.StringVar()  
-        ent = ttk.Entry(cmd, textvariable=self.cmd_var)  
-        ent.pack(side="left", fill="x", expand=True, padx=4)  
-        ent.bind("<Return>", lambda e: self._send(self.cmd_var.get()))  
-        self._entry_menu(ent)  
+        self.cmd_ent = ttk.Entry(cmd, textvariable=self.cmd_var)  
+        self.cmd_ent.pack(side="left", fill="x", expand=True, padx=4)  
+        self.cmd_ent.bind("<Return>", lambda e: self._send(self.cmd_var.get(), from_entry=True))  
+        self.cmd_ent.bind("<Up>", self._cmd_hist_up)
+        self.cmd_ent.bind("<Down>", self._cmd_hist_down)
+        self.cmd_ent.bind("<Double-Button-1>", lambda e: self.cmd_var.set(""))
+        self._entry_menu(self.cmd_ent, allow_clear=True)  
         ttk.Button(cmd, text="Отправить",    
-                   command=lambda: self._send(self.cmd_var.get())).pack(side="left")    
+                   command=lambda: self._send(self.cmd_var.get(), from_entry=True)).pack(side="left")    
     
         # лог упаковываем ПОСЛЕДНИМ — при нехватке места сжимается первым    
         self.log.pack(fill="both", expand=True, padx=6, pady=4)    
@@ -701,14 +705,41 @@ class BeaconPanel(tk.Tk):
         now = datetime.datetime.now()  
         self._send(now.strftime("SETTIME %Y-%m-%d %H:%M:%S ") + str(now.isoweekday()))  
 
-    def _send(self, cmd):  
+    def _send(self, cmd, from_entry=False):  
         cmd = (cmd or "").strip()  
         if not cmd:  
             return  
+        if from_entry:
+            if not self._cmd_history or self._cmd_history[-1] != cmd:
+                self._cmd_history.append(cmd)
+                if len(self._cmd_history) > 100:
+                    self._cmd_history.pop(0)
+            self._cmd_hist_idx = len(self._cmd_history)
         self.tx_q.put(cmd)    
         if cmd != "PING":                   # heartbeat — не засорять лог    
             self._log(">> " + cmd, "tx")    
         self.cmd_var.set("")    
+
+    def _cmd_hist_up(self, _=None):
+        if not self._cmd_history:
+            return "break"
+        if self._cmd_hist_idx > 0:
+            self._cmd_hist_idx -= 1
+        self.cmd_var.set(self._cmd_history[self._cmd_hist_idx])
+        self.cmd_ent.icursor("end")
+        return "break"
+
+    def _cmd_hist_down(self, _=None):
+        if not self._cmd_history:
+            return "break"
+        if self._cmd_hist_idx < len(self._cmd_history) - 1:
+            self._cmd_hist_idx += 1
+            self.cmd_var.set(self._cmd_history[self._cmd_hist_idx])
+            self.cmd_ent.icursor("end")
+        else:
+            self._cmd_hist_idx = len(self._cmd_history)
+            self.cmd_var.set("")
+        return "break"
   
     def _cancel_pending_gtx(self):
         self._pending_gtx = None
@@ -1080,13 +1111,17 @@ class BeaconPanel(tk.Tk):
         self._last_idx = None    
         self.tx_text_var.set("")    
 
-    def _entry_menu(self, w):  
-        """ПКМ-меню Вырезать/Копировать/Вставить + Ctrl+V/C/X в любой раскладке."""  
+    def _entry_menu(self, w, allow_clear=False):  
+        """ПКМ-меню Вырезать/Копировать/Вставить (+ Очистить) + Ctrl+V/C/X в любой раскладке."""  
         menu = tk.Menu(w, tearoff=0)  
-        menu.add_command(label="Вырезать",  command=lambda: w.event_generate("<<Cut>>"))  
+        menu.add_command(label="Вырезать",   command=lambda: w.event_generate("<<Cut>>"))  
         menu.add_command(label="Копировать", command=lambda: w.event_generate("<<Copy>>"))  
-        menu.add_command(label="Вставить",  command=lambda: w.event_generate("<<Paste>>"))  
+        menu.add_command(label="Вставить",   command=lambda: w.event_generate("<<Paste>>"))  
+        if allow_clear:
+            menu.add_separator()
+            menu.add_command(label="Очистить", command=lambda: w.delete(0, "end"))
         w.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))  
+
         # Биндинги по keycode (физическая клавиша) — работают в любой раскладке.  
         # Windows keycodes: V=86, C=67, X=88, A=65  
         def _on_ctrl_key(e):  
@@ -1621,8 +1656,8 @@ class PinSettingsEditor(tk.Toplevel):
             ("PWR_SI_MODE",  "Режим питания Si5351", "1: Авто", PWR_MODES),
             ("PIN_PWR_DS",   "Ключ питания часов DS3231", "-1", PIN_CHOICES),
             ("PWR_DS_MODE",  "Режим питания часов DS3231", "1: Авто", PWR_MODES),
-            ("PIN_PWR_BM",   "Ключ питания датчиков климата", "-1", PIN_CHOICES),
-            ("PWR_BM_MODE",  "Режим питания датчиков", "1: Авто", PWR_MODES),
+            ("PIN_PWR_BM",   "Питание термодатчика DS18B20 / климата", "-1", PIN_CHOICES),
+            ("PWR_BM_MODE",  "Режим питания термодатчика DS18B20", "1: Авто", PWR_MODES),
             ("PWR_INV",      "Полярность ключей питания и УМ", "0: Прямой (HIGH)", INV_CHOICES),
         ]),
     ]
