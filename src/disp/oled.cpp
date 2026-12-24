@@ -201,6 +201,14 @@ static bool   s_big_active = false;
 // Состояние  
 // ---------------------------------------------------------------------------  
 
+// ===========================================================================
+// НАСТРОЙКИ АВТОМАТИЧЕСКОЙ ЯРКОСТИ OLED (в одном месте)
+// ===========================================================================
+static const uint8_t  OLED_DIM_CONTRAST   = 127u;     // дежурная яркость (~50%, 0..255)
+static const uint8_t  OLED_FULL_CONTRAST  = 255u;     // полная яркость при активности (100%)
+static const uint32_t OLED_DIM_TIMEOUT_MS = 10000UL;  // время до снижения яркости, мс
+// ===========================================================================
+
 static bool     oled_ok;  
 static uint8_t  oled_dirty_pages;   // битовая маска грязных страниц 0..3 (0x0F = все 4)
 static TwoWire* s_wire;  
@@ -209,12 +217,20 @@ static uint8_t  s_sda;
 static uint8_t  s_scl;
 static uint8_t  s_addr;  
 
+static uint8_t  s_cur_contrast  = 0xFF;
+static uint32_t s_last_act_ms   = 0;
+
 bool oled_get_pins(uint8_t* sda, uint8_t* scl) {
   if (!oled_ok || s_sda == 0xFF || s_scl == 0xFF) return false;
   if (sda) *sda = s_sda;
   if (scl) *scl = s_scl;
   return true;
 }
+
+void oled_notify_activity(void) {
+  s_last_act_ms = millis();
+}
+
 
 static char     oled_lines[OLED_ROWS][OLED_COLS + 1];  
 static uint8_t  oled_col;  
@@ -428,9 +444,9 @@ static bool eng_init(uint8_t wire_no, uint8_t sda, uint8_t scl, uint8_t addr) {
     0x20, 0x02, // page addressing mode
     0xA1,       // segment remap (flip)  
     0xC8,       // COM scan dec  
-    0xDA, 0x02, // COM pins config (128x32)  
-    0x81, 0x8F, // contrast  
-    0xD9, 0xF1, // precharge  
+    0xDA, 0x02,              // COM pins config (128x32)  
+    0x81, OLED_DIM_CONTRAST, // дежурная яркость при старте  
+    0xD9, 0xF1,              // precharge  
     0xDB, 0x40, // VCOMH  
     0xA4,       // display from RAM  
     0xA6,       // normal  
@@ -448,11 +464,29 @@ static bool eng_init(uint8_t wire_no, uint8_t sda, uint8_t scl, uint8_t addr) {
   }  
   oled_col = 0;  
   oled_dirty_pages = 0x0Fu;  
+  s_cur_contrast = OLED_DIM_CONTRAST;
+  s_last_act_ms  = 0;
   return true;  
 }  
   
 static void eng_poll(void) {
   if (!oled_ok) return;
+
+  uint8_t target_contrast = (s_last_act_ms != 0 && (uint32_t)(millis() - s_last_act_ms) < OLED_DIM_TIMEOUT_MS)
+                            ? OLED_FULL_CONTRAST
+                            : OLED_DIM_CONTRAST;
+  if (target_contrast != s_cur_contrast) {
+    if (!rt.is_transmitting || rt.active_backend != VFO_BACKEND_SI5351) {
+      if ((device_DS[0] == 1 && device_DS[1] == s_wire_no && (device_DS[2] != s_sda || device_DS[3] != s_scl)) ||
+          (device_SI[0] == 1 && device_SI[1] == s_wire_no && (device_SI[2] != s_sda || device_SI[3] != s_scl))) {
+        oled_bus_restart();
+      }
+      oled_cmd(0x81);
+      oled_cmd(target_contrast);
+      s_cur_contrast = target_contrast;
+    }
+  }
+
   static bool s_was_enc_ui = false;
   static char prev_menu[4][OLED_COLS];
 

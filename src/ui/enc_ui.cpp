@@ -7,6 +7,7 @@
 #include "../rtc.h"
 #include "../scheduler.h"
 #include "../beacon_state.h"
+#include "../disp/oled.h"
 #include "../modes/mode_iface.h"
 #include "../storage/config_parser.h"
 #include "../storage/file_manager.h"
@@ -583,13 +584,17 @@ void enc_ui_poll(void) {
 
   int32_t steps = 0;
   noInterrupts(); steps = s_enc_steps; s_enc_steps = 0; interrupts();
-  if (steps != 0) handle_rotate(steps);
+  if (steps != 0) {
+    oled_notify_activity();
+    handle_rotate(steps);
+  }
 
   if (s_pin_btn >= 0) {
     bool raw = (digitalRead(s_pin_btn) == LOW);
     if (raw != s_btn_raw) { s_btn_raw = raw; s_btn_deb_ms = now; }
     else if (raw != s_btn_lvl && (uint32_t)(now - s_btn_deb_ms) >= 25) {
       s_btn_lvl = raw;
+      oled_notify_activity();
       if (s_btn_lvl) { s_btn_down_ms = now; s_hold_3s_done = false; }
       else if (!s_hold_3s_done) {
         uint32_t held = now - s_btn_down_ms;
