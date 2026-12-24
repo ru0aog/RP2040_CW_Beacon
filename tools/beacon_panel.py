@@ -23,7 +23,7 @@ except ImportError:
 # Конфиг  
 # ----------------------------------------------------------------------------  
 BAUD          = 115200          # USB CDC — baud формальный, но pyserial требует  
-READ_TIMEOUT  = 0.1             # с, таймаут чтения в reader-потоке  
+READ_TIMEOUT  = 0.02            # с, короткий таймаут чтения без блокировки TX
 RECONNECT_S   = 2.0             # пауза между попытками переподключения    
 HB_PERIOD_MS  = 10000           # период PING (10 с)    
 HB_TIMEOUT_S  = 12.0            # нет PONG дольше — NO LINK (с запасом к 10 с)    
@@ -135,24 +135,27 @@ class SerialWorker(threading.Thread):
         self.ui_q = ui_q  
         self.tx_q = tx_q  
         self.port_name = None  
-        self._stop = threading.Event()  
+        self._want_conn = False
+        self._stop_event = threading.Event()  
         self._ser = None  
         self._lock = threading.Lock()  
   
     def set_port(self, name):    
         with self._lock:    
             self.port_name = name    
+            self._want_conn = bool(name)
         self._close()    
     
     def disconnect(self):      
         """Отключить и не переподключаться — сбросить имя порта."""      
         with self._lock:      
             self.port_name = None      
+            self._want_conn = False
         self._close()      
         self.ui_q.put(("disc", ""))   # GUI: кнопка «Подключить», OFFLINE, стоп heartbeat    
   
     def stop(self):  
-        self._stop.set()  
+        self._stop_event.set()  
         self._close()  
   
     def _close(self):  
@@ -166,24 +169,44 @@ class SerialWorker(threading.Thread):
   
     def run(self):  
         buf = b""  
-        while not self._stop.is_set():  
+        while not self._stop_event.is_set():  
             if serial is None:  
                 self.ui_q.put(("sys", "pyserial не установлен: pip install pyserial"))  
                 time.sleep(5)  
                 continue  
   
             if self._ser is None:  
-                port = self.port_name  
+                with self._lock:
+                    port = self.port_name if self._want_conn else None
                 if not port:  
-                    time.sleep(0.3)  
+                    time.sleep(0.2)  
                     continue  
                 try:  
-                    self._ser = serial.Serial(port, BAUD, timeout=READ_TIMEOUT)  
+                    ser = serial.Serial()
+                    ser.port = port
+                    ser.baudrate = BAUD
+                    ser.timeout = READ_TIMEOUT
+                    ser.write_timeout = 0.5
+                    ser.dtr = True
+                    ser.rts = True
+                    ser.open()
+                    try:
+                        ser.setDTR(True)
+                        ser.setRTS(True)
+                    except Exception:
+                        pass
+                    with self._lock:
+                        if not self._want_conn or self.port_name != port:
+                            try: ser.close()
+                            except Exception: pass
+                            continue
+                        self._ser = ser
                     self.ui_q.put(("sys", f"порт {port} открыт"))  
                     self.ui_q.put(("conn", port))  
                 except Exception as e:  
-                    self.ui_q.put(("sys", f"порт {port}: {e}; повтор через {RECONNECT_S}с"))  
-                    time.sleep(RECONNECT_S)  
+                    if self._want_conn:
+                        self.ui_q.put(("sys", f"порт {port}: {e}; повтор через {RECONNECT_S}с"))  
+                        time.sleep(RECONNECT_S)  
                     continue  
   
             # --- TX: забираем команды из очереди ---  
@@ -199,9 +222,9 @@ class SerialWorker(threading.Thread):
                 self.ui_q.put(("disc", ""))  
                 continue  
   
-            # --- RX: читаем, режем на строки ---  
+            # --- RX: читаем до 1024 байт с коротким таймаутом 20 мс (без flush-блокировок) ---  
             try:  
-                chunk = self._ser.read(256)  
+                chunk = self._ser.read(1024)  
             except Exception as e:  
                 self.ui_q.put(("sys", f"обрыв порта: {e}; переподключение"))  
                 self._close()  
@@ -216,7 +239,8 @@ class SerialWorker(threading.Thread):
                     if text:  
                         self.ui_q.put(("rx", text))  
             else:  
-                time.sleep(0.01)  
+                time.sleep(0.005)  
+
   
   
 # ----------------------------------------------------------------------------  
@@ -258,9 +282,11 @@ class BeaconPanel(tk.Tk):
         self._tx_reading = False   # идёт чтение TX.TXT по GTXREAD
         self._tx_read_lines = []   # накопленные строки TX.TXT
         self._sched_win = None     # ссылка на окно редактора расписания
-        self._set_reading = False  # идёт чтение SET.TXT по GSETREAD
-        self._set_read_lines = []  # накопленные строки SET.TXT
-        self._set_win = None       # ссылка на окно настроек пинов SET.TXT
+        self._set_reading = False          # идёт чтение SET.TXT по GSETREAD
+        self._set_request_pending = False  # защита от повторного запуска GSETREAD
+        self._set_read_lines = []          # накопленные строки SET.TXT
+        self._set_win = None               # ссылка на окно настроек пинов SET.TXT
+        self._read_deadline = 0.0          # скользящий дедлайн получения данных
         self.after(50, self._drain_queue)        
  
         self.protocol("WM_DELETE_WINDOW", self._on_close)  
@@ -474,16 +500,46 @@ class BeaconPanel(tk.Tk):
             self.after_cancel(self._probe_job)
             self._probe_job = None
 
+    def _restart_worker(self):
+        """Корректно закрыть старый COM и дождаться завершения потока."""
+        self._set_reading = False
+        self._set_request_pending = False
+        self._tx_reading = False
+
+        old = self.worker
+        if old is not None and old.is_alive():
+            old.stop()
+            old.join(timeout=2.0)
+            if old.is_alive():
+                self._log("!! старый SerialWorker не завершился; повторное открытие COM отменено", "sys")
+                return False
+
+        self.ui_q = queue.Queue()
+        self.tx_q = queue.Queue()
+        self.worker = SerialWorker(self.ui_q, self.tx_q)
+        self.worker.start()
+        return True
+
     def _connect(self):    
         if self.conn_btn["text"] == "Подключить":    
+            self._refresh_ports()
             port = self.port_var.get().strip()
             if not port or port.upper() == "COM1":
                 self._log("подключение к COM1 запрещено или порт не выбран", "sys")
                 return
+            if not self._restart_worker():
+                return
+            self.conn_btn.config(text="Отключить")
+            self.status_var.set(f" подключение к {port}...")
             self.worker.set_port(port)    
         else:    
             self._cancel_probe()
-            self.worker.disconnect()    
+            self.worker.disconnect()
+            self._restart_worker()
+            self.conn_btn.config(text="Подключить")
+            self.status_var.set(" нет соединения")
+            self._set_lamp("#808080", "OFFLINE")
+            self._refresh_ports()
 
     def _auto_connect(self):  
         if self.conn_btn["text"] == "Отключить":  
@@ -731,43 +787,56 @@ class BeaconPanel(tk.Tk):
                 kind, text = self.ui_q.get_nowait()  
                 if kind == "rx":  
                     stxt = text.strip()
-                    if stxt == "<<TX_BEGIN>>":
+                    # Heartbeat PONG и телеметрия [ST] обрабатываются всегда, не блокируясь чтением файлов
+                    if stxt == "PONG":
+                        if self._probing:
+                            self._confirm_probed_port()
+                        self._on_pong()
+                        continue
+                    if re.search(r">>\s*PING\s*$", text):
+                        continue
+                    ms = list(ST_RE.finditer(text))
+                    if ms:
+                        if self._probing:
+                            self._confirm_probed_port()
+                        for m in ms:
+                            self._update_status(m)
+                        self._log(text, "st")
+                        continue
+
+                    if "<<TX_BEGIN>>" in stxt:
                         self._tx_reading = True
                         self._tx_read_lines = []
+                        self._read_deadline = time.monotonic() + 5.0
                         continue
-                    if stxt == "<<TX_END>>" and self._tx_reading:
+                    if "<<TX_END>>" in stxt and self._tx_reading:
                         self._tx_reading = False
                         if self._sched_win and self._sched_win.winfo_exists():
                             self._sched_win.load_raw_text("\n".join(self._tx_read_lines))
                         continue
                     if self._tx_reading:
                         self._tx_read_lines.append(text)
+                        self._read_deadline = time.monotonic() + 5.0
                         continue
-                    if stxt == "<<SET_BEGIN>>":
+
+                    if "<<SET_BEGIN>>" in stxt:
+                        self._set_request_pending = True
                         self._set_reading = True
                         self._set_read_lines = []
+                        self._read_deadline = time.monotonic() + 5.0
                         continue
-                    if stxt == "<<SET_END>>" and self._set_reading:
+                    if "<<SET_END>>" in stxt and self._set_reading:
                         self._set_reading = False
+                        self._set_request_pending = False
                         if self._set_win and self._set_win.winfo_exists():
                             self._set_win.load_raw_text("\n".join(self._set_read_lines))
+                        else:
+                            self._log(f"SET.TXT получен ({len(self._set_read_lines)} строк)", "sys")
                         continue
                     if self._set_reading:
                         self._set_read_lines.append(text)
+                        self._read_deadline = time.monotonic() + 5.0
                         continue
-                    ms = list(ST_RE.finditer(text))  # в строке может быть >1 [ST]  
-                    if ms:  
-                        if self._probing:
-                            self._confirm_probed_port()
-                        for m in ms:  
-                            self._update_status(m)  
-                        self._log(text, "st")        # [ST]-строки — в лог зелёным  
-                        continue  
-                    if text.strip() == "PONG":      # ответ на heartbeat — не в лог  
-                        if self._probing:
-                            self._confirm_probed_port()
-                        self._on_pong()  
-                        continue  
                     if re.search(r">>\s*PING\s*$", text):  
                         continue  
                     mver = re.search(r"RP2040_CW_Beacon\s+(\S+)\s+\((\d{4}-\d{2}-\d{2})\)", text)  
@@ -784,7 +853,7 @@ class BeaconPanel(tk.Tk):
                         self._beacon_freq = mfreq.group(1)  
                         self.freq_var.set(self._beacon_freq)  
                     self._log(text)  
-                elif kind == "conn":            
+                elif kind == "conn":
                     self.status_var.set(f" подключено: {text}")            
                     self.conn_btn.config(text="Отключить")      
                     self._port = text  
@@ -797,7 +866,12 @@ class BeaconPanel(tk.Tk):
                     self.stmon_btn.config(text="STMON*")    
                     self.tx_q.put("GREV")      # запросить текущее состояние [REVERSE] из SET.TXT  
                     self.tx_q.put("GFREQ")     # запросить сохранённую частоту [FREQ_PANEL] из SET.TXT  
-
+                    self._set_reading = False
+                    self._set_request_pending = False
+                    self._tx_reading = False
+                    if self._set_win and self._set_win.winfo_exists():
+                        self.after(600, lambda: self._set_win._read_from_beacon()
+                                   if (self._set_win and self._set_win.winfo_exists()) else None)
                     if self._probing:
                         # Во время автопоиска сразу шлём PING для быстрой проверки ответа
                         self._set_lamp("#ffd977", "PROBING")
@@ -811,7 +885,7 @@ class BeaconPanel(tk.Tk):
                     if self._hb_job is None:    
                         self._hb_job = self.after(HB_PERIOD_MS, self._heartbeat)    
 
-                elif kind == "disc":  
+                elif kind == "disc":
                     self.status_var.set(" нет соединения")  
                     self.title("RP2040 Beacon Panel")  
                     self.conn_btn.config(text="Подключить")    
@@ -826,7 +900,12 @@ class BeaconPanel(tk.Tk):
                     self._rev_on = False    
                     self.rev_btn.config(text="REV")    
                     self._beacon_freq = None    
+                    self._set_reading = False
+                    self._set_request_pending = False
+                    self._tx_reading = False
                     self._cancel_pending_gtx()    
+                    if self._set_win and self._set_win.winfo_exists():
+                        self._set_win.on_beacon_disconnected()
 
                     if self._flash_job:     # вспышка не должна вернуть цвет поверх OFFLINE    
 
@@ -837,6 +916,17 @@ class BeaconPanel(tk.Tk):
                     self._log(text, "sys")  
         except queue.Empty:  
             pass  
+        if self._set_reading and time.monotonic() > self._read_deadline:
+            self._set_reading = False
+            self._set_request_pending = False
+            self._log(f"!! таймаут чтения SET.TXT (получено строк: {len(self._set_read_lines)})", "sys")
+            if self._set_win and self._set_win.winfo_exists():
+                self._set_win.load_raw_text("\n".join(self._set_read_lines))
+        if self._tx_reading and time.monotonic() > self._read_deadline:
+            self._tx_reading = False
+            self._log("!! таймаут чтения TX.TXT (нет <<TX_END>>)", "sys")
+            if self._sched_win and self._sched_win.winfo_exists():
+                self._sched_win.load_raw_text("\n".join(self._tx_read_lines))
         self.after(50, self._drain_queue)  
 
     def _confirm_probed_port(self):
@@ -860,8 +950,14 @@ class BeaconPanel(tk.Tk):
         self.tx_q.put("PING")               # эхо >>PING фильтруется в _drain_queue    
         if time.monotonic() - self._last_pong > HB_TIMEOUT_S:      
             self._set_lamp("#808080", "NO LINK")      
-            self.status_var.set(" нет ответа от маяка")      
-            self._st_state = None   # вспышки после восстановления — зелёные      
+            self.status_var.set(" нет ответа — переподключение...")      
+            self._st_state = None
+            self._refresh_ports()
+            port = self.port_var.get().strip()
+            if port and self.conn_btn["text"] == "Отключить":
+                if self._restart_worker():
+                    self.worker.set_port(port)
+                    self._last_pong = time.monotonic()
         self._hb_job = self.after(HB_PERIOD_MS, self._heartbeat)    
     
     def _on_pong(self):    
@@ -995,27 +1091,39 @@ class BeaconPanel(tk.Tk):
         self.log.see("end")    
   
     def _on_close(self):  
-        self.worker.stop()  
+        if self.worker is not None:
+            self.worker.stop()
+            self.worker.join(timeout=1.5)
         self.destroy()  
 
     def _open_sched_editor(self):
         if self._sched_win and self._sched_win.winfo_exists():
             self._sched_win.lift()
             self._sched_win.focus_force()
+            if self.conn_btn["text"] == "Отключить":
+                self._send("GTXREAD")
             return
         self._sched_win = ScheduleEditor(self)
         if self.conn_btn["text"] == "Отключить":
-            self._send("GTXREAD")
+            self.after(100, lambda: self._send("GTXREAD"))
+
+    def _request_set_read(self):
+        if self.conn_btn["text"] != "Отключить":
+            return
+        if self._set_request_pending or self._set_reading:
+            return
+        self._set_request_pending = True
+        self._send("GSETREAD")
 
     def _open_set_editor(self):
         if self._set_win and self._set_win.winfo_exists():
             self._set_win.lift()
             self._set_win.focus_force()
+            self._request_set_read()
             return
         self._set_win = PinSettingsEditor(self)
         if self.conn_btn["text"] == "Отключить":
-            self._send("GSETREAD")
-
+            self.after(100, self._request_set_read)
 
 class ScheduleEditor(tk.Toplevel):
     """Интерактивный редактор расписания TX.TXT (цепочки NEXT + свой текст |)."""
@@ -1446,7 +1554,7 @@ class ScheduleEditor(tk.Toplevel):
         self.panel.tx_q.put("<<TX_END>>")
         self.panel._log(">> GTXWRITE (обновление TX.TXT во Flash)", "tx")
         self.panel.after(1200, lambda: self.panel._send("SCHED"))
-        self.panel.after(1800, lambda: self.panel._send("REENUM"))
+        self.panel.after(1800, lambda: self.panel._send("GTXREAD"))
 
     def _open_file(self):
         from tkinter import filedialog
@@ -1482,9 +1590,9 @@ class PinSettingsEditor(tk.Toplevel):
     # Левая колонка групп
     LEFT_GROUPS = [
         ("ВЧ-выход, индикация и управление", [
-            ("PIN_FREQ_OUT", "ВЧ-выход DDS (21/23/24/25=GPOUT, прочие=PIO)", "15", PIN_CHOICES),
-            ("PIN_RGB",      "Адресный RGB WS2812 (16=Zero, 23=YD, -1=выкл)", "16", PIN_CHOICES),
-            ("PIN_LED",      "Внешний светодиод индикации TX (-1 = выкл)", "-1", PIN_CHOICES),
+            ("PIN_FREQ_OUT", "ВЧ-выход DDS (21/23/24/25=GPOUT, прочие=PIO)", "2", PIN_CHOICES),
+            ("PIN_RGB",      "Адресный RGB WS2812 (23=YD, 16=Zero, -1=выкл)", "23", PIN_CHOICES),
+            ("PIN_LED",      "Внешний светодиод индикации TX (-1 = выкл)", "25", PIN_CHOICES),
             ("LED_INV",      "Полярность индикатора TX [PIN_LED]", "0: Прямой (HIGH)", INV_CHOICES),
             ("PIN_MODE_SW",  "Тумблер режима на GND (LOW=CW-TX, HIGH=Маяк)", "-1", PIN_CHOICES),
             ("PIN_ENC_A",    "Валкодер: фаза A", "-1", PIN_CHOICES),
@@ -1534,14 +1642,19 @@ class PinSettingsEditor(tk.Toplevel):
         super().__init__(master)
         self.panel = master
         self.title("Настройки пинов, питания и поддиапазонов (SET.TXT)")
-        self.geometry("1180x620")
-        self.minsize(1040, 540)
+        self.geometry("1260x640")
+        self.minsize(1120, 560)
 
         self.vars = {}          # tag -> tk.StringVar
+        self.widgets = {}       # tag -> tk.Widget
         self.sys_used = {}      # int(gpio) -> "DS3231(SDA), OLED(SDA)"
         self.extra_lines = []   # прочие строки SET.TXT
+        self._poll_timeout_job = None
 
         self._build_ui()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        if self.panel.conn_btn["text"] == "Отключить":
+            self._arm_read_timeout()
 
     def _build_ui(self):
         top = ttk.Frame(self)
@@ -1569,7 +1682,8 @@ class PinSettingsEditor(tk.Toplevel):
         # Секция системных пинов, занятых обнаруженными на плате устройствами (только чтение)
         self.sys_lf = ttk.LabelFrame(left_col, text="Занятые пины (устройства на плате — только просмотр)")
         self.sys_lf.pack(fill="x", pady=(0, 4))
-        self.sys_info_var = tk.StringVar(value="Нажмите «Прочитать с маяка» для опроса занятых пинов")
+        init_msg = "Опрос занятых пинов с маяка..." if self.panel.conn_btn["text"] == "Отключить" else "Маяк не подключён"
+        self.sys_info_var = tk.StringVar(value=init_msg)
         ttk.Label(self.sys_lf, textvariable=self.sys_info_var, foreground="#444444", font=("Consolas", 9)).pack(
             fill="x", padx=8, pady=4
         )
@@ -1592,7 +1706,10 @@ class PinSettingsEditor(tk.Toplevel):
                 else:
                     w = ttk.Entry(lf, textvariable=var, width=10)
                 w.grid(row=r, column=1, sticky="w", padx=4, pady=2)
-                ttk.Label(lf, text=desc).grid(row=r, column=2, sticky="w", padx=6, pady=2)
+                self.widgets[tag] = w
+                ttk.Label(lf, text=desc, wraplength=245, justify="left").grid(
+                    row=r, column=2, sticky="w", padx=6, pady=2
+                )
 
     def _raw_val(self, tag, dflt=""):
         v = self.vars[tag].get().strip() if tag in self.vars else dflt
@@ -1608,6 +1725,10 @@ class PinSettingsEditor(tk.Toplevel):
                         if ch.split(":", 1)[0].strip() == num_str:
                             self.vars[tag].set(ch)
                             return
+                    # Если значение с маяка отсутствует в списке — временно добавляем его
+                    w = self.widgets.get(tag)
+                    if w is not None:
+                        w.config(values=list(choices) + [num_str])
         self.vars[tag].set(num_str)
 
     def _check_conflicts(self):
@@ -1668,14 +1789,45 @@ class PinSettingsEditor(tk.Toplevel):
                 elif not tag.startswith("PIN_GPS_"):
                     self.extra_lines.append(f"[{tag}]={val}")
 
+        self._cancel_read_timeout()
         if self.sys_used:
             rows = [f"GPIO {p:<2d} -> {devs} (занято устройством)" for p, devs in self.sys_used.items()]
             self.sys_info_var.set("\n".join(rows))
         else:
-            self.sys_info_var.set("Активных I2C/OLED устройств не обнаружено")
+            self.sys_info_var.set("Обнаруженных I2C/OLED устройств на плате нет")
 
         self._check_conflicts()
         self.panel._log("SET.TXT загружен в окно настроек пинов", "sys")
+
+    def _arm_read_timeout(self):
+        self._cancel_read_timeout()
+        self._poll_timeout_job = self.after(2500, self._on_read_timeout)
+
+    def _cancel_read_timeout(self):
+        if self._poll_timeout_job:
+            try:
+                self.after_cancel(self._poll_timeout_job)
+            except Exception:
+                pass
+            self._poll_timeout_job = None
+
+    def _on_read_timeout(self):
+        self._poll_timeout_job = None
+        self.panel._set_request_pending = False
+        if self.winfo_exists():
+            self.sys_info_var.set("Обнаруженных I2C/OLED устройств нет (нет ответа GSETREAD)")
+
+    def on_beacon_disconnected(self):
+        self._cancel_read_timeout()
+        self.panel._set_request_pending = False
+        if self.winfo_exists():
+            self.sys_info_var.set("Связь с маяком прервана (ожидание переподключения...)")
+
+    def _on_close(self):
+        self._cancel_read_timeout()
+        self.panel._set_request_pending = False
+        self.panel._set_win = None
+        self.destroy()
 
     def build_raw_text(self):
         lines = ["; Конфигурация оборудования RP2040_CW_Beacon (SET.TXT)"]
@@ -1692,17 +1844,24 @@ class PinSettingsEditor(tk.Toplevel):
         return "\r\n".join(lines) + "\r\n"
 
     def _read_from_beacon(self):
-        self.panel._send("GSETREAD")
+        if self.panel.conn_btn["text"] != "Отключить":
+            self.sys_info_var.set("Маяк не подключён")
+            return
+        self.sys_info_var.set("Опрос занятых пинов с маяка...")
+        self._arm_read_timeout()
+        self.panel._request_set_read()
 
     def _write_to_beacon(self):
         raw = self.build_raw_text()
+        self.sys_info_var.set("Запись SET.TXT во Flash...")
+        self._arm_read_timeout()
         self.panel.tx_q.put("GSETWRITE")
         self.panel.tx_q.put("<<SET_BEGIN>>")
         for line in raw.splitlines():
             self.panel.tx_q.put(line)
         self.panel.tx_q.put("<<SET_END>>")
         self.panel._log(">> GSETWRITE (обновление SET.TXT во Flash)", "tx")
-        self.panel.after(1500, lambda: self.panel._send("REENUM"))
+        self.panel.after(1800, lambda: self._read_from_beacon() if self.winfo_exists() else None)
 
     def _open_file(self):
         from tkinter import filedialog

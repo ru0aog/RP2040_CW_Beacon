@@ -12,17 +12,37 @@
 #include "vfo/si5351_driver.h"
 #include "vfo/vfo_dds.h"  
 #include "storage/config_parser.h"   // hw_cfg  
-#include "board_init.h"            // device_SI  
+#include "board_init.h"            // device_SI, board_devices_table
+#include "disp/oled.h"             // oled_get_pins
 #include "pico/stdlib.h"  
   
 extern HwConfig hw_cfg;  
   
 // Период пробуждения для опроса RTC/расписания в SLEEP  
 #define POWER_WAKE_TICK_MS   30000UL   // ~30 с  
+
+// Защита от конфликтов: true, если GPIO занят обнаруженным I2C/OLED-устройством
+static bool is_gpio_used_by_bus(int8_t pin) {
+  if (pin < 0 || pin >= 30) return true;
+  const uint8_t* dt = board_devices_table();
+  if (dt) {
+    for (uint8_t i = 0; i < 6; i++) {
+      const uint8_t* d = dt + i * 5;
+      if (d[0] != 0 && ((int8_t)d[2] == pin || (int8_t)d[3] == pin)) {
+        return true;
+      }
+    }
+  }
+  uint8_t osda = 0, oscl = 0;
+  if (oled_get_pins(&osda, &oscl) && ((int8_t)osda == pin || (int8_t)oscl == pin)) {
+    return true;
+  }
+  return false;
+}
   
 // ----------------------------------------------------------------------------  
 static inline void write_pwr_pin(int8_t pin, bool on) {
-  if (pin < 0 || pin >= 30) return;
+  if (is_gpio_used_by_bus(pin)) return;
   bool lvl = hw_cfg.pwr_invert ? !on : on;
   digitalWrite(pin, lvl ? HIGH : LOW);
   pinMode(pin, OUTPUT);
@@ -56,10 +76,9 @@ void power_set_bm(bool on) {
 void power_subband_off(void) {
   for (int i = 0; i < 4; i++) {
     int8_t p = hw_cfg.subband_pins[i];
-    if (p >= 0 && p < 30) {
-      digitalWrite(p, hw_cfg.subband_invert ? HIGH : LOW);
-      pinMode(p, OUTPUT);
-    }
+    if (is_gpio_used_by_bus(p)) continue;
+    digitalWrite(p, hw_cfg.subband_invert ? HIGH : LOW);
+    pinMode(p, OUTPUT);
   }
 }
 
@@ -72,7 +91,7 @@ void power_set_subband(uint32_t freq_hz) {
 
   for (int i = 0; i < 4; i++) {
     int8_t p = hw_cfg.subband_pins[i];
-    if (p < 0 || p >= 30) continue;
+    if (is_gpio_used_by_bus(p)) continue;
     bool bit_on = hw_cfg.subband_binary ? (((band >> i) & 1u) != 0)
                                         : ((i + 1) == band);
     bool lvl = hw_cfg.subband_invert ? !bit_on : bit_on;

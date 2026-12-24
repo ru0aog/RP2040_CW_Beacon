@@ -577,16 +577,12 @@ void setup() {
   debug_flag = hw_cfg.debug_flag;  
   led_init(hw_cfg.pin_rgb);               // [PIN_RGB] — адресный RGB WS2812B 
 
-  power_init();                 // hw_cfg заполнен — пины корректны    
-  
-
   // Самодиагностика: FULL_SCAN при пустой DEVICES.TBL   
   if (board_first_start_pending()) {    
     board_init(BI_FULL_SCAN);    
   } else {    
     board_init(BI_BASIC);    
-  }    
-
+  }
 
   // Автодетект потолка разгона: один раз в жизни платы,    
   // пока паспорт пуст (clk_sys_max_hz == 0). Прогон может    
@@ -603,6 +599,7 @@ void setup() {
 
   disp_init();                  // после board_init — device_DL заполнен  
 
+  power_init();                 // после board_init/disp_init — занятые пины шин уже известны и защищены
   power_set_ds(true);           // подать питание на DS3231 (если [PIN_PWR_DS] >= 0)
   rtc_dev_init(&Wire);          // после board_init — шина жива  
   led_set(0, 100, 100);

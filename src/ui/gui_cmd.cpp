@@ -12,7 +12,9 @@
 #include "../storage/config_parser.h"
 #include "../board_init.h"
 #include "../disp/oled.h"
+#include "../watchdog.h"
 
+#include <Adafruit_TinyUSB.h>
 #include "pico/stdlib.h"  
 #include <stdio.h>  
 #include <string.h>  
@@ -286,16 +288,46 @@ void gui_cmd_gtx(char* arg) {
     beacon_set_state(ST_TX_PREPARE);  
 }
 
+static bool cdc_write_chunked(const uint8_t* data, uint32_t len) {
+    if (!data && len) return false;
+    uint32_t off = 0;
+    uint32_t last_progress = millis();
+    while (off < len) {
+        TinyUSBDevice.task();
+        wd_report(WD_CH_MAIN_LOOP);
+        int avail = Serial.availableForWrite();
+        if (avail > 0) {
+            uint32_t n = len - off;
+            if (n > 64u) n = 64u;
+            if (n > (uint32_t)avail) n = (uint32_t)avail;
+            size_t written = Serial.write(data + off, n);
+            if (written > 0) {
+                off += (uint32_t)written;
+                last_progress = millis();
+            }
+        }
+        if ((uint32_t)(millis() - last_progress) >= 5000u) {
+            return false;
+        }
+        if (off < len) {
+            delay(1);
+        }
+    }
+    return true;
+}
+
 // --- GTXREAD / GTXWRITE -----------------------------------------------------
 void gui_cmd_gtxread(void) {
     const uint8_t* data = fm_file_data(FM_TX);
     uint32_t len = fm_file_size(FM_TX);
     Serial.println(F("<<TX_BEGIN>>"));
+    TinyUSBDevice.task();
     if (data && len > 0) {
-        Serial.write(data, len);
+        if (!cdc_write_chunked(data, len)) return;
         if (data[len - 1] != '\n') Serial.println();
     }
     Serial.println(F("<<TX_END>>"));
+    TinyUSBDevice.task();
 }
 
 bool gui_cmd_gtxwrite_commit(const uint8_t* data, uint32_t len) {
@@ -320,8 +352,9 @@ void gui_cmd_gsetread(void) {
     const uint8_t* data = fm_file_data(FM_SET);
     uint32_t len = fm_file_size(FM_SET);
     Serial.println(F("<<SET_BEGIN>>"));
+    TinyUSBDevice.task();
     if (data && len > 0) {
-        Serial.write(data, len);
+        if (!cdc_write_chunked(data, len)) return;
         if (data[len - 1] != '\n') Serial.println();
     }
     // Передаём панели список пинов, занятых обнаруженными на плате устройствами

@@ -111,7 +111,7 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->panel_freq_hz  = 14075300UL;  // рабочая частота панели по умолчанию
 
   hw->debug_flag     = true;  
-  hw->pin_rgb        = 16;          // 16 = RP2040-Zero, 23 = YD-RP2040, -1 = выкл
+  hw->pin_rgb        = 23;          // 16 = RP2040-Zero, 23 = YD-RP2040, -1 = выкл
   hw->xosc_corr_ppb  = 0;  
   hw->clim_sample_min = 10;  
   hw->log_format      = 0;          // CSV    
@@ -480,7 +480,7 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[SCAN_EXCLUDE]=16,25\r\n"
     "[DEBUG]=1\r\n"  
     ";[PIN_RGB] — пин адресного RGB WS2812 (16=RP2040-Zero, 23=YD-RP2040, -1=выкл)\r\n"
-    "[PIN_RGB]=16\r\n"
+    "[PIN_RGB]=23\r\n"
     ";[XOSC_PPB] — коррекция кварца, ppb: +N = кварц быстрее 12 МГц на N ppb\r\n"  
     ";   (положительное значение понижает выходную частоту)\r\n"
     "[XOSC_PPB]=28200\r\n"  
