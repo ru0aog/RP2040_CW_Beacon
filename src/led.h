@@ -23,6 +23,6 @@ bool led_enabled(void);
 //   RSID/{CAR} — поднят на время сегмента («несущая есть»)    
 // LED_ENABLE=0 глушит только RGB-heartbeat; TX-пин отключается  
 // через [PIN_LED]=-1.
-void led_tx_init(uint8_t pin);                  // пин на выход, опущен; 255 = off  
-void led_tx(bool on);                           // уровень TX-индикатора  
+void led_tx_init(int8_t pin, bool invert = false); // пин на выход (-1 = off), invert=true -> LOW=вкл
+void led_tx(bool on);                              // уровень TX-индикатора  
 

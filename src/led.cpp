@@ -21,23 +21,30 @@ static bool s_enabled = true;
 // Независим от LED_ENABLE — глушится только своим параметром.
 // Пин может совпадать с LED_PICO_PIN — тогда он работает как TX-индикатор
 // (heartbeat-мигание GP25 всё равно закомментировано).
-static uint8_t  s_tx_pin = 255;
+static int8_t   s_tx_pin  = -1;
 static uint32_t s_tx_mask = 0;
-
+static bool     s_tx_inv  = false;
     
-void led_tx_init(uint8_t pin) {    
-  s_tx_pin = pin;    
-  if (pin >= 30) { s_tx_pin = 255; s_tx_mask = 0; return; }  // 255/невалид — off    
-  s_tx_mask = (1u << pin);    
-  gpio_init(pin);    
-  gpio_set_dir(pin, GPIO_OUT);    
-  sio_hw->gpio_clr = s_tx_mask;    
+void led_tx_init(int8_t pin, bool invert) {    
+  if (s_tx_mask && s_tx_pin != pin && s_tx_pin >= 0) {
+    sio_hw->gpio_clr = s_tx_mask;
+    gpio_set_dir((uint8_t)s_tx_pin, GPIO_IN);
+  }
+  s_tx_pin = pin;
+  s_tx_inv = invert;
+  if (pin < 0 || pin >= 30) { s_tx_pin = -1; s_tx_mask = 0; return; }
+  s_tx_mask = (1u << (uint8_t)pin);    
+  gpio_init((uint8_t)pin);    
+  gpio_set_dir((uint8_t)pin, GPIO_OUT);    
+  if (s_tx_inv) sio_hw->gpio_set = s_tx_mask;
+  else          sio_hw->gpio_clr = s_tx_mask;    
 }    
 
 void led_tx(bool on) {
   if (!s_tx_mask) return;
-  if (on) sio_hw->gpio_set = s_tx_mask;
-  else    sio_hw->gpio_clr = s_tx_mask;
+  bool lvl = s_tx_inv ? !on : on;
+  if (lvl) sio_hw->gpio_set = s_tx_mask;
+  else     sio_hw->gpio_clr = s_tx_mask;
 }
 
 void led_set_enabled(bool on) {      

@@ -93,8 +93,18 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->pin_pwr_si     = -1;  
   hw->pin_pwr_ds     = -1;  
   hw->pin_pwr_bm     = -1;  
-  hw->pin_led        = 25;          // WS2812 на RP2040-Zero — отдельно  
-  for (int i = 0; i < 4; i++) hw->subband_pins[i] = 6 + i;  
+  hw->pwr_si_mode    = 1;           // 1 = авто по требованию
+  hw->pwr_ds_mode    = 1;
+  hw->pwr_bm_mode    = 1;
+  hw->pwr_invert     = false;       // 0 = прямой HIGH
+  hw->pin_led        = -1;  
+  hw->led_invert     = false;       // 0 = прямой HIGH
+  for (int i = 0; i < 4; i++) hw->subband_pins[i] = -1;  
+  hw->subband_binary = false;       // 0 = прямой 1 из 4
+  hw->subband_invert = false;       // 0 = прямой HIGH
+  hw->subband_f1_hz  = 4000000UL;   // 4 МГц
+  hw->subband_f2_hz  = 11000000UL;  // 11 МГц
+  hw->subband_f3_hz  = 22000000UL;  // 22 МГц
   hw->vfo_backend    = 0;           // AUTO
   hw->vfo_reverse    = false;       // 0 = обычный порядок тонов (USB)
   hw->si5351_clk_out = 0;  
@@ -160,12 +170,31 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
   if (find_tag(t, len, "PIN_PWR_SI",   &s)) hw->pin_pwr_si   = parse_pin(s, hw->pin_pwr_si);
   if (find_tag(t, len, "PIN_PWR_DS",   &s)) hw->pin_pwr_ds   = parse_pin(s, hw->pin_pwr_ds);
   if (find_tag(t, len, "PIN_PWR_BM",   &s)) hw->pin_pwr_bm   = parse_pin(s, hw->pin_pwr_bm);
+  if (find_tag(t, len, "PWR_SI_MODE",  &s)) hw->pwr_si_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
+  if (find_tag(t, len, "PWR_DS_MODE",  &s)) hw->pwr_ds_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
+  if (find_tag(t, len, "PWR_BM_MODE",  &s)) hw->pwr_bm_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
+  if (find_tag(t, len, "PWR_INV",      &s)) hw->pwr_invert   = (s.toInt() != 0);
   if (find_tag(t, len, "PIN_LED",      &s)) hw->pin_led      = parse_pin(s, hw->pin_led);
+  if (find_tag(t, len, "LED_INV",      &s)) hw->led_invert   = (s.toInt() != 0);
   
   for (int i = 0; i < 4; i++) {  
     char tag[20]; snprintf(tag, sizeof(tag), "PIN_SUBBAND_%d", i + 1);  
     if (find_tag(t, len, tag, &s)) hw->subband_pins[i] = parse_pin(s, hw->subband_pins[i]);  
   }  
+  if (find_tag(t, len, "SUBBAND_BIN",  &s)) hw->subband_binary = (s.toInt() != 0);
+  if (find_tag(t, len, "SUBBAND_INV",  &s)) hw->subband_invert = (s.toInt() != 0);
+  if (find_tag(t, len, "SUBBAND_F1",   &s)) {
+    unsigned long f = strtoul(s.c_str(), NULL, 10);
+    if (f >= 8000UL && f <= 256000000UL) hw->subband_f1_hz = (uint32_t)f;
+  }
+  if (find_tag(t, len, "SUBBAND_F2",   &s)) {
+    unsigned long f = strtoul(s.c_str(), NULL, 10);
+    if (f >= 8000UL && f <= 256000000UL) hw->subband_f2_hz = (uint32_t)f;
+  }
+  if (find_tag(t, len, "SUBBAND_F3",   &s)) {
+    unsigned long f = strtoul(s.c_str(), NULL, 10);
+    if (f >= 8000UL && f <= 256000000UL) hw->subband_f3_hz = (uint32_t)f;
+  }
   
   if (find_tag(t, len, "VFO", &s)) {  
     if      (s.equalsIgnoreCase("DDS"))    hw->vfo_backend = 1;  
@@ -427,11 +456,21 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[PIN_PWR_SI]=-1\r\n"  
     "[PIN_PWR_DS]=-1\r\n"  
     "[PIN_PWR_BM]=-1\r\n"  
-    "[PIN_LED]=25\r\n"  
+    "[PWR_SI_MODE]=1\r\n"
+    "[PWR_DS_MODE]=1\r\n"
+    "[PWR_BM_MODE]=1\r\n"
+    "[PWR_INV]=0\r\n"
+    "[PIN_LED]=-1\r\n"  
+    "[LED_INV]=0\r\n"
     "[PIN_SUBBAND_1]=-1\r\n"
     "[PIN_SUBBAND_2]=-1\r\n"  
     "[PIN_SUBBAND_3]=-1\r\n"
     "[PIN_SUBBAND_4]=-1\r\n"  
+    "[SUBBAND_BIN]=0\r\n"
+    "[SUBBAND_INV]=0\r\n"
+    "[SUBBAND_F1]=4000000\r\n"
+    "[SUBBAND_F2]=11000000\r\n"
+    "[SUBBAND_F3]=22000000\r\n"
     "[VFO]=AUTO\r\n"  
     "[SI5351_CLK_OUT]=0\r\n"
     ";[REVERSE] — зеркалирование тонов всех многотоновых мод: 0=USB (норма), 1=LSB (инверсия)\r\n"  

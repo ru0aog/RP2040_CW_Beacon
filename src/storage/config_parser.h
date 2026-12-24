@@ -21,8 +21,18 @@ struct HwConfig {
   int8_t  pin_pwr_si;         // питание Si5351            [PIN_PWR_SI]  
   int8_t  pin_pwr_ds;         // питание RTC (не отключаем основной!) [PIN_PWR_DS]  
   int8_t  pin_pwr_bm;         // питание датчиков          [PIN_PWR_BM]  
+  uint8_t pwr_si_mode;        // 0=выкл, 1=авто, 2=всегда вкл [PWR_SI_MODE]
+  uint8_t pwr_ds_mode;        // 0=выкл, 1=авто, 2=всегда вкл [PWR_DS_MODE]
+  uint8_t pwr_bm_mode;        // 0=выкл, 1=авто, 2=всегда вкл [PWR_BM_MODE]
+  bool    pwr_invert;         // инверсия уровней питания  [PWR_INV]
   int8_t  pin_led;            // светодиод                 [PIN_LED]  
+  bool    led_invert;         // инверсия PIN_LED (LOW=вкл)[LED_INV]
   int8_t  subband_pins[4];    // коммутация ФНЧ            [PIN_SUBBAND_1..4]  
+  bool    subband_binary;     // 0=прямой 1 из 4, 1=двоичный [SUBBAND_BIN]
+  bool    subband_invert;     // инверсия уровней поддиап. [SUBBAND_INV]
+  uint32_t subband_f1_hz;     // граница поддиапазона 1->2 [SUBBAND_F1]
+  uint32_t subband_f2_hz;     // граница поддиапазона 2->3 [SUBBAND_F2]
+  uint32_t subband_f3_hz;     // граница поддиапазона 3->4 [SUBBAND_F3]
   
   // Генератор  
   uint8_t  vfo_backend;       // 0=AUTO 1=DDS 2=SI5351      [VFO]  

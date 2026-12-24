@@ -1472,21 +1472,40 @@ class ScheduleEditor(tk.Toplevel):
 
 
 class PinSettingsEditor(tk.Toplevel):
-    """Окно визуальной настройки GPIO-пинов SET.TXT с учётом занятых пинов устройств."""
+    """Двухколоночное окно настройки GPIO-пинов, питания, УМ и ФНЧ поддиапазонов (SET.TXT)."""
 
     PIN_CHOICES = ["-1"] + [str(i) for i in range(30)]
+    PWR_MODES   = ["0: Выкл", "1: Авто", "2: Всегда вкл"]
+    INV_CHOICES = ["0: Прямой (HIGH)", "1: Инверсный (LOW)"]
+    SUB_MODES   = ["0: Прямой (1 из 4)", "1: Двоичный (1..4)"]
 
-    PIN_GROUPS = [
-        ("ВЧ-выход, LED и управление", [
+    # Левая колонка групп
+    LEFT_GROUPS = [
+        ("ВЧ-выход, индикация и управление", [
             ("PIN_FREQ_OUT", "ВЧ-выход DDS (21/23/24/25=GPOUT, прочие=PIO)", "15", PIN_CHOICES),
             ("PIN_RGB",      "Адресный RGB WS2812 (16=Zero, 23=YD, -1=выкл)", "16", PIN_CHOICES),
             ("PIN_LED",      "Внешний светодиод индикации TX (-1 = выкл)", "-1", PIN_CHOICES),
+            ("LED_INV",      "Полярность индикатора TX [PIN_LED]", "0: Прямой (HIGH)", INV_CHOICES),
             ("PIN_MODE_SW",  "Тумблер режима на GND (LOW=CW-TX, HIGH=Маяк)", "-1", PIN_CHOICES),
             ("PIN_ENC_A",    "Валкодер: фаза A", "-1", PIN_CHOICES),
             ("PIN_ENC_B",    "Валкодер: фаза B", "-1", PIN_CHOICES),
             ("PIN_ENC_BTN",  "Валкодер: кнопка (на GND)", "-1", PIN_CHOICES),
             ("PIN_1WIRE",    "Датчик температуры 1-Wire (DS18B20)", "-1", PIN_CHOICES),
         ]),
+        ("Питание периферии и усилителя мощности", [
+            ("PIN_AMP_ACT",  "Управление УМ / ВЧ-ключом (активен при TX)", "3", PIN_CHOICES),
+            ("PIN_PWR_SI",   "Ключ питания синтезатора Si5351", "-1", PIN_CHOICES),
+            ("PWR_SI_MODE",  "Режим питания Si5351", "1: Авто", PWR_MODES),
+            ("PIN_PWR_DS",   "Ключ питания часов DS3231", "-1", PIN_CHOICES),
+            ("PWR_DS_MODE",  "Режим питания часов DS3231", "1: Авто", PWR_MODES),
+            ("PIN_PWR_BM",   "Ключ питания датчиков климата", "-1", PIN_CHOICES),
+            ("PWR_BM_MODE",  "Режим питания датчиков", "1: Авто", PWR_MODES),
+            ("PWR_INV",      "Полярность ключей питания и УМ", "0: Прямой (HIGH)", INV_CHOICES),
+        ]),
+    ]
+
+    # Правая колонка групп
+    RIGHT_GROUPS = [
         ("Внешний телеграфный ключ", [
             ("PIN_KEY_DIT",   "Педаль «точка» / прямой ключ (на GND)", "-1", PIN_CHOICES),
             ("PIN_KEY_DAH",   "Педаль «тире» (на GND)", "-1", PIN_CHOICES),
@@ -1498,18 +1517,29 @@ class PinSettingsEditor(tk.Toplevel):
             ("KEY_WPM_MAX",   "Макс. скорость потенциометра (WPM)", "40", None),
             ("KEY_TONE_HZ",   "Тон самоконтроля (200..2000 Гц)", "700", None),
         ]),
+        ("Коммутация поддиапазонов ФНЧ / ДПФ (в IDLE обесточены)", [
+            ("PIN_SUBBAND_1", "Пин поддиапазона 1 (f <= F1)", "-1", PIN_CHOICES),
+            ("PIN_SUBBAND_2", "Пин поддиапазона 2 (F1 < f <= F2)", "-1", PIN_CHOICES),
+            ("PIN_SUBBAND_3", "Пин поддиапазона 3 (F2 < f <= F3)", "-1", PIN_CHOICES),
+            ("PIN_SUBBAND_4", "Пин поддиапазона 4 (f > F3)", "-1", PIN_CHOICES),
+            ("SUBBAND_BIN",   "Логика кодирования поддиапазонов", "0: Прямой (1 из 4)", SUB_MODES),
+            ("SUBBAND_INV",   "Активный уровень пинов поддиапазонов", "0: Прямой (HIGH)", INV_CHOICES),
+            ("SUBBAND_F1",    "Граница диапазонов 1 -> 2, Гц", "4000000", None),
+            ("SUBBAND_F2",    "Граница диапазонов 2 -> 3, Гц", "11000000", None),
+            ("SUBBAND_F3",    "Граница диапазонов 3 -> 4, Гц", "22000000", None),
+        ]),
     ]
 
     def __init__(self, master: BeaconPanel):
         super().__init__(master)
         self.panel = master
-        self.title("Настройки пинов и оборудования (SET.TXT)")
-        self.geometry("760x620")
-        self.minsize(680, 520)
+        self.title("Настройки пинов, питания и поддиапазонов (SET.TXT)")
+        self.geometry("1180x620")
+        self.minsize(1040, 540)
 
         self.vars = {}          # tag -> tk.StringVar
         self.sys_used = {}      # int(gpio) -> "DS3231(SDA), OLED(SDA)"
-        self.extra_lines = []   # прочие строки SET.TXT (PIN_I2C*, XOSC_PPB, REVERSE и т.д.)
+        self.extra_lines = []   # прочие строки SET.TXT
 
         self._build_ui()
 
@@ -1526,47 +1556,68 @@ class PinSettingsEditor(tk.Toplevel):
         self.warn_lbl = ttk.Label(self, textvariable=self.warn_var, foreground="darkgreen", font=("Segoe UI", 9, "bold"))
         self.warn_lbl.pack(fill="x", padx=10, pady=(0, 4))
 
-        canvas = tk.Canvas(self, highlightthickness=0)
-        sb = ttk.Scrollbar(self, orient="vertical", command=canvas.yview)
-        body = ttk.Frame(canvas)
-        body.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=body, anchor="nw")
-        canvas.configure(yscrollcommand=sb.set)
-        canvas.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=4)
-        sb.pack(side="right", fill="y", padx=(0, 6), pady=4)
+        cols_fr = ttk.Frame(self)
+        cols_fr.pack(fill="both", expand=True, padx=8, pady=4)
+        cols_fr.columnconfigure(0, weight=1)
+        cols_fr.columnconfigure(1, weight=1)
+
+        left_col = ttk.Frame(cols_fr)
+        left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        right_col = ttk.Frame(cols_fr)
+        right_col.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
 
         # Секция системных пинов, занятых обнаруженными на плате устройствами (только чтение)
-        self.sys_lf = ttk.LabelFrame(body, text="Занятые пины (обнаруженные устройства на плате — только просмотр)")
-        self.sys_lf.pack(fill="x", padx=4, pady=4)
+        self.sys_lf = ttk.LabelFrame(left_col, text="Занятые пины (устройства на плате — только просмотр)")
+        self.sys_lf.pack(fill="x", pady=(0, 4))
         self.sys_info_var = tk.StringVar(value="Нажмите «Прочитать с маяка» для опроса занятых пинов")
         ttk.Label(self.sys_lf, textvariable=self.sys_info_var, foreground="#444444", font=("Consolas", 9)).pack(
             fill="x", padx=8, pady=4
         )
 
-        for grp_title, items in self.PIN_GROUPS:
-            lf = ttk.LabelFrame(body, text=grp_title)
-            lf.pack(fill="x", padx=4, pady=4)
+        self._build_groups(left_col, self.LEFT_GROUPS)
+        self._build_groups(right_col, self.RIGHT_GROUPS)
+
+    def _build_groups(self, parent, groups):
+        for grp_title, items in groups:
+            lf = ttk.LabelFrame(parent, text=grp_title)
+            lf.pack(fill="x", pady=4)
             for r, (tag, desc, dflt, choices) in enumerate(items):
-                ttk.Label(lf, text=f"[{tag}]", font=("Consolas", 9, "bold"), width=16).grid(row=r, column=0, sticky="w", padx=4, pady=2)
+                ttk.Label(lf, text=f"[{tag}]", font=("Consolas", 9, "bold"), width=15).grid(row=r, column=0, sticky="w", padx=4, pady=2)
                 var = tk.StringVar(value=dflt)
                 var.trace_add("write", lambda *_: self._check_conflicts())
                 self.vars[tag] = var
                 if choices is not None:
-                    w = ttk.Combobox(lf, textvariable=var, values=choices, width=8)
+                    w_width = 16 if len(choices[0]) > 4 else 7
+                    w = ttk.Combobox(lf, textvariable=var, values=choices, width=w_width, state="readonly")
                 else:
                     w = ttk.Entry(lf, textvariable=var, width=10)
                 w.grid(row=r, column=1, sticky="w", padx=4, pady=2)
-                ttk.Label(lf, text=desc).grid(row=r, column=2, sticky="w", padx=8, pady=2)
+                ttk.Label(lf, text=desc).grid(row=r, column=2, sticky="w", padx=6, pady=2)
+
+    def _raw_val(self, tag, dflt=""):
+        v = self.vars[tag].get().strip() if tag in self.vars else dflt
+        return v.split(":", 1)[0].strip() if ":" in v else (v or dflt)
+
+    def _set_choice_val(self, tag, num_str):
+        if tag not in self.vars:
+            return
+        for grp in (self.LEFT_GROUPS, self.RIGHT_GROUPS):
+            for t, _, _, choices in grp:
+                if t == tag and choices:
+                    for ch in choices:
+                        if ch.split(":", 1)[0].strip() == num_str:
+                            self.vars[tag].set(ch)
+                            return
+        self.vars[tag].set(num_str)
 
     def _check_conflicts(self):
-        # Начинаем проверку с пинов, уже занятых системными устройствами (I2C / OLED)
         used = {p: f"Устройство ({names})" for p, names in self.sys_used.items()}
         conflicts = []
         user_cnt = 0
         for tag, var in self.vars.items():
             if not tag.startswith("PIN_"):
                 continue
-            val = var.get().strip()
+            val = self._raw_val(tag)
             if val.isdigit() and int(val) >= 0:
                 p = int(val)
                 user_cnt += 1
@@ -1609,11 +1660,11 @@ class PinSettingsEditor(tk.Toplevel):
             if m:
                 tag, val = m.group(1).upper(), m.group(2).strip()
                 if tag in ("LED_ENABLE", "RGB_ENABLE"):
-                    if val == "0" and "PIN_RGB" in self.vars:
-                        self.vars["PIN_RGB"].set("-1")
+                    if val == "0":
+                        self._set_choice_val("PIN_RGB", "-1")
                     continue
                 if tag in known:
-                    self.vars[tag].set(val)
+                    self._set_choice_val(tag, val)
                 elif not tag.startswith("PIN_GPS_"):
                     self.extra_lines.append(f"[{tag}]={val}")
 
@@ -1628,11 +1679,13 @@ class PinSettingsEditor(tk.Toplevel):
 
     def build_raw_text(self):
         lines = ["; Конфигурация оборудования RP2040_CW_Beacon (SET.TXT)"]
-        for grp_title, items in self.PIN_GROUPS:
-            lines.append(f";--- {grp_title} ---")
-            for tag, desc, dflt, _ in items:
-                val = self.vars[tag].get().strip() or dflt
-                lines.append(f"[{tag}]={val}")
+        for grp in (self.LEFT_GROUPS, self.RIGHT_GROUPS):
+            for grp_title, items in grp:
+                lines.append(f";--- {grp_title} ---")
+                for tag, desc, dflt, _ in items:
+                    d_num = dflt.split(":", 1)[0].strip() if ":" in dflt else dflt
+                    val = self._raw_val(tag, d_num)
+                    lines.append(f"[{tag}]={val}")
         if self.extra_lines:
             lines.append(";--- Прочие системные параметры ---")
             lines.extend(self.extra_lines)

@@ -10,6 +10,7 @@
 #include "beacon_state.h"    
 #include "diagnostics.h"    
 #include "led.h"                     // led_tx    
+#include "power.h"                   // power_set_amp, power_set_si, power_set_subband
 #include "storage/config_parser.h"   // hw_cfg
 #include "watchdog.h"
 #include "vfo/vfo.h"    
@@ -238,7 +239,10 @@ static void tx_begin(void) {
     return;  
   }  
   s_grid_freq = f;  
-  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);    
+  power_set_subband(f);
+  if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
+  busy_wait_us(5000); // дать реле ФНЧ сработать до подачи несущей
+  power_set_amp(true);
   rt.is_transmitting = true;          // планировщик видит тракт занятым    
   s_tx_own = true;    
 }    
@@ -246,7 +250,9 @@ static void tx_begin(void) {
 static void tx_end(void) {  
   key_hw(false);                          // гасим несущую даже при рассинхроне флагов  
   if (s_tx_own) {  
-    if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
+    power_set_amp(false);
+    power_subband_off();
+    if (vfo_active_backend() == VFO_BACKEND_DDS) power_set_si(false);
     led_tx(false);  
     rt.is_transmitting = false;  
     beacon_tx_release(TX_OWNER_KEY);  

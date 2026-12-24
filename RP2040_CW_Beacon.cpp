@@ -141,9 +141,10 @@ static void st_config_update() {
   memcpy(scheduler_tasks(), tx_cfg.tasks, sizeof(tx_cfg.tasks));  
 
   debug_flag = hw_cfg.debug_flag;
-  led_tx_init((uint8_t)hw_cfg.pin_led);   // [PIN_LED] применяется без ребута    
-  led_init(hw_cfg.pin_rgb);               // [PIN_RGB] применяется без ребута  
-  keyer_init();                           // пины/режим/WPM/сидетон ключа — без ребута
+  led_tx_init(hw_cfg.pin_led, hw_cfg.led_invert); // [PIN_LED] и [LED_INV] без ребута
+  led_init(hw_cfg.pin_rgb);                       // [PIN_RGB] применяется без ребута  
+  power_init();                                   // ключи питания, УМ и ФНЧ без ребута
+  keyer_init();                                   // пины/режим/WPM/сидетон ключа — без ребута
   enc_ui_init();                          // пины энкодера A/B/BTN — без ребута
   vfo_set_reverse(hw_cfg.vfo_reverse);    // [REVERSE] применяется без ребута
   if (!flash_store_commit()) {  
@@ -381,11 +382,15 @@ static void st_tx_prepare() {
   rt.is_transmitting = true;
   disp_poll();
 
-  // Поднимаем тракт: AMP → несущая → индикация → старт мода
-  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, HIGH);
+  // Поднимаем тракт: ФНЧ поддиапазона -> питание Si5351 -> УМ -> несущая
+  power_set_subband(freq_hz);
+  if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
+  delay(5); // пауза на срабатывание реле ФНЧ до подачи ВЧ
+  power_set_amp(true);
   if (!vfo_key(true)) {  
     diag_event(EV_TX_ABORT, 0xE2);        // vfo_key/start fail  
-    if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
+    power_set_amp(false);
+    power_subband_off();
     s_tx_task = -1;  
     beacon_tx_release(TX_OWNER_SCHED);  
     beacon_set_state(ST_IDLE);  
@@ -419,8 +424,10 @@ static void st_tx_active() {
   
 static void st_tx_stop() {  
   // Физическая последовательность гашения — только здесь  
-  if (hw_cfg.pin_amp_act >= 0) digitalWrite(hw_cfg.pin_amp_act, LOW);  
+  power_set_amp(false);
   vfo_key(false);
+  power_subband_off();        // обесточить реле ФНЧ в режиме ожидания IDLE
+  if (vfo_active_backend() == VFO_BACKEND_DDS) power_set_si(false);
   led_tx(false);              // TX-индикатор в тишину — единая точка гашения
   pdds_cw_mode = false;
   dds_cw_mode  = false;
@@ -596,6 +603,7 @@ void setup() {
 
   disp_init();                  // после board_init — device_DL заполнен  
 
+  power_set_ds(true);           // подать питание на DS3231 (если [PIN_PWR_DS] >= 0)
   rtc_dev_init(&Wire);          // после board_init — шина жива  
   led_set(0, 100, 100);
 
@@ -603,7 +611,7 @@ void setup() {
   vfo_set_reverse(hw_cfg.vfo_reverse); // применить [REVERSE] из SET.TXT при старте
   keyer_init();                 // внешний ключ: пины/режим из hw_cfg (no-op при KEY_MODE=0)  
   enc_ui_init();                // валкодер и кнопка меню (A/B/BTN из SET.TXT)
-  led_tx_init((uint8_t)hw_cfg.pin_led);   // последним после периферии — гарантирует GPIO_FUNC_SIO
+  led_tx_init(hw_cfg.pin_led, hw_cfg.led_invert); // [PIN_LED] и [LED_INV]
 
   led_set(0, 100, 0);
 
