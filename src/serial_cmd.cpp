@@ -888,6 +888,8 @@ static void serial_cmd_exec(char* cmd) {
   else if (!strcmp(cmd, "DIAG"))   diag_print_log();
   else if (!strcmp(cmd, "GTXREAD")) {
             gui_cmd_gtxread(); }
+  else if (!strcmp(cmd, "GSETREAD")) {
+            gui_cmd_gsetread(); }
   else if (!strncmp(cmd, "GTX", 3) && (cmd[3] == ' ' || cmd[3] == 0)) {  
             const char* a = cmd + 3;  
             while (*a == ' ') a++;  
@@ -1035,9 +1037,9 @@ void serial_cmd_init() {
 void serial_cmd_poll() {      
   // Перепечатка баннера, когда хост поднял DTR (открыл терминал)  
   static bool was_conn = false;  
-  static bool s_tx_upload_mode = false;
-  static uint8_t s_tx_upload_buf[2048];
-  static uint16_t s_tx_upload_len = 0;
+  static uint8_t s_upload_mode = 0; // 0 = нет, 1 = TX.TXT, 2 = SET.TXT
+  static uint8_t s_upload_buf[4076];
+  static uint16_t s_upload_len = 0;
 
   bool conn = tud_cdc_connected();  
   if (conn && !was_conn) serial_cmd_init();  
@@ -1046,37 +1048,49 @@ void serial_cmd_poll() {
   while (tud_cdc_available()) {      
     char c = (char)tud_cdc_read_char();    
     if (c == '\r' || c == '\n') {  
-      if (s_tx_upload_mode) {
+      if (s_upload_mode != 0) {
         s_line[s_len] = 0;
         s_len = 0;
-        if (!strcmp(s_line, "<<TX_BEGIN>>")) {
-          continue; // пропускаем открывающий маркер
+        if (!strcmp(s_line, "<<TX_BEGIN>>") || !strcmp(s_line, "<<SET_BEGIN>>")) {
+          continue;
         }
-        if (!strcmp(s_line, "<<TX_END>>")) {
-          s_tx_upload_mode = false;
-          gui_cmd_gtxwrite_commit(s_tx_upload_buf, s_tx_upload_len);
-          s_tx_upload_len = 0;
+        if (s_upload_mode == 1 && !strcmp(s_line, "<<TX_END>>")) {
+          s_upload_mode = 0;
+          gui_cmd_gtxwrite_commit(s_upload_buf, s_upload_len);
+          s_upload_len = 0;
+          continue;
+        }
+        if (s_upload_mode == 2 && !strcmp(s_line, "<<SET_END>>")) {
+          s_upload_mode = 0;
+          gui_cmd_gsetwrite_commit(s_upload_buf, s_upload_len);
+          s_upload_len = 0;
           continue;
         }
         size_t l = strlen(s_line);
-        if (s_tx_upload_len + l + 2 <= sizeof(s_tx_upload_buf)) {
-          memcpy(s_tx_upload_buf + s_tx_upload_len, s_line, l);
-          s_tx_upload_len += (uint16_t)l;
-          s_tx_upload_buf[s_tx_upload_len++] = '\r';
-          s_tx_upload_buf[s_tx_upload_len++] = '\n';
+        if (s_upload_len + l + 2 <= sizeof(s_upload_buf)) {
+          memcpy(s_upload_buf + s_upload_len, s_line, l);
+          s_upload_len += (uint16_t)l;
+          s_upload_buf[s_upload_len++] = '\r';
+          s_upload_buf[s_upload_len++] = '\n';
         }
         continue;
       }
       if (s_len) {
         s_line[s_len] = 0;
-        // Проверяем вход в режим загрузки TX.TXT (без верхнего регистра для содержимого файла!)
         const char* p = s_line;
         while (*p == ' ') p++;
         if (!strcasecmp(p, "GTXWRITE")) {
-          s_tx_upload_mode = true;
-          s_tx_upload_len = 0;
+          s_upload_mode = 1;
+          s_upload_len = 0;
           s_len = 0;
           Serial.println(F("READY GTXWRITE (send lines until <<TX_END>>)"));
+          continue;
+        }
+        if (!strcasecmp(p, "GSETWRITE")) {
+          s_upload_mode = 2;
+          s_upload_len = 0;
+          s_len = 0;
+          Serial.println(F("READY GSETWRITE (send lines until <<SET_END>>)"));
           continue;
         }
         serial_cmd_exec(s_line);

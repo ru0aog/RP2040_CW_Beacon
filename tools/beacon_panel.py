@@ -258,9 +258,11 @@ class BeaconPanel(tk.Tk):
         self._tx_reading = False   # идёт чтение TX.TXT по GTXREAD
         self._tx_read_lines = []   # накопленные строки TX.TXT
         self._sched_win = None     # ссылка на окно редактора расписания
+        self._set_reading = False  # идёт чтение SET.TXT по GSETREAD
+        self._set_read_lines = []  # накопленные строки SET.TXT
+        self._set_win = None       # ссылка на окно настроек пинов SET.TXT
         self.after(50, self._drain_queue)        
-
-
+ 
         self.protocol("WM_DELETE_WINDOW", self._on_close)  
   
     # --- виджеты -----------------------------------------------------------  
@@ -345,8 +347,10 @@ class BeaconPanel(tk.Tk):
                            ("DIAG", "DIAG"), ("DEVICES", "SCAN")):        
             ttk.Button(row3, text=label, width=8,        
                        command=lambda c=cmd: self._send(c)).pack(side="left", padx=2)        
-        ttk.Button(row3, text="TX.TXT", width=8,
+        ttk.Button(row3, text="TX.TXT", width=7,
                    command=self._open_sched_editor).pack(side="left", padx=2)
+        ttk.Button(row3, text="SET.TXT", width=8,
+                   command=self._open_set_editor).pack(side="left", padx=2)
 
         # TIME — синхронизация RTC платы с часами ПК (SETTIME)  
         ttk.Button(row3, text="SETTIME", width=8,  
@@ -739,6 +743,18 @@ class BeaconPanel(tk.Tk):
                     if self._tx_reading:
                         self._tx_read_lines.append(text)
                         continue
+                    if stxt == "<<SET_BEGIN>>":
+                        self._set_reading = True
+                        self._set_read_lines = []
+                        continue
+                    if stxt == "<<SET_END>>" and self._set_reading:
+                        self._set_reading = False
+                        if self._set_win and self._set_win.winfo_exists():
+                            self._set_win.load_raw_text("\n".join(self._set_read_lines))
+                        continue
+                    if self._set_reading:
+                        self._set_read_lines.append(text)
+                        continue
                     ms = list(ST_RE.finditer(text))  # в строке может быть >1 [ST]  
                     if ms:  
                         if self._probing:
@@ -990,6 +1006,15 @@ class BeaconPanel(tk.Tk):
         self._sched_win = ScheduleEditor(self)
         if self.conn_btn["text"] == "Отключить":
             self._send("GTXREAD")
+
+    def _open_set_editor(self):
+        if self._set_win and self._set_win.winfo_exists():
+            self._set_win.lift()
+            self._set_win.focus_force()
+            return
+        self._set_win = PinSettingsEditor(self)
+        if self.conn_btn["text"] == "Отключить":
+            self._send("GSETREAD")
 
 
 class ScheduleEditor(tk.Toplevel):
@@ -1445,6 +1470,174 @@ class ScheduleEditor(tk.Toplevel):
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(self.build_raw_text())
 
+
+class PinSettingsEditor(tk.Toplevel):
+    """Окно визуальной настройки GPIO-пинов и параметров SET.TXT с проверкой конфликтов."""
+
+    PIN_CHOICES = ["-1"] + [str(i) for i in range(30)]
+
+    # (Тег SET.TXT, Описание, Дефолт, Список допустимых значений или None = свободный ввод)
+    PIN_GROUPS = [
+        ("ВЧ-выход, LED и режимы", [
+            ("PIN_FREQ_OUT", "ВЧ-выход DDS (21/23/24/25=GPOUT, прочие=PIO)", "15", PIN_CHOICES),
+            ("PIN_LED",      "Светодиод индикации TX (16=WS2812 на RP2040-Zero)", "16", PIN_CHOICES),
+            ("LED_ENABLE",   "Разрешить светодиод (1=вкл, 0=выкл)", "1", ["0", "1"]),
+            ("PIN_MODE_SW",  "Тумблер режима на GND (LOW=CW-TX, HIGH=Маяк)", "-1", PIN_CHOICES),
+            ("PIN_ENC_A",    "Валкодер: фаза A", "-1", PIN_CHOICES),
+            ("PIN_ENC_B",    "Валкодер: фаза B", "-1", PIN_CHOICES),
+            ("PIN_ENC_BTN",  "Валкодер: кнопка (на GND)", "-1", PIN_CHOICES),
+        ]),
+        ("Внешний телеграфный ключ", [
+            ("PIN_KEY_DIT",   "Педаль «точка» / прямой ключ (на GND)", "-1", PIN_CHOICES),
+            ("PIN_KEY_DAH",   "Педаль «тире» (на GND)", "-1", PIN_CHOICES),
+            ("PIN_KEY_SPEED", "Потенциометр скорости WPM (ADC 26..28)", "-1", ["-1", "26", "27", "28"]),
+            ("PIN_KEY_TONE",  "Пищалка самоконтроля (PWM)", "-1", PIN_CHOICES),
+            ("KEY_MODE",      "Режим ключа (0=off,1=IamA,2=IamB,3=Str,4=Bug,5=Ult,6=Pln)", "1", ["0", "1", "2", "3", "4", "5", "6"]),
+            ("KEY_WPM",       "Скорость по умолчанию (5..60 WPM)", "20", None),
+            ("KEY_WPM_MIN",   "Мин. скорость потенциометра (WPM)", "10", None),
+            ("KEY_WPM_MAX",   "Макс. скорость потенциометра (WPM)", "40", None),
+            ("KEY_TONE_HZ",   "Тон самоконтроля (200..2000 Гц)", "700", None),
+        ]),
+        ("Шины I2C и датчики", [
+            ("PIN_I2C0_SDA", "I2C0 SDA (-1 = не используется)", "-1", PIN_CHOICES),
+            ("PIN_I2C0_SCL", "I2C0 SCL (-1 = не используется)", "-1", PIN_CHOICES),
+            ("PIN_I2C1_SDA", "I2C1 SDA (-1 = не используется)", "-1", PIN_CHOICES),
+            ("PIN_I2C1_SCL", "I2C1 SCL (-1 = не используется)", "-1", PIN_CHOICES),
+            ("PIN_1WIRE",    "Шина 1-Wire (DS18B20)", "-1", PIN_CHOICES),
+            ("PIN_GPS_RX",   "UART GPS RX", "-1", PIN_CHOICES),
+            ("PIN_GPS_TX",   "UART GPS TX", "-1", PIN_CHOICES),
+            ("PIN_GPS_PPS",  "GPS PPS (1 Гц)", "-1", PIN_CHOICES),
+        ]),
+    ]
+
+    def __init__(self, master: BeaconPanel):
+        super().__init__(master)
+        self.panel = master
+        self.title("Настройки пинов и оборудования (SET.TXT)")
+        self.geometry("760x620")
+        self.minsize(680, 520)
+
+        self.vars = {}          # tag -> tk.StringVar
+        self.widgets = {}       # tag -> widget (для подсветки конфликтов)
+        self.extra_lines = []   # прочие строки SET.TXT (XOSC_PPB, REVERSE и т.д.)
+        self.raw_comments = []  # комментарии из SET.TXT
+
+        self._build_ui()
+
+    def _build_ui(self):
+        top = ttk.Frame(self)
+        top.pack(fill="x", padx=8, pady=6)
+        ttk.Button(top, text="📥 Прочитать с маяка", command=self._read_from_beacon).pack(side="left", padx=(0, 4))
+        ttk.Button(top, text="💾 Записать на маяк", command=self._write_to_beacon).pack(side="left", padx=4)
+        ttk.Separator(top, orient="vertical").pack(side="left", fill="y", padx=8)
+        ttk.Button(top, text="📂 Открыть SET.TXT...", command=self._open_file).pack(side="left", padx=4)
+        ttk.Button(top, text="💾 Сохранить в файл...", command=self._save_file).pack(side="left", padx=4)
+
+        self.warn_var = tk.StringVar(value="Конфликтов пинов не обнаружено")
+        self.warn_lbl = ttk.Label(self, textvariable=self.warn_var, foreground="darkgreen", font=("Segoe UI", 9, "bold"))
+        self.warn_lbl.pack(fill="x", padx=10, pady=(0, 4))
+
+        # Прокручиваемая область с группами пинов
+        canvas = tk.Canvas(self, highlightthickness=0)
+        sb = ttk.Scrollbar(self, orient="vertical", command=canvas.yview)
+        body = ttk.Frame(canvas)
+        body.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=body, anchor="nw")
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=4)
+        sb.pack(side="right", fill="y", padx=(0, 6), pady=4)
+
+        for grp_title, items in self.PIN_GROUPS:
+            lf = ttk.LabelFrame(body, text=grp_title)
+            lf.pack(fill="x", padx=4, pady=4)
+            for r, (tag, desc, dflt, choices) in enumerate(items):
+                ttk.Label(lf, text=f"[{tag}]", font=("Consolas", 9, "bold"), width=16).grid(row=r, column=0, sticky="w", padx=4, pady=2)
+                var = tk.StringVar(value=dflt)
+                var.trace_add("write", lambda *_: self._check_conflicts())
+                self.vars[tag] = var
+                if choices is not None:
+                    w = ttk.Combobox(lf, textvariable=var, values=choices, width=8)
+                else:
+                    w = ttk.Entry(lf, textvariable=var, width=10)
+                w.grid(row=r, column=1, sticky="w", padx=4, pady=2)
+                self.widgets[tag] = w
+                ttk.Label(lf, text=desc).grid(row=r, column=2, sticky="w", padx=8, pady=2)
+
+    def _check_conflicts(self):
+        used = {}
+        conflicts = []
+        for tag, var in self.vars.items():
+            if not tag.startswith("PIN_"):
+                continue
+            val = var.get().strip()
+            if val.isdigit() and int(val) >= 0:
+                p = int(val)
+                if p in used:
+                    conflicts.append(f"GPIO {p}: [{used[p]}] и [{tag}]")
+                else:
+                    used[p] = tag
+        if conflicts:
+            self.warn_var.set("⚠ КОНФЛИКТ ПИНОВ: " + "; ".join(conflicts))
+            self.warn_lbl.config(foreground="red")
+        else:
+            self.warn_var.set("✔ Конфликтов GPIO не обнаружено (активных пинов: " + str(len(used)) + ")")
+            self.warn_lbl.config(foreground="darkgreen")
+
+    def load_raw_text(self, raw):
+        self.extra_lines = []
+        known = set(self.vars.keys())
+        for line in raw.splitlines():
+            s = line.strip()
+            if not s or s.startswith(";") or s.startswith("#"):
+                continue
+            m = re.match(r"^\[([A-Za-z0-9_]+)\]\s*=\s*(.*)$", s)
+            if m:
+                tag, val = m.group(1).upper(), m.group(2).strip()
+                if tag in known:
+                    self.vars[tag].set(val)
+                else:
+                    self.extra_lines.append(f"[{tag}]={val}")
+        self._check_conflicts()
+        self.panel._log("SET.TXT загружен в окно настроек пинов", "sys")
+
+    def build_raw_text(self):
+        lines = ["; Конфигурация оборудования RP2040_CW_Beacon (SET.TXT)"]
+        for grp_title, items in self.PIN_GROUPS:
+            lines.append(f";--- {grp_title} ---")
+            for tag, desc, dflt, _ in items:
+                val = self.vars[tag].get().strip() or dflt
+                lines.append(f"[{tag}]={val}")
+        if self.extra_lines:
+            lines.append(";--- Прочие системные параметры ---")
+            lines.extend(self.extra_lines)
+        return "\r\n".join(lines) + "\r\n"
+
+    def _read_from_beacon(self):
+        self.panel._send("GSETREAD")
+
+    def _write_to_beacon(self):
+        raw = self.build_raw_text()
+        self.panel.tx_q.put("GSETWRITE")
+        self.panel.tx_q.put("<<SET_BEGIN>>")
+        for line in raw.splitlines():
+            self.panel.tx_q.put(line)
+        self.panel.tx_q.put("<<SET_END>>")
+        self.panel._log(">> GSETWRITE (обновление SET.TXT во Flash)", "tx")
+        self.panel.after(1500, lambda: self.panel._send("REENUM"))
+
+    def _open_file(self):
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(title="Открыть SET.TXT", filetypes=[("TXT", "*.txt"), ("Все файлы", "*.*")])
+        if path:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                self.load_raw_text(f.read())
+
+    def _save_file(self):
+        from tkinter import filedialog
+        path = filedialog.asksaveasfilename(title="Сохранить SET.TXT", defaultextension=".txt", initialfile="SET.TXT", filetypes=[("TXT", "*.txt"), ("Все файлы", "*.*")])
+        if path:
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(self.build_raw_text())
 
 if __name__ == "__main__":  
     BeaconPanel().mainloop()
