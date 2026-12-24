@@ -1659,10 +1659,11 @@ class PinSettingsEditor(tk.Toplevel):
         self.title("Настройки пинов, питания и поддиапазонов (SET.TXT)")
         scr_w = self.winfo_screenwidth()
         scr_h = self.winfo_screenheight()
-        win_w = min(1320, max(1120, scr_w - 60))
-        win_h = min(760, max(620, scr_h - 80))
-        self.geometry(f"{win_w}x{win_h}")
-        self.minsize(1120, 620)
+        win_w = min(1320, max(1120, scr_w - 60))    # стартовая ширина окна
+        win_h = min(760, max(620, scr_h - 80))      # стартовая высота окна
+        # self.geometry(f"{win_w}x{win_h}")
+        self.geometry("1120x620")                   # задать размер окна жёстко
+        self.minsize(1120, 620)                     # минимальные размеры окна
 
 
         self.vars = {}          # tag -> tk.StringVar
