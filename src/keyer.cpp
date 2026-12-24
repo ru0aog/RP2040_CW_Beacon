@@ -113,6 +113,11 @@ void keyer_set_freq_hz(uint32_t hz) {
   if (keyer_cw_tx_mode() || s_tx_own) {
     power_set_subband(hz);
     s_subband_freq = hz;
+    if (s_tx_own && !s_key_down) {
+      if (vfo_prepare_grid((uint64_t)hz * 1000ULL, 0, 1, true)) {
+        s_grid_freq = hz;
+      }
+    }
   }
 }
 
