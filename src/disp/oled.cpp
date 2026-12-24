@@ -561,14 +561,13 @@ static void eng_poll(void) {
   bool si_tx    = (rt.is_transmitting && rt.active_backend == VFO_BACKEND_SI5351);
   // Разрешаем мгновенную перерисовку при любом недавнем действии валкодера (в т.ч. при возврате на экран 1/5)
   bool enc_just_used = fast_enc || (s_last_act_ms != 0 && (uint32_t)(millis() - s_last_act_ms) < 500UL);
+  uint8_t render_mask = oled_dirty_pages;
 
-  if (si_tx) {
-    if (!enc_just_used) return;
-  } else if (rt.state == ST_TX_ACTIVE) {
-    bool cw_win   = (pdds_cw_mode && !vfo_is_keyed());
+  if (rt.state == ST_TX_ACTIVE || si_tx) {
+    bool cw_win   = !vfo_is_keyed();
     bool rtty_win = rtty_display_window_ok();
     bool slot_win = (oled_slot_until_us != 0 && time_us_64() < oled_slot_until_us);
-    if (!cw_win && !rtty_win && !slot_win && !enc_just_used) return;
+    if (!enc_just_used && !cw_win && !rtty_win && !slot_win) return;
     oled_slot_until_us = 0;
   }
 
@@ -577,7 +576,7 @@ static void eng_poll(void) {
   }
 
   for (uint8_t page = 0; page < OLED_ROWS; page++) {
-    if (oled_dirty_pages & (1u << page)) {
+    if (render_mask & (1u << page)) {
       oled_dirty_pages &= ~(1u << page);
       if (s_big_active && page >= 1) {
         oled_render_big_page(page, s_big8_prev, s_ul_prev);

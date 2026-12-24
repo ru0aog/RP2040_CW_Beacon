@@ -78,6 +78,7 @@ static uint16_t s_tone_hz;
 static uint32_t s_last_cw_freq = 0;  
 static uint32_t s_active_freq  = 0;
 static uint32_t s_grid_freq    = 0;  
+static uint32_t s_prep_due_ms  = 0; // дедлайн отложенного расчёта сетки VFO (10 с после остановки валкодера)
 
 // аппаратный переключатель режимов [PIN_MODE_SW] (LOW на GND = CW-TX, HIGH = Маяк)
 static int8_t   s_mode_sw_pin  = -1;
@@ -109,15 +110,11 @@ uint32_t keyer_get_freq_hz(void) {
 void keyer_set_freq_hz(uint32_t hz) {
   if (hz < 8000UL || hz > 256000000UL) return;
   s_active_freq = hz;
-  s_grid_freq = 0;              // при следующем нажатии VFO перестроится на новую частоту
+  s_grid_freq = 0;              // сетка будет пересчитана через 10 с после остановки валкодера
   if (keyer_cw_tx_mode() || s_tx_own) {
     power_set_subband(hz);
     s_subband_freq = hz;
-    if (s_tx_own && !s_key_down) {
-      if (vfo_prepare_grid((uint64_t)hz * 1000ULL, 0, 1, true)) {
-        s_grid_freq = hz;
-      }
-    }
+    s_prep_due_ms = millis() + 10000UL;
   }
 }
 
@@ -267,13 +264,17 @@ static void tx_begin(void) {
     if (!beacon_tx_acquire(TX_OWNER_KEY)) { s_st = KS_ACQUIRE; return; }  
   }
 
-  if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {  
-    diag_count_vfo_error(vfo_active_backend());  
-    if (!s_tx_own) beacon_tx_release(TX_OWNER_KEY);  
-    s_st = KS_IDLE;  
-    return;  
-  }  
-  s_grid_freq = f;  
+  if (s_grid_freq != f) {
+    if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
+    if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {  
+      diag_count_vfo_error(vfo_active_backend());  
+      if (!s_tx_own) beacon_tx_release(TX_OWNER_KEY);  
+      s_st = KS_IDLE;  
+      return;  
+    }  
+    s_grid_freq = f;  
+  }
+  s_prep_due_ms = 0;
 
   // В режиме ТЛГ реле ДПФ/ФНЧ уже включено при входе в режим; если тумблер не назначен — ставим здесь
   if (!keyer_cw_tx_mode() && s_subband_freq != f) {
@@ -362,6 +363,7 @@ void keyer_init(void) {
     if (s_cw_tx_active) {
       uint32_t f0 = keyer_get_freq_hz();
       if (f0) { power_set_subband(f0); s_subband_freq = f0; }
+      s_prep_due_ms = millis() + 10000UL;
     } else {
       power_subband_off();
       s_subband_freq = 0;
@@ -442,6 +444,7 @@ void keyer_poll(void) {
         // Перешли в режим CW-передатчика: заранее выставляем реле ФНЧ на рабочую частоту
         uint32_t f0 = keyer_get_freq_hz();
         if (f0) { power_set_subband(f0); s_subband_freq = f0; }
+        s_prep_due_ms = millis() + 10000UL;
         if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) {
           beacon_request_tx_stop(TX_STOP_KEY);
         }
@@ -468,6 +471,19 @@ void keyer_poll(void) {
   if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) s_grid_freq = 0;  
   
   if (s_tx_own) wd_report(WD_CH_TX);        // сессия ключа жива — канал TX обслуживаем  
+
+  // Отложенный расчёт сетки VFO (GPOUT/DDS) и прогрев через 10 с после остановки валкодера
+  if (s_prep_due_ms != 0 && (int32_t)(now - s_prep_due_ms) >= 0) {
+    s_prep_due_ms = 0;
+    uint32_t f = keyer_get_freq_hz();
+    if (f && s_grid_freq != f && !s_key_down && !rt.is_transmitting) {
+      if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
+      if (vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {
+        s_grid_freq = f;
+        Serial.printf("[KEY] сетка %lu Hz рассчитана и прогрета\n", (unsigned long)f);
+      }
+    }
+  }
   
   // потенциометр скорости (ADC 26..28): применяется только при повороте ручки
   // (гистерезис ~45 отсчётов ADC = ~1%), чтобы не затирать скорость, заданную в меню
