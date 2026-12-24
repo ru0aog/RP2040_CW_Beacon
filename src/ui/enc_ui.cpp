@@ -58,6 +58,7 @@ static void enc_isr(void) {
 // ----------------------------------------------------------------------------
 enum UiScreen : uint8_t {
   UI_NORMAL = 0,        // главный экран (CW VFO 16x24 или статус маяка)
+  UI_CW_WPM_BIG,        // быстрая установка скорости WPM крупными цифрами 16x24
   UI_CW_LIST,           // меню CW-передатчика
   UI_CW_EDIT,           // правка параметра CW
   UI_BCN_ROOT,          // главное меню Маяка
@@ -386,9 +387,15 @@ static void handle_rotate(int32_t steps) {
     return;
   }
 
-  if (s_screen == UI_CW_LIST) {
+  if (s_screen == UI_CW_WPM_BIG) {
+    uint8_t w = (uint8_t)constrain((int)keyer_wpm() + (int)steps, 5, 60);
+    keyer_set_wpm(w);
+    hw_cfg.key_wpm = w;
+    touch_set_save();
+  } else if (s_screen == UI_CW_LIST) {
     s_menu_idx = (uint8_t)wrap_idx((int)s_menu_idx, (int)steps, M_CW_COUNT);
   } else if (s_screen == UI_CW_EDIT) {
+
     switch (s_menu_idx) {
       case M_CW_WPM: {
         uint8_t w = (uint8_t)constrain((int)keyer_wpm() + (int)steps, 5, 60);
@@ -506,6 +513,10 @@ static void handle_rotate(int32_t steps) {
 }
 
 static void on_single_click(void) {
+  if (s_screen == UI_CW_WPM_BIG) {
+    s_screen = UI_NORMAL;
+    return;
+  }
   if (s_screen == UI_NORMAL) {
     if (keyer_cw_tx_mode()) {
       s_cursor_mode = !s_cursor_mode;
@@ -557,11 +568,21 @@ static void on_single_click(void) {
 }
 
 static void on_double_click(void) {
-  if (s_screen == UI_NORMAL && keyer_cw_tx_mode() && s_cursor_mode && s_digit_idx < 7) {
-    uint32_t step = kPow10[s_digit_idx];
-    uint32_t nf = (keyer_get_freq_hz() / step) * step;
-    keyer_set_freq_hz(nf < 8000UL ? 8000UL : nf);
-    touch_set_save();
+  if (s_screen == UI_CW_WPM_BIG) {
+    s_screen = UI_NORMAL;
+    return;
+  }
+  if (s_screen == UI_NORMAL && keyer_cw_tx_mode()) {
+    if (s_cursor_mode) {
+      if (s_digit_idx < 7) {
+        uint32_t step = kPow10[s_digit_idx];
+        uint32_t nf = (keyer_get_freq_hz() / step) * step;
+        keyer_set_freq_hz(nf < 8000UL ? 8000UL : nf);
+        touch_set_save();
+      }
+    } else {
+      s_screen = UI_CW_WPM_BIG;
+    }
   } else if (s_screen == UI_BCN_TASK_FREQ && s_cursor_mode && s_digit_idx < 7) {
     TaskItem* t = &scheduler_tasks()[s_task_idx];
     uint32_t step = kPow10[s_digit_idx];
@@ -573,6 +594,10 @@ static void on_double_click(void) {
 
 static void on_medium_hold(void) {
   s_cursor_mode = false;
+  if (s_screen == UI_CW_WPM_BIG) {
+    s_screen = UI_NORMAL;
+    return;
+  }
   if (s_screen == UI_NORMAL) {
     s_menu_idx = 0;
     s_screen = keyer_cw_tx_mode() ? UI_CW_LIST : UI_BCN_ROOT;
@@ -656,9 +681,10 @@ bool enc_ui_owns_oled(void) {
 
 bool enc_ui_is_big_freq(void) {
   if (s_locked) return true;
-  return (s_screen == UI_NORMAL && keyer_cw_tx_mode()) || (s_screen == UI_BCN_TASK_FREQ);
+  return (s_screen == UI_NORMAL && keyer_cw_tx_mode()) ||
+         (s_screen == UI_CW_WPM_BIG) ||
+         (s_screen == UI_BCN_TASK_FREQ);
 }
-
 void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underline_col) {
   uint32_t f = 0;
   if (s_locked) {
@@ -685,6 +711,13 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underl
     } else {
       snprintf(line0, len0, "     БЛОКИРОВКА");
     }
+    *underline_col = -1;
+    return;
+  }
+
+  if (s_screen == UI_CW_WPM_BIG) {
+    snprintf(line0, len0, " СКОРОСТЬ КЛЮЧА (WPM)");
+    snprintf(big8, 9, "   %2u   ", (unsigned)keyer_wpm());
     *underline_col = -1;
     return;
   }
