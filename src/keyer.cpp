@@ -275,15 +275,12 @@ static void tx_begin(void) {
   }  
   s_grid_freq = f;  
 
-  bool need_relay_wait = (s_subband_freq != f);
-  if (need_relay_wait) {
+  // В режиме ТЛГ реле ДПФ/ФНЧ уже включено при входе в режим; если тумблер не назначен — ставим здесь
+  if (!keyer_cw_tx_mode() && s_subband_freq != f) {
     power_set_subband(f);
     s_subband_freq = f;
   }
   if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
-  if (need_relay_wait) {
-    busy_wait_us(5000); // задержка только если реле ФНЧ реально переключалось
-  }
   power_set_amp(true);
   rt.is_transmitting = true;          // планировщик видит тракт занятым    
   s_tx_own = true;    
@@ -362,6 +359,13 @@ void keyer_init(void) {
     s_mode_sw_raw  = (digitalRead(s_mode_sw_pin) == LOW);
     s_cw_tx_active = s_mode_sw_raw;
     s_mode_sw_t    = millis();
+    if (s_cw_tx_active) {
+      uint32_t f0 = keyer_get_freq_hz();
+      if (f0) { power_set_subband(f0); s_subband_freq = f0; }
+    } else {
+      power_subband_off();
+      s_subband_freq = 0;
+    }
     Serial.printf("[MODE_SW] pin=%d -> режим %s\n",
                   (int)s_mode_sw_pin, s_cw_tx_active ? "CW-TX" : "BEACON");
   } else {
@@ -453,6 +457,10 @@ void keyer_poll(void) {
   // В режиме МАЯКА (при назначенном PIN_MODE_SW) внешний ключ полностью заблокирован
   if (s_mode == KM_OFF || keyer_locked_by_beacon_mode()) {  
     if (s_key_down || s_tx_own) tx_release_hot();   // немедленно освобождаем тракт
+    if (!keyer_cw_tx_mode() && s_subband_freq != 0) {
+      power_subband_off();
+      s_subband_freq = 0;
+    }
     return;  
   }   
   
