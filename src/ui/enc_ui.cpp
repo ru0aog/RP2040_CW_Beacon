@@ -628,7 +628,7 @@ void enc_ui_poll(void) {
       s_btn_lvl = raw;
       oled_notify_activity();
       if (s_btn_lvl) { s_btn_down_ms = now; s_hold_3s_done = false; }
-      else if (!s_hold_3s_done) {
+      else if (!s_hold_3s_done && !s_locked) {
         uint32_t held = now - s_btn_down_ms;
         if (held >= 600UL && held < 3000UL) { s_click_cnt = 0; on_medium_hold(); }
         else { s_click_cnt++; s_click_wait_ms = now + 280UL; }
@@ -638,7 +638,9 @@ void enc_ui_poll(void) {
       s_hold_3s_done = true; s_click_cnt = 0; s_locked = !s_locked;
     } else if (!s_btn_lvl && s_click_cnt > 0 && (int32_t)(now - s_click_wait_ms) >= 0) {
       uint8_t c = s_click_cnt; s_click_cnt = 0;
-      if (c >= 2) on_double_click(); else on_single_click();
+      if (!s_locked) {
+        if (c >= 2) on_double_click(); else on_single_click();
+      }
     }
   }
 
@@ -674,7 +676,15 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underl
     }
     if (f > 256000000UL) f = 256000000UL;
     snprintf(big8, 9, "%8lu", (unsigned long)(f / 10UL));
-    snprintf(line0, len0, "     БЛОКИРОВКА");
+    if (s_btn_lvl && !s_hold_3s_done) {
+      uint32_t held = millis() - s_btn_down_ms;
+      uint32_t rem_ms = (held < 3000UL) ? (3000UL - held) : 0;
+      uint32_t rem_d10 = (rem_ms + 99UL) / 100UL; // десятые доли секунды (3.0 .. 0.1)
+      snprintf(line0, len0, " РАЗБЛОК ЧЕРЕЗ %u.%uс",
+               (unsigned)(rem_d10 / 10U), (unsigned)(rem_d10 % 10U));
+    } else {
+      snprintf(line0, len0, "     БЛОКИРОВКА");
+    }
     *underline_col = -1;
     return;
   }
