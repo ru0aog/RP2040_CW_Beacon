@@ -37,6 +37,11 @@
 #include "src/modes/dominoex.h"    // dominoex_load_message
 #include "src/modes/fsq.h"         // fsq_load_message
 #include "src/modes/ifkp.h"        // ifkp_load_message
+#include "src/modes/navtex.h"      // navtex_load_message
+#include "src/modes/wspr.h"        // wspr_load_message
+#include "src/modes/qrss.h"        // qrss_load_message
+#include "src/modes/ft8.h"         // ft8_load_message
+#include "src/modes/psk31.h"       // psk31_load_message
 #include "src/storage/flash_store.h"  
 #include "src/storage/file_manager.h"  
 #include "src/storage/config_parser.h"
@@ -252,6 +257,10 @@ static void st_tx_prepare() {
     else if (mode_id == MODE_OLIVIA)    olivia_set_submode(sub);
     else if (mode_id == MODE_CONTESTIA) contestia_set_submode(sub);
     else if (mode_id == MODE_MFSK16)    mfsk16_set_submode(sub);
+    else if (mode_id == MODE_AX25)      ax25_set_submode(sub);
+    else if (mode_id == MODE_QRSS)      qrss_set_submode(sub);
+    else if (mode_id == MODE_FT8)       ft8_set_submode(sub);
+    else if (mode_id == MODE_PSK31)     psk31_set_submode(sub);
   }
 
   // Сетка тонов: база = freq_hz + смещение мода        
@@ -369,6 +378,15 @@ static void st_tx_prepare() {
       case MODE_DOMINOEX:  load_ok = dominoex_load_message(msg); break;
       case MODE_FSQ:       load_ok = fsq_load_message(msg); break;
       case MODE_IFKP:      load_ok = ifkp_load_message(msg); break;
+      case MODE_NAVTEX:    load_ok = navtex_load_message(msg); break;
+      case MODE_WSPR: {
+        uint8_t pwr = (uint8_t)(sub ? sub : 20);
+        load_ok = wspr_load_message(nullptr, nullptr, pwr, !manual);
+        break;
+      }
+      case MODE_QRSS:      load_ok = qrss_load_message(msg); break;
+      case MODE_FT8:       load_ok = ft8_load_message(msg, !manual); break;
+      case MODE_PSK31:     load_ok = psk31_load_message(msg); break;
       case MODE_JTTY:  
       default:             load_ok = jtty_load_message(msg); break;  
 

@@ -397,6 +397,15 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     else if (f[0].equalsIgnoreCase("DOMINOEX")) it->mode = MODE_DOMINOEX;
     else if (f[0].equalsIgnoreCase("FSQ"))      it->mode = MODE_FSQ;
     else if (f[0].equalsIgnoreCase("IFKP"))     it->mode = MODE_IFKP;
+    else if (f[0].equalsIgnoreCase("NAVTEX"))   it->mode = MODE_NAVTEX;
+    else if (f[0].equalsIgnoreCase("WSPR"))     it->mode = MODE_WSPR;
+    else if (f[0].equalsIgnoreCase("QRSS"))     it->mode = MODE_QRSS;
+    else if (f[0].equalsIgnoreCase("DFCW"))   { it->mode = MODE_QRSS; it->param = 103; }
+    else if (f[0].equalsIgnoreCase("FSKCW"))  { it->mode = MODE_QRSS; it->param = 203; }
+    else if (f[0].equalsIgnoreCase("FT8"))      it->mode = MODE_FT8;
+    else if (f[0].equalsIgnoreCase("FT4"))    { it->mode = MODE_FT8;  it->param = 4; }
+    else if (f[0].equalsIgnoreCase("JS8"))    { it->mode = MODE_FT8;  it->param = 10; }
+    else if (f[0].equalsIgnoreCase("PSK31"))    it->mode = MODE_PSK31;
     else continue;
       
     it->active = true;   // только после успешного разбора моды
@@ -420,7 +429,9 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     } 
     it->freq_hz      = (uint32_t)f[5].toInt();  
     if (it->freq_hz == 0) { it->active = false; continue; }  // задача без частоты — не активируем  
-    it->param        = (nf > 6) ? (uint16_t)f[6].toInt() : 0;  // код RSID и пр.  
+    if (nf > 6 && f[6].length()) {
+      it->param      = (uint16_t)f[6].toInt();               // код RSID / WPM / дБм / подрежим
+    }
   
     // RTTY-параметры (только для MODE_RTTY; 0 = дефолт):  
     //   f[7] — скорость, бод (целое или дробное: 45, 45.45, 50)  

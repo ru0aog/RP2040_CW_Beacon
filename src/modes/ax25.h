@@ -17,5 +17,7 @@ bool ax25_load_message(const char* payload);
 // Подготовка двухтональной сетки Bell 202 вокруг центральной частоты.
 // mark = freq - 100 Гц, space = freq + 100 Гц (разнос 200 Гц, 300 бод).
 // Вызывается из st_tx_prepare перед vfo_prepare_grid.
+void ax25_set_submode(uint32_t submode); // 300 (КВ 200 Гц, дефолт) или 1200 (УКВ 1000 Гц)
 void ax25_prepare_frequencies(uint32_t center_hz, bool invert);
+
 

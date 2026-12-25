@@ -18,32 +18,13 @@
 // ----------------------------------------------------------------------------
 // Параметры AX.25
 // ----------------------------------------------------------------------------
-#define AX25_SHIFT_HZ       200
-#define AX25_HALF_SHIFT     (AX25_SHIFT_HZ / 2)
-#define AX25_BAUD           300
-#define AX25_BIT_US_NUM     10000ULL
-#define AX25_BIT_US_DEN     3ULL
-
 #define AX25_MAX_PAYLOAD    256
-#define AX25_MAX_BITS       (AX25_MAX_PAYLOAD * 10 + 512)  // запас на флаги/stuffing
+#define AX25_MAX_BITS       3072
 
-// ----------------------------------------------------------------------------
-// Состояние сеанса
-// ----------------------------------------------------------------------------
-#define s_bits   ((uint8_t*)(g_mode_scratch + 0))
-#define s_bit_ci ((uint16_t*)(g_mode_scratch + AX25_MAX_BITS))
-static uint16_t s_total;                 // всего битов
-static uint16_t s_pos;                   // текущий бит
-static uint64_t s_t0;                    // время старта, мкс
-static bool     s_finished;
-static bool     s_tone_state;            // текущий тон (true = mark)
-static bool     s_inverted;
-static uint16_t s_msg_cp[AX25_MAX_PAYLOAD + 1];
-static uint16_t s_cur_ci;
-static uint16_t s_printed_ci;
+static uint16_t s_ax25_baud     = 300;
+static uint16_t s_ax25_shift_hz = 200;
 
-// ----------------------------------------------------------------------------
-static const ModeDesc s_desc = {
+static ModeDesc s_desc = {
   .id              = MODE_AX25,
   .ntones          = 2,                  // mark + space
   .step_mHz        = 200000ULL,          // 200 Гц в мГц
@@ -53,7 +34,33 @@ static const ModeDesc s_desc = {
   .base_offset_mHz = 0,
 };
 
+void ax25_set_submode(uint32_t submode) {
+  if (submode == 1200u) {
+    s_ax25_baud     = 1200;
+    s_ax25_shift_hz = 1000; // 1200 / 2200 Гц Bell 202 УКВ
+    s_desc.step_mHz  = 1000000ULL;
+    s_desc.symbol_us = 833;
+  } else {
+    s_ax25_baud     = 300;
+    s_ax25_shift_hz = 200;  // 200 Гц КВ
+    s_desc.step_mHz  = 200000ULL;
+    s_desc.symbol_us = 3333;
+  }
+}
+
 static const ModeDesc* ax25_desc(void) { return &s_desc; }
+
+#define s_bits   ((uint8_t*)(g_mode_scratch + 0))
+#define s_bit_ci ((uint16_t*)(g_mode_scratch + AX25_MAX_BITS))
+static uint16_t s_total;
+static uint16_t s_pos;
+static uint64_t s_t0;
+static bool     s_finished = true;
+static bool     s_tone_state;
+static bool     s_inverted;
+static uint16_t s_msg_cp[AX25_MAX_PAYLOAD + 1];
+static uint16_t s_cur_ci;
+static uint16_t s_printed_ci;
 
 // ----------------------------------------------------------------------------
 // CRC-16/X.25 (reflected 0x8408, init 0xFFFF, final XOR 0xFFFF)
@@ -122,8 +129,9 @@ static uint16_t ax25_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   s_msg_cp[0] = 0;
   s_cur_ci = 0;
 
-  // Преамбула: 30 флагов 0x7E (txdelay по умолчанию)
-  for (int i = 0; i < 30; ++i) ax25_put_byte_raw(0x7E);
+  // Преамбула: 30 флагов 0x7E для 300 бод, 60 флагов для 1200 бод (TXDELAY ~500 мс)
+  int nflags = (s_ax25_baud == 1200u) ? 60 : 30;
+  for (int i = 0; i < nflags; ++i) ax25_put_byte_raw(0x7E);
 
   // Адреса: dest (APRS, SSID из hw_cfg), src (tx_cfg.callsign, SSID 0)
   uint16_t fcs = 0xFFFF;
@@ -178,10 +186,8 @@ static bool ax25_service(void) {
   if (s_finished) return true;
 
   uint64_t now = time_us_64();
-  // t_slot = t0 + floor(pos * 10000 / 3)
-  uint64_t t_slot = s_t0 + ((uint64_t)s_pos * AX25_BIT_US_NUM) / AX25_BIT_US_DEN;
+  uint64_t t_slot = s_t0 + ((uint64_t)s_pos * 1000000ULL) / (uint64_t)s_ax25_baud;
   if (now < t_slot) return true;  // слот ещё не наступил
-
   if (s_pos >= s_total) {
     s_finished = true;
     vfo_key(false);
@@ -246,9 +252,9 @@ bool ax25_load_message(const char* payload) {
 
 void ax25_prepare_frequencies(uint32_t center_hz, bool invert) {
   s_inverted = invert;
-  // Сетка из двух тонов: mark = center - 100, space = center + 100
-  uint64_t mark_mHz = (uint64_t)(center_hz - AX25_HALF_SHIFT) * 1000ULL;
-  vfo_prepare_grid(mark_mHz, (uint64_t)AX25_SHIFT_HZ * 1000ULL, 2, false);
+  uint32_t half = (uint32_t)(s_ax25_shift_hz / 2u);
+  uint64_t mark_mHz = (uint64_t)(center_hz - half) * 1000ULL;
+  vfo_prepare_grid(mark_mHz, (uint64_t)s_ax25_shift_hz * 1000ULL, 2, false);
 }
 
 // ----------------------------------------------------------------------------
