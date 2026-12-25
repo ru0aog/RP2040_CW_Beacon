@@ -28,9 +28,11 @@ extern void          beacon_manual_run_task(uint8_t idx); // хелпер в RP2
 static int8_t            s_pin_a   = -1;
 static int8_t            s_pin_b   = -1;
 static int8_t            s_pin_btn = -1;
-static volatile uint8_t  s_ab_prev = 0;
-static volatile int8_t   s_ab_acc  = 0;
-static volatile int32_t  s_enc_steps = 0;
+static volatile uint8_t  s_ab_prev      = 0;
+static volatile int8_t   s_ab_acc       = 0;
+static volatile int32_t  s_enc_steps    = 0;
+static volatile uint64_t s_enc_last_us  = 0;
+static volatile uint64_t s_enc_step_us  = 0;
 
 static const int8_t kQuadTab[16] = {
    0, -1, +1,  0,
@@ -45,13 +47,21 @@ static void enc_isr(void) {
                  (uint8_t)(digitalRead(s_pin_b) == LOW);
   uint8_t idx = (s_ab_prev << 2) | cur;
   s_ab_prev = cur;
+
   int8_t d = kQuadTab[idx];
   if (d != 0) {
-    oled_notify_activity();
     s_ab_acc += d;
-    if (s_ab_acc >= 4) { s_enc_steps++; s_ab_acc = 0; }
-    else if (s_ab_acc <= -4) { s_enc_steps--; s_ab_acc = 0; }
+    // Засчитываем полный цикл 4 перехода (или возврат в точку покоя cur==0 при >=2 переходах)
+    if (s_ab_acc >= 4 || s_ab_acc <= -4 || (cur == 0 && (s_ab_acc >= 2 || s_ab_acc <= -2))) {
+      uint64_t now_us = time_us_64();
+      if (now_us - s_enc_step_us >= 3000ULL) {
+        s_enc_steps += (s_ab_acc > 0) ? 1 : -1;
+        s_enc_step_us = now_us;
+      }
+      s_ab_acc = 0;
+    }
   }
+  if (cur == 0) s_ab_acc = 0;
 }
 
 // ----------------------------------------------------------------------------
@@ -102,13 +112,14 @@ static uint8_t  s_rtc_mo = 1, s_rtc_d = 1, s_rtc_h = 0, s_rtc_mi = 0, s_rtc_se =
 static uint8_t  s_rtc_field = 0; // 0=Год 1=Мес 2=День 3=Час 4=Мин 5=Сек 6=ДеньНед 7=Сохранить
 
 // Жесты кнопки
-static bool     s_btn_raw       = false;
-static bool     s_btn_lvl       = false;
-static uint32_t s_btn_deb_ms    = 0;
-static uint32_t s_btn_down_ms   = 0;
-static bool     s_hold_3s_done  = false;
-static uint8_t  s_click_cnt     = 0;
-static uint32_t s_click_wait_ms = 0;
+static bool     s_btn_raw         = false;
+static bool     s_btn_lvl         = false;
+static uint32_t s_btn_deb_ms      = 0;
+static uint32_t s_btn_down_ms     = 0;
+static uint32_t s_btn_lockout_ms  = 0;
+static bool     s_hold_3s_done    = false;
+static uint8_t  s_click_cnt       = 0;
+static uint32_t s_click_wait_ms   = 0;
 
 // Автосохранение в SET.TXT / TX.TXT через 10 с бездействия
 static bool     s_dirty_set     = false;
@@ -160,8 +171,11 @@ static const char* mode_to_tx_str(uint8_t m) {
     case MODE_HELL: return "HELL"; case MODE_WHELL: return "WHELL"; case MODE_AX25: return "AX25";
     case MODE_OLIVIA: return "OLIVIA"; case MODE_CONTESTIA: return "CONTESTIA";
     case MODE_MFSK16: return "MFSK"; case MODE_THOR: return "THOR";
-    case MODE_DOMINOEX: return "DOMINOEX"; case MODE_FSQ: return "FSQ";
-    case MODE_IFKP: return "IFKP"; default: return "OFF";
+    case MODE_NAVTEX: return "NAVTEX"; case MODE_DOMINOEX: return "DOMINOEX";
+    case MODE_FSQ: return "FSQ"; case MODE_IFKP: return "IFKP";
+    case MODE_WSPR: return "WSPR"; case MODE_QRSS: return "QRSS";
+    case MODE_FT8: return "FT8"; case MODE_PSK31: return "PSK31";
+    case MODE_SSTV: return "SSTV"; default: return "OFF";
   }
 }
 
@@ -282,9 +296,11 @@ enum TaskFieldItem: uint8_t {
 };
 
 static const uint8_t kSchedModes[] = {
-  MODE_CW, MODE_RTTY, MODE_MFSK16, MODE_THOR, MODE_OLIVIA, MODE_CONTESTIA,
+  MODE_CW, MODE_RTTY, MODE_WSPR, MODE_FT8, MODE_SSTV, MODE_PSK31, MODE_NAVTEX,
+  MODE_QRSS, MODE_MFSK16, MODE_THOR, MODE_OLIVIA, MODE_CONTESTIA,
   MODE_DOMINOEX, MODE_HELL, MODE_WHELL, MODE_JTTY, MODE_AX25, MODE_FSQ, MODE_IFKP
 };
+
 static const uint16_t kMfskSubs[]   = { 4, 8, 11, 16, 22, 31, 32, 64, 128 };
 static const uint16_t kThorSubs[]   = { 4, 5, 8, 11, 16, 22 };
 static const uint16_t kDomxSubs[]   = { 4, 5, 8, 11, 16, 22 };
@@ -644,31 +660,50 @@ void enc_ui_poll(void) {
 
   int32_t steps = 0;
   noInterrupts(); steps = s_enc_steps; s_enc_steps = 0; interrupts();
-  if (steps != 0) {
+  // Игнорируем случайное микро-проворачивание вала при нажатии/отпускании кнопки
+  if (steps != 0 && !s_btn_lvl && (int32_t)(now - s_btn_lockout_ms) >= 0) {
     oled_notify_activity();
     handle_rotate(steps);
   }
 
   if (s_pin_btn >= 0) {
     bool raw = (digitalRead(s_pin_btn) == LOW);
-    if (raw != s_btn_raw) { s_btn_raw = raw; s_btn_deb_ms = now; }
-    else if (raw != s_btn_lvl && (uint32_t)(now - s_btn_deb_ms) >= 25) {
-      s_btn_lvl = raw;
-      oled_notify_activity();
-      if (s_btn_lvl) { s_btn_down_ms = now; s_hold_3s_done = false; }
-      else if (!s_hold_3s_done && !s_locked) {
-        uint32_t held = now - s_btn_down_ms;
-        if (held >= 600UL && held < 3000UL) { s_click_cnt = 0; on_medium_hold(); }
-        else { s_click_cnt++; s_click_wait_ms = now + 280UL; }
+    if (raw != s_btn_raw) {
+      s_btn_raw = raw;
+      s_btn_deb_ms = now;
+    } else if (raw != s_btn_lvl) {
+      // 20 мс на нажатие, 35 мс на гашение дребезга при отпускании
+      uint32_t deb_th = raw ? 20UL : 35UL;
+      if ((uint32_t)(now - s_btn_deb_ms) >= deb_th) {
+        s_btn_lvl = raw;
+        s_btn_lockout_ms = now + 80UL; // 80 мс защита от случайного сдвига вала при клике
+        oled_notify_activity();
+        if (s_btn_lvl) {
+          s_btn_down_ms = now;
+          s_hold_3s_done = false;
+        } else if (!s_hold_3s_done && !s_locked) {
+          uint32_t held = now - s_btn_down_ms;
+          if (held >= 550UL && held < 3000UL) {
+            s_click_cnt = 0;
+            on_medium_hold();
+          } else if (held >= 15UL) {
+            s_click_cnt++;
+            if (s_click_cnt >= 2) {
+              // Второй клик срабатывает мгновенно, не дожидаясь окончания окна!
+              s_click_cnt = 0;
+              on_double_click();
+            } else {
+              s_click_wait_ms = now + 220UL;
+            }
+          }
+        }
       }
     }
     if (s_btn_lvl && !s_hold_3s_done && (now - s_btn_down_ms) >= 3000UL) {
       s_hold_3s_done = true; s_click_cnt = 0; s_locked = !s_locked;
-    } else if (!s_btn_lvl && s_click_cnt > 0 && (int32_t)(now - s_click_wait_ms) >= 0) {
-      uint8_t c = s_click_cnt; s_click_cnt = 0;
-      if (!s_locked) {
-        if (c >= 2) on_double_click(); else on_single_click();
-      }
+    } else if (!s_btn_lvl && s_click_cnt == 1 && (int32_t)(now - s_click_wait_ms) >= 0) {
+      s_click_cnt = 0;
+      if (!s_locked) on_single_click();
     }
   }
 

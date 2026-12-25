@@ -167,8 +167,8 @@ static void oled_render_big_page(uint8_t page, const char* big8, int8_t ul_col) 
       }
     }
     if (page == 3 && (int8_t)i == ul_col) {
-      for (uint8_t col = 1; col < 13; col++) {
-        buf[x0 + col] |= 0x80u;
+      for (uint8_t col = 0; col < 14; col++) {
+        buf[x0 + col] |= 0xC0u;
       }
     }
   }
@@ -371,6 +371,7 @@ static void eng_poll(void) {
     if (s_big_active || s_was_enc_ui) {
       s_big_active = false;
       s_was_enc_ui = false;
+      s_last_act_ms = millis(); // форсируем мгновенную очистку всех 4 страниц за один кадр
       memset(prev_menu,         0xFF, sizeof(prev_menu));
       memset(oled_status_prev,  0xFF, sizeof(oled_status_prev));
       memset(oled_status1_prev, 0xFF, sizeof(oled_status1_prev));
@@ -379,7 +380,7 @@ static void eng_poll(void) {
         oled_lines[r][OLED_COLS] = '\0';
       }
       oled_col = 0;
-      oled_dirty_pages |= 0x0Fu;
+      oled_dirty_pages = 0x0Fu;
     }
     oled_build_status();
   }
@@ -388,7 +389,7 @@ static void eng_poll(void) {
 
   bool fast_enc = enc_ui_owns_oled();
   bool si_tx    = (rt.is_transmitting && rt.active_backend == VFO_BACKEND_SI5351);
-  // Разрешаем мгновенную перерисовку при любом недавнем действии валкодера (в т.ч. при возврате на экран 1/5)
+  // Разрешаем мгновенную перерисовку при любом недавнем действии или выходе из ТЛГ/меню
   bool enc_just_used = fast_enc || (s_last_act_ms != 0 && (uint32_t)(millis() - s_last_act_ms) < 500UL);
   uint8_t render_mask = oled_dirty_pages;
 
