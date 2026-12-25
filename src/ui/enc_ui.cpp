@@ -754,11 +754,12 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underl
   }
 
   if (s_screen == UI_CW_WPM_BIG) {
-    snprintf(line0, len0, " СКОРОСТЬ КЛЮЧА (WPM)");
+    snprintf(line0, len0, " СКОРОСТЬ КЛЮЧА WPM");
     snprintf(big8, 9, "   %2u   ", (unsigned)keyer_wpm());
     *underline_col = -1;
     return;
   }
+
 
   f = (s_screen == UI_BCN_TASK_FREQ) ? scheduler_tasks()[s_task_idx].freq_hz : keyer_get_freq_hz();
   if (f > 256000000UL) f = 256000000UL;

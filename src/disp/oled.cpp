@@ -337,7 +337,7 @@ static void eng_poll(void) {
     s_was_enc_ui = true;
 
     if (enc_ui_is_big_freq()) {
-      char l0[32];
+      char l0[48];
       char b8[10];
       int8_t ul = -1;
       enc_ui_render_big_freq(l0, sizeof(l0), b8, &ul);
@@ -353,7 +353,11 @@ static void eng_poll(void) {
         oled_dirty_pages |= 0x0Eu;
       }
     } else {
-      s_big_active = false;
+      if (s_big_active) {
+        s_big_active = false;
+        memset(prev_menu, 0xFF, sizeof(prev_menu));
+        oled_dirty_pages |= 0x0Fu;
+      }
       char mlines[4][22];
       enc_ui_render_menu(mlines);
       for (uint8_t r = 0; r < OLED_ROWS; r++) {
