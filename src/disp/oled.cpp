@@ -15,14 +15,12 @@
 #include "../ui/enc_ui.h"
 #include "../ui/gui_status.h"
 #include "../keyer.h"
+#include "big_font.h"
 #include <Wire.h>
   
-// Шрифты во Flash: 5x7 определены в src/disp/font5x7.cpp, 16x24 — в src/disp/big_digits.cpp
-extern const uint8_t  FONT5x7[95][5];
-extern const uint8_t  FONT5x7_RU[66][5];
-extern const uint8_t  kBigDigits16x24[10][16][3];      // жирные цифры частоты (big_font.cpp)
-extern const uint8_t  kBigFont16x24[166][16][3];       // расширенный шрифт бегущей строки (big_font_extended.cpp)
-extern const uint32_t kBigDigits16x24Codepoints[166];
+// Шрифты во Flash: 5x7 определены в src/disp/font5x7.cpp
+extern const uint8_t FONT5x7[95][5];
+extern const uint8_t FONT5x7_RU[66][5];
 
 static char    s_big_prev[36];
 static int8_t  s_ul_prev     = -2;
@@ -162,8 +160,8 @@ static void oled_render_page(uint8_t page) {
 static int16_t oled_big_glyph_idx(uint32_t cp) {
   if (cp >= '0' && cp <= '9') return (int16_t)(cp - '0');
   if (cp == '-') return 10;
-  for (uint16_t i = 11; i < 166u; i++) {
-    if (kBigDigits16x24Codepoints[i] == cp) return (int16_t)i;
+  for (uint16_t i = 11; i < BIG_FONT_GLYPH_COUNT; i++) {
+    if ((uint32_t)kBigFontCodepoints[i] == cp) return (int16_t)i;
   }
   return -1;
 }
@@ -202,8 +200,8 @@ static void oled_render_big_page(uint8_t page, const char* big_utf8, int8_t ul_c
     uint8_t x0 = kDigitX[i];
     int16_t gi = oled_big_glyph_idx(cps[i]);
     if (gi >= 0) {
-      // Для бегущей строки (prog_px > 0) используем kBigFont16x24, для частоты — жирные цифры kBigDigits16x24
-      const uint8_t (*glyph)[3] = (prog_px == 0 && gi < 10) ? kBigDigits16x24[gi] : kBigFont16x24[gi];
+      // Для бегущей строки (prog_px > 0) используем kBigFont, для частоты — жирные цифры kBigDigits16x24
+      const uint8_t (*glyph)[3] = (prog_px == 0 && gi < 10) ? kBigDigits16x24[gi] : kBigFont[gi];
       for (uint8_t col = 0; col < 15; col++) {
         uint32_t g24 = (uint32_t)glyph[col][0] |
                        ((uint32_t)glyph[col][1] << 8) |

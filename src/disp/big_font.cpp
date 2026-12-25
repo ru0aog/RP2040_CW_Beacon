@@ -2,10 +2,9 @@
 // Шрифт 16x24: только цифры
 // Формат как у GDDRAM: page0 = верхние 8 px, бит0 = верхний пиксель.
 // ---------------------------------------------------------------------------
-#include <Wire.h>
-#include <stdint.h>
+#include "big_font.h"
 
-extern const uint8_t kBigDigits16x24[10][16][3] = {
+const uint8_t kBigDigits16x24[BIG_DIGITS_COUNT][16][3] = {
 
     { // '0'
         {0x00,0x00,0x00}, {0x00,0x7F,0x00}, {0xE0,0xFF,0x03}, {0xF8,0xFF,0x0F},
