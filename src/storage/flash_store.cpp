@@ -241,14 +241,16 @@ void flash_store_update_passport(const HwPassport* p) {
 }
 
 // ----------------------------------------------------------------------------
-// Окно картинки SSTV (PIC.BMP 320x256 24-bit) во Flash
+// 3 слота картинок SSTV (PIC_01..03.BMP, 320x256 24-bit) во Flash
 // ----------------------------------------------------------------------------
-const uint8_t* flash_pic_xip_ptr(void) {
-  return (const uint8_t*)(XIP_BASE + FS_PIC_FLASH_OFF);
+const uint8_t* flash_pic_xip_ptr(uint8_t slot) {
+  if (slot >= FS_PIC_SLOTS) slot = 0;
+  return (const uint8_t*)(XIP_BASE + FS_PIC_FLASH_OFF + (uint32_t)slot * FS_PIC_SLOT_LEN);
 }
 
-bool flash_pic_is_valid(void) {
-  const uint8_t* p = flash_pic_xip_ptr();
+bool flash_pic_is_valid(uint8_t slot) {
+  if (slot >= FS_PIC_SLOTS) return false;
+  const uint8_t* p = flash_pic_xip_ptr(slot);
   if (p[0] != 'B' || p[1] != 'M') return false;
   uint32_t fsz = 0, off = 0, w = 0, h = 0;
   uint16_t bpp = 0;
@@ -261,9 +263,9 @@ bool flash_pic_is_valid(void) {
           off >= 54u && off <= 256u && fsz >= off + 320u * 256u * 3u);
 }
 
-bool flash_pic_write_sector(uint8_t sec_idx, const uint8_t* data4k) {
-  if (sec_idx >= FS_PIC_SECTORS || !data4k) return false;
-  uint32_t offs = FS_PIC_FLASH_OFF + (uint32_t)sec_idx * FS_SECTOR_SIZE;
+bool flash_pic_write_sector(uint8_t slot, uint8_t sec_idx, const uint8_t* data4k) {
+  if (slot >= FS_PIC_SLOTS || sec_idx >= FS_PIC_SECTORS || !data4k) return false;
+  uint32_t offs = FS_PIC_FLASH_OFF + (uint32_t)slot * FS_PIC_SLOT_LEN + (uint32_t)sec_idx * FS_SECTOR_SIZE;
   if (!flash_commit_sector(offs, data4k)) {
     diag_event(EV_FLASH_ERROR, 0xFD);
     diag_count_flash_error();

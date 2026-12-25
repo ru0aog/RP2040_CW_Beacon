@@ -49,7 +49,9 @@ enum FmFileId : uint8_t {
   FM_SHEM,      // SHEM.GIF  — схема подключения (read-only, ≤128 КБ)    
   FM_DEVICES,   // DEVICES.TBL — таблица устройств    
   FM_LOG,       // LOG.TXT   — климат-лог, окно до 1.5 МБ (данные во Flash)
-  FM_PIC,       // PIC.BMP   — картинка SSTV 320x256 24-bit BMP (248 КБ Flash)
+  FM_PIC1,      // PIC_01.BMP — картинка SSTV слот 1 (248 КБ Flash)
+  FM_PIC2,      // PIC_02.BMP — картинка SSTV слот 2 (248 КБ Flash)
+  FM_PIC3,      // PIC_03.BMP — картинка SSTV слот 3 (248 КБ Flash)
   FM_COUNT      
 };
   

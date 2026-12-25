@@ -108,13 +108,12 @@ static void set_tone_fast(uint16_t t) {
 // Загрузка строки y (0..height-1) в s_line_rgb (R,G,B) + наложение плашки телеметрии
 static void sstv_render_row(uint16_t y, uint8_t* out_rgb) {
   uint16_t H = kSpecs[s_sub].height;
-  // Для 240-строчных мод берём центральные 240 строк из 256-строчного PIC.BMP (смещение 8)
+  // Для 240-строчных мод берём центральные 240 строк из 256-строчного BMP (смещение 8)
   uint16_t src_y = (H == 240u) ? (uint16_t)(y + 8u) : y;
+  uint8_t slot = (s_pic_id >= 1u && s_pic_id <= FS_PIC_SLOTS) ? (uint8_t)(s_pic_id - 1u) : 0u;
 
-  if (s_pic_id >= 1u && s_pic_id <= SSTV_BUILTIN_COUNT) {
-    sstv_builtin_render_row(s_pic_id, src_y, out_rgb);
-  } else if (flash_pic_is_valid()) {
-    const uint8_t* p = flash_pic_xip_ptr();
+  if (flash_pic_is_valid(slot)) {
+    const uint8_t* p = flash_pic_xip_ptr(slot);
     uint32_t data_off = 54u;
     int32_t h_bmp = 256;
     memcpy(&data_off, p + 10, 4);
@@ -127,8 +126,8 @@ static void sstv_render_row(uint16_t y, uint8_t* out_rgb) {
       out_rgb[x * 3 + 2] = src[x * 3 + 0]; // B
     }
   } else {
-    // По умолчанию (если пользовательский PIC.BMP не загружен) — встроенная заставка #1 (Вышка)
-    sstv_builtin_render_row(1u, src_y, out_rgb);
+    // Если слот на диске не перезаписан пользователем — берём встроенную заставку (1..3)
+    sstv_builtin_render_row((uint8_t)(slot + 1u), src_y, out_rgb);
   }
 
   // Наложение живой телеметрии внизу кадра (последние 20 строк, 2x шрифт 10x14)
