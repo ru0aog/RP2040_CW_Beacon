@@ -5,13 +5,24 @@
 #           sym=i/N ch=U+XXXX  
 # ============================================================================  
   
+import datetime
+import os
 import queue  
 import re  
+import string
+import struct
+import sys
 import threading  
 import time
 import traceback
 import tkinter as tk  
-from tkinter import ttk, scrolledtext  
+from tkinter import ttk, scrolledtext, filedialog, messagebox  
+
+try:
+    from PIL import Image, ImageTk
+except ImportError:
+    Image = None
+    ImageTk = None
   
 try:  
     import serial  
@@ -30,18 +41,19 @@ HB_PERIOD_MS  = 10000           # период PING (10 с)
 HB_TIMEOUT_S  = 12.0            # нет PONG дольше — NO LINK (с запасом к 10 с)    
 HB_FLASH_MS   = 120             # длительность вспышки лампы на PONG    
 
-LOG_FILE      = "beacon_panel_log.jsonl"   # TODO: JSONL-лог сессии (пока не используется)    
+APP_DIR       = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+LOG_TXT_FILE  = os.path.join(APP_DIR, "LOGGING.TXT")
   
 MODES = [
-    "CW", "RTTY", "WSPR", "FT8", "PSK31", "NAVTEX", "QRSS",
+    "CW", "RTTY", "WSPR", "FT8", "SSTV", "PSK31", "NAVTEX", "QRSS",
     "AX25", "CONTESTIA", "DOMINOEX", "FSQ", "HELL",
     "IFKP", "JTTY", "MFSK", "OLIVIA", "THOR", "WHELL",
     "RSID",
 ]
 PARAM_HINT = {
     "CW": "WPM", "RTTY": "Бод", "RSID": "Код RSID",
-    "WSPR": "Мощность", "FT8": "Режим FT", "PSK31": "Скорость",
-    "QRSS": "Режим", "AX25": "Скорость",
+    "WSPR": "Мощность", "FT8": "Режим FT", "SSTV": "Стандарт",
+    "PSK31": "Скорость", "QRSS": "Режим", "AX25": "Скорость",
     "FSQ": "Скорость", "IFKP": "Скорость",
     "THOR": "Подмода", "DOMINOEX": "Подмода", "MFSK": "Подмода",
     "OLIVIA": "Тон/Полоса", "CONTESTIA": "Тон/Полоса",
@@ -51,6 +63,14 @@ CW_WPM_PRESETS = ("12", "15", "18", "20", "25", "30", "35", "40")
 
 # Подрежимы для многорежимных мод: имя -> (числовой_param_GTX, код_RSID_по_rsid_defs.cxx)
 SUBMODE_MAP = {
+    "SSTV": {
+        "Robot 36 (36 с)": (36, 0),
+        "Robot 72 (72 с)": (72, 0),
+        "Martin M1 (114 с)": (1, 0),
+        "Martin M2 (58 с)": (2, 0),
+        "Scottie S1 (110 с)": (11, 0),
+        "Scottie S2 (71 с)": (12, 0),
+    },
     "WSPR": {
         "0 дБм (1 мВт)": (0, 0), "3 дБм (2 мВт)": (3, 0),
         "10 дБм (10 мВт)": (10, 0), "13 дБм (20 мВт)": (13, 0),
@@ -108,6 +128,7 @@ SUBMODE_MAP = {
     },
 }
 SUBMODE_DEFAULTS = {
+    "SSTV": "Robot 36 (36 с)",
     "WSPR": "20 дБм (100 мВт)",
     "FT8": "FT8 (8-FSK, 15с)",
     "PSK31": "BPSK31 (31.25 бод)",
@@ -283,8 +304,8 @@ class BeaconPanel(tk.Tk):
     def __init__(self):  
         super().__init__()  
         self.title("RP2040 Beacon Panel")  
-        self.geometry("600x480")                     # размеры окна
-        self.minsize(600, 420)   # ниже — панели начнут обрезаться  
+        self.geometry("640x480")                     # размеры окна
+        self.minsize(640, 480)   # ниже — панели начнут обрезаться  
   
         self.ui_q = queue.Queue()  
         self.tx_q = queue.Queue()  
@@ -451,14 +472,12 @@ class BeaconPanel(tk.Tk):
                    command=self._open_sched_editor).pack(side="left", padx=2)
         ttk.Button(row3, text="SET.TXT", width=8,
                    command=self._open_set_editor).pack(side="left", padx=2)
+        ttk.Button(row3, text="Картинка", width=9,
+                   command=self._open_pic_editor).pack(side="left", padx=2)
 
         # TIME — синхронизация RTC платы с часами ПК (SETTIME)  
         ttk.Button(row3, text="SETTIME", width=8,  
                    command=self._sync_time).pack(side="left", padx=2)  
-        # STMON — переключатель телеметрии: «STMON*» = включена    
-        self.stmon_btn = ttk.Button(row3, text="STMON", width=7,    
-                                    command=self._toggle_stmon)    
-        self.stmon_btn.pack(side="left", padx=2)    
         # REV — глобальное зеркалирование тонов (GREV): «REV*» = включено (LSB)    
         self.rev_btn = ttk.Button(row3, text="REV", width=6,    
                                   command=self._toggle_rev)    
@@ -1221,7 +1240,18 @@ class BeaconPanel(tk.Tk):
         # держим не более ~5000 строк — обрезаем старые    
         if int(self.log.index("end-1c").split(".")[0]) > 5000:    
             self.log.delete("1.0", "1000.0")    
-        self.log.see("end")    
+        self.log.see("end")
+        # В файл LOGGING.TXT не пишем посимвольные тики прогресс-бара (sym=...)
+        if tag == "st" and " sym=" in text:
+            return
+        try:
+            if os.path.exists(LOG_TXT_FILE) and os.path.getsize(LOG_TXT_FILE) >= 2 * 1024 * 1024:
+                os.replace(LOG_TXT_FILE, os.path.join(APP_DIR, "LOGGING.OLD.TXT"))
+            ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+            with open(LOG_TXT_FILE, "a", encoding="utf-8") as lf:
+                lf.write(f"[{ts}] {text}\n")
+        except Exception:
+            pass
   
     def _on_close(self):  
         if self.worker is not None:
@@ -1258,11 +1288,18 @@ class BeaconPanel(tk.Tk):
         if self.conn_btn["text"] == "Отключить":
             self.after(100, self._request_set_read)
 
+    def _open_pic_editor(self):
+        if getattr(self, "_pic_win", None) and self._pic_win.winfo_exists():
+            self._pic_win.lift()
+            self._pic_win.focus_force()
+            return
+        self._pic_win = SstvPictureEditor(self)
+
 class ScheduleEditor(tk.Toplevel):
     """Интерактивный редактор расписания TX.TXT (цепочки NEXT + свой текст |)."""
 
     SCHED_MODES = [
-        "CW", "RTTY", "WSPR", "FT8", "PSK31", "NAVTEX", "QRSS",
+        "CW", "RTTY", "WSPR", "FT8", "SSTV", "PSK31", "NAVTEX", "QRSS",
         "JTTY", "HELL", "WHELL", "AX25",
         "OLIVIA", "CONTESTIA", "MFSK", "THOR", "DOMINOEX", "FSQ", "IFKP", "OFF",
     ]
@@ -2038,6 +2075,187 @@ class PinSettingsEditor(tk.Toplevel):
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(self.build_raw_text())
 
+
+class SstvPictureEditor(tk.Toplevel):
+    """Конвертер и загрузчик картинки PIC.BMP (320x256 24-bit) на USB-диск маяка."""
+
+    BMP_W = 320
+    BMP_H = 256
+    BMP_SIZE = 54 + 320 * 256 * 3  # 245814 Б
+
+    def __init__(self, master: BeaconPanel):
+        super().__init__(master)
+        self.panel = master
+        self.title("Картинка SSTV (PIC.BMP 320×256)")
+        self.geometry("460x450")
+        self.resizable(False, False)
+        self._rgb_bytes = self._make_default_bars()
+        self._photo = None
+        self._build_ui()
+        self._load_from_beacon_drive(silent=True)
+        self._render_preview()
+
+    def _build_ui(self):
+        top = ttk.Frame(self)
+        top.pack(fill="x", padx=8, pady=6)
+        ttk.Button(top, text="📂 Выбрать фото (JPG/PNG/BMP)...", command=self._pick_image).pack(side="left", padx=(0, 4))
+        ttk.Button(top, text="🎨 Полосы EBU", command=self._reset_bars).pack(side="left", padx=4)
+
+        self.drive_var = tk.StringVar(value="USB-диск маяка: поиск...")
+        ttk.Label(self, textvariable=self.drive_var, foreground="#333333").pack(fill="x", padx=10, pady=(0, 4))
+
+        self.canvas = tk.Canvas(self, width=self.BMP_W, height=self.BMP_H, bg="black", relief="sunken", bd=1)
+        self.canvas.pack(pady=4)
+
+        bot = ttk.Frame(self)
+        bot.pack(fill="x", padx=8, pady=8)
+        ttk.Button(bot, text="💾 Записать PIC.BMP на маяк", command=self._save_to_beacon_drive).pack(side="left", padx=4)
+        ttk.Button(bot, text="📥 Прочитать с маяка", command=lambda: self._load_from_beacon_drive(False)).pack(side="left", padx=4)
+        ttk.Button(bot, text="Сохранить BMP...", command=self._save_local_bmp).pack(side="right", padx=4)
+
+    def _find_beacon_drive(self):
+        for letter in string.ascii_uppercase:
+            root = f"{letter}:\\"
+            if os.path.exists(os.path.join(root, "SET.TXT")) and os.path.exists(os.path.join(root, "TX.TXT")):
+                return root
+        return None
+
+    def _make_default_bars(self):
+        bars = [
+            (235, 235, 235), (235, 235, 0), (0, 235, 235), (0, 235, 0),
+            (235, 0, 235),   (235, 0, 0),   (0, 0, 235),   (16, 16, 16),
+        ]
+        row = bytearray()
+        for x in range(self.BMP_W):
+            r, g, b = bars[(x * 8) // self.BMP_W]
+            row.extend((r, g, b))
+        return bytes(row) * self.BMP_H
+
+    def _reset_bars(self):
+        self._rgb_bytes = self._make_default_bars()
+        self._render_preview()
+
+    def _render_preview(self):
+        # Собираем PPM P6 в памяти — работает в стандартном tk.PhotoImage без сторонних библиотек
+        ppm = f"P6\n{self.BMP_W} {self.BMP_H}\n255\n".encode("ascii") + self._rgb_bytes
+        self._photo = tk.PhotoImage(data=ppm)
+        self.canvas.delete("all")
+        self.canvas.create_image(0, 0, anchor="nw", image=self._photo)
+
+    def _pick_image(self):
+        path = filedialog.askopenfilename(
+            title="Выберите изображение для SSTV",
+            filetypes=[("Изображения", "*.bmp;*.png;*.jpg;*.jpeg;*.gif"), ("Все файлы", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            if Image is not None:
+                im = Image.open(path).convert("RGB")
+                # Масштабируем с сохранением пропорций и центрированием на чёрном фоне 320x256
+                im.thumbnail((self.BMP_W, self.BMP_H), Image.Resampling.LANCZOS)
+                bg = Image.new("RGB", (self.BMP_W, self.BMP_H), (0, 0, 0))
+                bg.paste(im, ((self.BMP_W - im.width) // 2, (self.BMP_H - im.height) // 2))
+                self._rgb_bytes = bg.tobytes()
+            elif path.lower().endswith(".bmp"):
+                with open(path, "rb") as f:
+                    raw = f.read()
+                self._load_bmp_bytes(raw)
+            else:
+                messagebox.showwarning(
+                    "Pillow не установлен",
+                    "Для загрузки JPG/PNG установите библиотеку: pip install pillow\n"
+                    "Либо выберите готовый файл 24-bit BMP 320×256.",
+                    parent=self,
+                )
+                return
+            self._render_preview()
+        except Exception as e:
+            messagebox.showerror("Ошибка загрузки", str(e), parent=self)
+
+    def _build_bmp_bytes(self):
+        hdr = struct.pack(
+            "<2sIHHI IIIHHIIIIII",
+            b"BM", self.BMP_SIZE, 0, 0, 54,
+            40, self.BMP_W, self.BMP_H, 1, 24,
+            0, self.BMP_W * self.BMP_H * 3, 2835, 2835, 0, 0,
+        )
+        # BMP хранит строки снизу вверх в порядке BGR
+        out = bytearray(hdr)
+        stride = self.BMP_W * 3
+        for y in range(self.BMP_H - 1, -1, -1):
+            row = self._rgb_bytes[y * stride : (y + 1) * stride]
+            for x in range(0, stride, 3):
+                out.extend((row[x + 2], row[x + 1], row[x]))
+        return bytes(out)
+
+    def _load_bmp_bytes(self, raw):
+        if len(raw) < 54 or raw[:2] != b"BM":
+            raise ValueError("Файл не является BMP")
+        off = struct.unpack_from("<I", raw, 10)[0]
+        w, h = struct.unpack_from("<ii", raw, 18)
+        bpp = struct.unpack_from("<H", raw, 28)[0]
+        if w != self.BMP_W or abs(h) != self.BMP_H or bpp != 24:
+            raise ValueError(f"Ожидается 320×256 24-bit BMP (получено {w}×{abs(h)} {bpp}-bit)")
+        rgb = bytearray(self.BMP_W * self.BMP_H * 3)
+        stride = self.BMP_W * 3
+        for y in range(self.BMP_H):
+            bmp_y = (self.BMP_H - 1 - y) if h > 0 else y
+            src = off + bmp_y * stride
+            dst = y * stride
+            for x in range(0, stride, 3):
+                rgb[dst + x]     = raw[src + x + 2]
+                rgb[dst + x + 1] = raw[src + x + 1]
+                rgb[dst + x + 2] = raw[src + x]
+        self._rgb_bytes = bytes(rgb)
+
+    def _load_from_beacon_drive(self, silent=False):
+        drv = self._find_beacon_drive()
+        if not drv:
+            self.drive_var.set("USB-диск маяка: не найден (подключите кабель USB)")
+            if not silent:
+                messagebox.showwarning("Диск не найден", "USB-диск маяка (с SET.TXT и TX.TXT) не обнаружен.", parent=self)
+            return
+        self.drive_var.set(f"USB-диск маяка: {drv}")
+        pic_path = os.path.join(drv, "PIC.BMP")
+        if os.path.exists(pic_path):
+            try:
+                with open(pic_path, "rb") as f:
+                    self._load_bmp_bytes(f.read())
+                self._render_preview()
+                if not silent:
+                    self.panel._log(f"PIC.BMP прочитан с диска {drv}", "sys")
+            except Exception as e:
+                if not silent:
+                    messagebox.showerror("Ошибка чтения PIC.BMP", str(e), parent=self)
+
+    def _save_to_beacon_drive(self):
+        drv = self._find_beacon_drive()
+        if not drv:
+            messagebox.showwarning("Диск не найден", "USB-диск маяка не найден в системе.", parent=self)
+            return
+        try:
+            pic_path = os.path.join(drv, "PIC.BMP")
+            data = self._build_bmp_bytes()
+            with open(pic_path, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            self.drive_var.set(f"USB-диск маяка: {drv} — PIC.BMP записан ({len(data)} Б)")
+            self.panel._log(f"PIC.BMP ({len(data)} Б) записан на {drv}", "sys")
+            if self.panel.conn_btn["text"] == "Отключить":
+                self.panel.after(1000, lambda: self.panel._send("REENUM"))
+        except Exception as e:
+            messagebox.showerror("Ошибка записи PIC.BMP", str(e), parent=self)
+
+    def _save_local_bmp(self):
+        path = filedialog.asksaveasfilename(
+            title="Сохранить PIC.BMP", defaultextension=".bmp", initialfile="PIC.BMP",
+            filetypes=[("BMP 24-bit", "*.bmp")],
+        )
+        if path:
+            with open(path, "wb") as f:
+                f.write(self._build_bmp_bytes())
 
 if __name__ == "__main__":  
     BeaconPanel().mainloop()

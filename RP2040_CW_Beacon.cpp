@@ -387,7 +387,12 @@ static void st_tx_prepare() {
         break;
       }
       case MODE_QRSS:      load_ok = qrss_load_message(msg); break;
-      case MODE_FT8:       load_ok = ft8_load_message(msg, !manual); break;
+      case MODE_FT8: {
+        // Для FT8/FT4 из расписания без своего текста ('|') шлём стандартный "CQ <CALL> <GRID4>"
+        bool use_std_cq = (!manual && sub != 10u && (!t->active || t->msg_len == 0));
+        load_ok = ft8_load_message(use_std_cq ? "" : msg, !manual);
+        break;
+      }
       case MODE_PSK31:     load_ok = psk31_load_message(msg); break;
       case MODE_SSTV:      load_ok = sstv_load_message(msg); break;
       case MODE_JTTY:  
