@@ -91,7 +91,7 @@ def glyph_comment(char):
     cp = ord(char)
     if char == " ":
         return "U+0020 SPACE"
-    if 0x20 <= cp <= 0x7E:
+    if char.isprintable():
         return f"U+{cp:04X} {char}"
     return f"U+{cp:04X}"
 
@@ -319,7 +319,7 @@ class TTFConverterGUI:
         ttk.Label(left, text="Глифы", font=("", 10, "bold")).pack(anchor=tk.W)
         lf = ttk.Frame(left)
         lf.pack(fill=tk.BOTH, expand=True)
-        self.glyph_list = tk.Listbox(lf, width=22, font=("Courier", 10), exportselection=False)
+        self.glyph_list = tk.Listbox(lf, width=22, font=("Consolas", 10), exportselection=False)
         self.glyph_list.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb = ttk.Scrollbar(lf, orient=tk.VERTICAL, command=self.glyph_list.yview)
         self.glyph_list.config(yscrollcommand=sb.set)
