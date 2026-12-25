@@ -329,6 +329,15 @@ static bool sstv_service(void) {
       s_elapsed_us += 1500ULL;
       s_substep = 5;
       s_pix = 0;
+    } else if (s_sub == SSTV_R72 && s_substep == 6) {
+      set_tone_fast(TONE_WHITE);      // 2300 Гц разделитель перед Cb в Robot 72 (4.5 мс)
+      s_elapsed_us += sp.sep_us;
+      s_substep = 7;
+    } else if (s_sub == SSTV_R72 && s_substep == 7) {
+      set_tone_fast(TONE_BLACK + 64); // 1900 Гц porch перед Cb в Robot 72 (1.5 мс)
+      s_elapsed_us += 1500ULL;
+      s_substep = 8;
+      s_pix = 0;
     } else {
       // Канал цветности Cr (R-Y) или Cb (B-Y)
       uint8_t r = s_line_rgb[s_pix * 3 + 0];
@@ -344,7 +353,7 @@ static bool sstv_service(void) {
       if (++s_pix >= 320u) {
         s_pix = 0;
         if (s_sub == SSTV_R72 && s_substep == 5) {
-          s_substep = 6; // второй канал цветности Cb в Robot 72
+          s_substep = 6; // разделитель 2300 Гц + porch 1900 Гц перед вторым каналом Cb
         } else {
           s_row++;
           s_substep = 0;
