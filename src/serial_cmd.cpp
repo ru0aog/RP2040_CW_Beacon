@@ -1045,7 +1045,8 @@ void serial_cmd_poll() {
   // Перепечатка баннера, когда хост поднял DTR (открыл терминал)  
   static bool was_conn = false;  
   static uint8_t s_upload_mode = 0; // 0 = нет, 1 = TX.TXT, 2 = SET.TXT
-  static uint8_t s_upload_buf[4076];
+  uint8_t* const s_upload_buf = (uint8_t*)g_txt_work_buf;
+  const uint16_t s_upload_cap = 4076u;
   static uint16_t s_upload_len = 0;
 
   bool conn = tud_cdc_connected();  
@@ -1074,7 +1075,7 @@ void serial_cmd_poll() {
           continue;
         }
         size_t l = strlen(s_line);
-        if (s_upload_len + l + 2 <= sizeof(s_upload_buf)) {
+        if (s_upload_len + l + 2 <= s_upload_cap) {
           memcpy(s_upload_buf + s_upload_len, s_line, l);
           s_upload_len += (uint16_t)l;
           s_upload_buf[s_upload_len++] = '\r';

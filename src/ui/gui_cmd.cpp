@@ -36,6 +36,8 @@ extern int16_t  g_rtty_shift_hz;    // RTTY: разнос, <0 = INV
 extern uint16_t g_rsid_code;
 extern BeaconRuntime rt;   // rt.state — если не виден через beacon_state.h  
   
+char g_txt_work_buf[4096];
+
 // --- STMON ------------------------------------------------------------------  
 void gui_cmd_stmon(char* arg) {  
     if (arg && *arg)  
@@ -49,8 +51,9 @@ static void save_tag_to_set(const char* tag_with_eq, const char* val_str) {
     uint32_t len = fm_file_size(FM_SET);
     if (!src || len == 0) return;
 
-    static char buf[4096];
-    if (len >= sizeof(buf) - 48) len = sizeof(buf) - 48;
+    char* const buf = g_txt_work_buf;
+    const size_t buf_sz = sizeof(g_txt_work_buf);
+    if (len >= buf_sz - 48) len = buf_sz - 48;
     memcpy(buf, src, len);
     buf[len] = 0;
 
@@ -71,7 +74,7 @@ static void save_tag_to_set(const char* tag_with_eq, const char* val_str) {
         char* eol = val;
         while (*eol && *eol != '\r' && *eol != '\n') eol++;
         size_t tail_len = strlen(eol);
-        if ((size_t)(val - buf) + vlen + tail_len < sizeof(buf)) {
+        if ((size_t)(val - buf) + vlen + tail_len < buf_sz) {
             memmove(val + vlen, eol, tail_len + 1);
             memcpy(val, val_str, vlen);
             len = (uint32_t)((val - buf) + vlen + tail_len);
@@ -81,7 +84,7 @@ static void save_tag_to_set(const char* tag_with_eq, const char* val_str) {
             buf[len++] = '\r';
             buf[len++] = '\n';
         }
-        int n = snprintf(buf + len, sizeof(buf) - len, "%s%s\r\n", tag_with_eq, val_str);
+        int n = snprintf(buf + len, buf_sz - len, "%s%s\r\n", tag_with_eq, val_str);
         if (n > 0) len += (uint32_t)n;
     }
 

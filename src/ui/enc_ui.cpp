@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "enc_ui.h"
+#include "gui_cmd.h"
 #include "../keyer.h"
 #include "../rtc.h"
 #include "../scheduler.h"
@@ -123,22 +124,23 @@ static void touch_tx_save(void)  { s_dirty_tx  = true; s_save_due_ms = millis() 
 static void set_txt_update_u32(const char* tag, uint32_t val) {
   const uint8_t* src = fm_file_data(FM_SET);
   uint32_t len = fm_file_size(FM_SET);
-  static char buf[4080];
+  char* const buf = g_txt_work_buf;
+  const uint32_t cap = 4076u;
   char pat[24];
   int plen = snprintf(pat, sizeof(pat), "[%s]", tag);
   uint32_t out = 0, i = 0;
   bool replaced = false;
-  while (i < len && out + 64 < sizeof(buf)) {
+  while (i < len && out + 64 < cap) {
     uint32_t ls = i;
     while (i < len && src[i] != '\n') i++;
     uint32_t le = i;
     if (i < len && src[i] == '\n') i++;
     if (!replaced && (int)(le - ls) >= plen && memcmp(src + ls, pat, (size_t)plen) == 0) {
-      out += (uint32_t)snprintf(buf + out, sizeof(buf) - out, "[%s]=%lu\r\n", tag, (unsigned long)val);
+      out += (uint32_t)snprintf(buf + out, cap - out, "[%s]=%lu\r\n", tag, (unsigned long)val);
       replaced = true;
     } else {
       uint32_t cn = le - ls;
-      if (out + cn + 2 < sizeof(buf)) {
+      if (out + cn + 2 < cap) {
         memcpy(buf + out, src + ls, cn);
         out += cn;
         while (out > 0 && (buf[out - 1] == '\r' || buf[out - 1] == '\n')) out--;
@@ -146,8 +148,8 @@ static void set_txt_update_u32(const char* tag, uint32_t val) {
       }
     }
   }
-  if (!replaced && out + 48 < sizeof(buf)) {
-    out += (uint32_t)snprintf(buf + out, sizeof(buf) - out, "[%s]=%lu\r\n", tag, (unsigned long)val);
+  if (!replaced && out + 48 < cap) {
+    out += (uint32_t)snprintf(buf + out, cap - out, "[%s]=%lu\r\n", tag, (unsigned long)val);
   }
   fm_file_write(FM_SET, (const uint8_t*)buf, out);
 }
@@ -164,16 +166,17 @@ static const char* mode_to_tx_str(uint8_t m) {
 }
 
 static void save_tx_tasks_to_fm(void) {
-  static char buf[4080];
+  char* const buf = g_txt_work_buf;
+  const uint32_t cap = 4076u;
   const uint8_t* old_tx = fm_file_data(FM_TX);
   uint32_t old_len = fm_file_size(FM_TX);
   uint32_t out = 0;
-  out += (uint32_t)snprintf(buf + out, sizeof(buf) - out,
+  out += (uint32_t)snprintf(buf + out, cap - out,
       "[CALL]=%s\r\n[QTH]=%s\r\n[MSG]=%s\r\n",
       tx_cfg.callsign.c_str(), tx_cfg.qth.c_str(), tx_cfg.msg_template.c_str());
 
   TaskItem* tasks = scheduler_tasks();
-  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS && out + 160 < sizeof(buf); i++) {
+  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS && out + 160 < cap; i++) {
     TaskItem* t = &tasks[i];
     if (!t->active && t->freq_hz == 0) continue;
     char days_s[20];
@@ -190,7 +193,7 @@ static void save_tx_tasks_to_fm(void) {
     if (t->interval_sec > 0) snprintf(ivl_s, sizeof(ivl_s), "S%u", (unsigned)t->interval_sec);
     else snprintf(ivl_s, sizeof(ivl_s), "%u", (unsigned)t->interval_min);
 
-    out += (uint32_t)snprintf(buf + out, sizeof(buf) - out,
+    out += (uint32_t)snprintf(buf + out, cap - out,
         "[TASK_%02u]=%s,%s,%02u:%02u,%02u:%02u,%s,%lu",
         (unsigned)i, t->active ? mode_to_tx_str(t->mode) : "OFF", days_s,
         (unsigned)t->start_hour, (unsigned)t->start_min,
@@ -200,19 +203,19 @@ static void save_tx_tasks_to_fm(void) {
     if (t->mode == MODE_RTTY) {
       uint16_t b = t->rtty_baud_x100 ? t->rtty_baud_x100 : 4545;
       int16_t sh = t->rtty_shift_hz ? t->rtty_shift_hz : 170;
-      out += (uint32_t)snprintf(buf + out, sizeof(buf) - out, ",%u,%u.%02u,%d",
+      out += (uint32_t)snprintf(buf + out, cap - out, ",%u,%u.%02u,%d",
           (unsigned)t->param, (unsigned)(b / 100), (unsigned)(b % 100), (int)sh);
     } else if (t->param > 0) {
-      out += (uint32_t)snprintf(buf + out, sizeof(buf) - out, ",%u", (unsigned)t->param);
+      out += (uint32_t)snprintf(buf + out, cap - out, ",%u", (unsigned)t->param);
     }
 
     if (i == s_task_idx && s_edit_msg[0]) {
-      out += (uint32_t)snprintf(buf + out, sizeof(buf) - out, " | %s", s_edit_msg);
+      out += (uint32_t)snprintf(buf + out, cap - out, " | %s", s_edit_msg);
     } else if (t->msg_len > 0 && (uint32_t)t->msg_offset + t->msg_len <= old_len) {
       uint16_t n = (t->msg_len < 95) ? t->msg_len : 95;
-      out += (uint32_t)snprintf(buf + out, sizeof(buf) - out, " | %.*s", (int)n, (const char*)(old_tx + t->msg_offset));
+      out += (uint32_t)snprintf(buf + out, cap - out, " | %.*s", (int)n, (const char*)(old_tx + t->msg_offset));
     }
-    out += (uint32_t)snprintf(buf + out, sizeof(buf) - out, "\r\n");
+    out += (uint32_t)snprintf(buf + out, cap - out, "\r\n");
   }
   fm_file_write(FM_TX, (const uint8_t*)buf, out);
   cfg_parse_tx(fm_file_data(FM_TX), fm_file_size(FM_TX), &tx_cfg);

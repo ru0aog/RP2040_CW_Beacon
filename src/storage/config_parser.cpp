@@ -569,40 +569,8 @@ void fm_default_tx_txt(uint8_t* buf, uint32_t* out_len) {
     "[TASK_00]=CW,DAILY,00:00,23:59,S30,14065000\r\n");
 }
   
-void fm_default_readme_txt(uint8_t* buf, uint32_t* out_len) {      
-  static const char kReadme[] =        
-    "========= Мультимодовый маяк CW/RTTY/JTTY/HELL ============\r\n"
-    "Автономный КВ/УКВ-маяк: ВЧ-сигнал генерируется прямо\r\n"  
-    "на выводе RP2040, без внешнего синтезатора.\r\n"  
-    "\r\n"  
-    "Файлы на диске:\r\n"  
-    "SET.TXT  — железные настройки (пины, VFO, отладка)\r\n"      
-    "TX.TXT   — расписание передач, позывной и текст [MSG]\r\n"      
-    "DEVICES.TBL — таблица найденных устройств (не редактировать)\r\n"      
-    "LOG.TXT  — журнал событий маяка\r\n"   
-    "SHEM.GIF — схема подключения\r\n"      
-    "\r\n"      
-    "Моды: CW (5-40 WPM), RTTY 45.45 бод/170 Гц, JTTY,\r\n"  
-    "HELL (Feld Hell 122.5 бод, только латиница), AX25 (APRS, 300 бод),\r\n"
-    "OLIVIA 8/250, CONTESTIA 8/250, MFSK16, THOR 11, THOR 8, DominoEX 8, FSQ-4.5, IFKP.\r\n" 
-    "Кириллица UTF-8 поддерживается в CW/RTTY/JTTY.\r\n"
-    "Макросы [MSG]: {CALL} {LOC} {FREQ} {MODE} {WPM} {SEQ}\r\n"  
-    "{TIME} {DATE} {UP} {TEMP}; секвенсор: {CAR=с}\r\n"  
-    "{PAUSE=с} {REP=N}; {RSID} — experimental.\r\n"  
-    "\r\n"  
-    "После правки SET.TXT/TX.TXT сохраните файл и дождитесь\r\n"      
-    "применения конфигурации (~1 с). Передача прерывается.\r\n";
-  // Первая строка — версия прошивки из config.h (BCN_NAME/BCN_VER/BCN_DAT)  
-  char hdr[64];  
-  int hn = snprintf(hdr, sizeof(hdr), "%s %s (%s)\r\n",  
-                    BCN_NAME, BCN_VER, BCN_DAT);  
-  *out_len = (uint32_t)hn + sizeof(kReadme) - 1;  
-  if (buf) {  
-    memcpy(buf, hdr, hn);  
-    memcpy(buf + hn, kReadme, sizeof(kReadme) - 1);  
-  }  
-}  
-  
+// Реализация fm_default_readme_txt() и fm_readme_data() (Flash rodata, до 24 КБ)
+// вынесена в src/storage/readme_text.cpp
 void fm_default_devices(uint8_t* buf, uint32_t* out_len) {  
   memset(buf, 0, 64);           // пустая таблица → board_init сделает скан  
   *out_len = 64;  
@@ -612,12 +580,3 @@ void fm_default_log(uint8_t* buf, uint32_t* out_len) {
   *out_len = put_str(buf, "; Log RP2040_CW_Beacon\r\n");
 }  
 
-// Read-only источник README.TXT для msc_read_cb (file_manager.cpp).  
-// Генерация одноразовая — дальше живёт в статическом буфере.  
-const uint8_t* fm_readme_data(uint32_t* len) {  
-  static uint8_t  s_readme[10 * 512];   // = FM_README max_size  
-  static uint32_t s_len = 0;  
-  if (!s_len) fm_default_readme_txt(s_readme, &s_len);  
-  *len = s_len;  
-  return s_readme;  
-}  

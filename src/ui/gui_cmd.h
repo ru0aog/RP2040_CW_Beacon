@@ -24,3 +24,7 @@ bool gui_cmd_gsetwrite_commit(const uint8_t* data, uint32_t len);
 // GGPS — компактный машинный статус GPS для панели управления
 void gui_cmd_ggps(void);
 
+// Общий рабочий буфер 4 КБ для текстовых операций SET.TXT / TX.TXT (только Core 0)
+extern char g_txt_work_buf[4096];
+
+
