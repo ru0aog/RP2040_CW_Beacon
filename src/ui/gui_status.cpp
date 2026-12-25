@@ -76,10 +76,10 @@ void gui_status_poll(void) {
     // моды (RTTY ~154 мс/код) теряют символы между периодами 200 мс.  
     if (s_idx != s_rep_idx) {  
         s_rep_idx = s_idx;  
-        s_next_ms = now + GUI_ST_PERIOD_MS;   // периодический тик отодвигаем  
+        s_next_ms = now + 2000u;              // при неизменном символе — не чаще 1 раза в 2 с
     } else {  
         if ((int32_t)(now - s_next_ms) < 0) return;      
-        s_next_ms = now + GUI_ST_PERIOD_MS;      
+        s_next_ms = now + 2000u;      
     }  
     Serial.printf("\n[ST] state=%d mode=%s freq=%lu sym=%u/%u ch=U+%04X\n",  
                   s_state,      
