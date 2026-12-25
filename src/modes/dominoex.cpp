@@ -63,14 +63,14 @@ static const ModeDesc* dominoex_desc(void) { return &s_desc; }
 // ----------------------------------------------------------------------------
 // Состояние сеанса
 // ----------------------------------------------------------------------------
-static uint8_t  s_tones[DOMEX_MAX_MSG * 6];   // до 3 nibble на символ
+#define s_tones   ((uint8_t*)(g_mode_scratch + 0))
+#define s_tone_ci ((uint8_t*)(g_mode_scratch + (DOMEX_MAX_MSG * 6)))
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint8_t  s_prevtone;
 static uint16_t s_msg_cp[DOMEX_MAX_MSG + 1];
-static uint8_t  s_tone_ci[DOMEX_MAX_MSG * 6];
 static uint8_t  s_cur_ci;
 static uint8_t  s_printed_ci;
 

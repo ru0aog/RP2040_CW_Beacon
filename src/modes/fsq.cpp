@@ -51,14 +51,14 @@ static const ModeDesc* fsq_desc(void) { return &s_desc; }
 // Состояние сеанса
 // ----------------------------------------------------------------------------
 #define FSQ_MAX_TONES     (FSQ_MAX_MSG * 4 + 80)
-static uint8_t  s_tones[FSQ_MAX_TONES];   // до 2 символов на байт + BOT/EOL
+#define s_tones   ((uint8_t*)(g_mode_scratch + 0))
+#define s_tone_ci ((uint8_t*)(g_mode_scratch + FSQ_MAX_TONES))
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint8_t  s_prevtone;
 static uint16_t s_msg_cp[FSQ_MAX_MSG + 1];
-static uint8_t  s_tone_ci[FSQ_MAX_TONES];
 static uint8_t  s_cur_ci;
 static uint8_t  s_printed_ci;
 
@@ -140,7 +140,7 @@ static uint16_t fsq_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
   s_cur_ci = 0;
 
   uint16_t n = 0;
-  static uint8_t out[FSQ_MAX_TONES];
+  uint8_t* const out = (uint8_t*)(g_mode_scratch + FSQ_MAX_TONES * 2);
 
   // Опорный начальный тон 0 + idle для синхронизации prev_symbol/prev_nibble в FLDIGI
   s_tone_ci[n] = 0;

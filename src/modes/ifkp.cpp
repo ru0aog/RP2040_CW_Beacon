@@ -47,14 +47,14 @@ static const ModeDesc* ifkp_desc(void) { return &s_desc; }
 // Состояние сеанса
 // ----------------------------------------------------------------------------
 #define IFKP_MAX_TONES     (IFKP_MAX_MSG * 4 + 16)
-static uint8_t  s_tones[IFKP_MAX_TONES];
+#define s_tones   ((uint8_t*)(g_mode_scratch + 0))
+#define s_tone_ci ((uint8_t*)(g_mode_scratch + IFKP_MAX_TONES))
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint8_t  s_current_tone;
 static uint16_t s_msg_cp[IFKP_MAX_MSG + 1];
-static uint8_t  s_tone_ci[IFKP_MAX_TONES];
 static uint8_t  s_cur_ci;
 static uint8_t  s_printed_ci;
 
@@ -187,7 +187,7 @@ static uint16_t ifkp_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   }
 
   uint16_t n = 0;
-  static uint8_t out[IFKP_MAX_TONES];
+  uint8_t* const out = (uint8_t*)(g_mode_scratch + IFKP_MAX_TONES * 2);
   uint8_t cp_cnt = 1;
   s_msg_cp[0] = 0;
   s_cur_ci = 0;

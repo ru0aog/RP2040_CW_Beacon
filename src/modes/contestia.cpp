@@ -60,15 +60,14 @@ void contestia_set_submode(uint32_t submode) {
 
 static const ModeDesc* contestia_desc(void) { return &s_desc; }
 
-static uint8_t  s_tones[CONTESTIA_MAX_MSG * CONTESTIA_SPB];
+#define s_tones   ((uint8_t*)(g_mode_scratch + 0))
+#define s_tone_ci ((uint8_t*)(g_mode_scratch + (CONTESTIA_MAX_MSG * CONTESTIA_SPB)))
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint16_t s_msg_cp[CONTESTIA_MAX_MSG + 1];
-static uint8_t  s_tone_ci[CONTESTIA_MAX_MSG * CONTESTIA_SPB];
 static uint8_t  s_printed_ci;
-
 static uint64_t walsh32[32];
 static bool     walsh_ready = false;
 

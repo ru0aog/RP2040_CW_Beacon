@@ -30,7 +30,8 @@
 // ----------------------------------------------------------------------------
 // Состояние сеанса
 // ----------------------------------------------------------------------------
-static uint8_t  s_bits[AX25_MAX_BITS];   // 1 = mark, 0 = space (после NRZI)
+#define s_bits   ((uint8_t*)(g_mode_scratch + 0))
+#define s_bit_ci ((uint16_t*)(g_mode_scratch + AX25_MAX_BITS))
 static uint16_t s_total;                 // всего битов
 static uint16_t s_pos;                   // текущий бит
 static uint64_t s_t0;                    // время старта, мкс
@@ -38,7 +39,6 @@ static bool     s_finished;
 static bool     s_tone_state;            // текущий тон (true = mark)
 static bool     s_inverted;
 static uint16_t s_msg_cp[AX25_MAX_PAYLOAD + 1];
-static uint16_t s_bit_ci[AX25_MAX_BITS];
 static uint16_t s_cur_ci;
 static uint16_t s_printed_ci;
 
