@@ -27,6 +27,11 @@ void gui_status_set_char(uint16_t ch, uint16_t idx, uint16_t total) {
     s_ch = ch; s_idx = idx; s_total = total; s_wait_sec = 0;
 }    
 
+void gui_status_progress(uint16_t* out_idx, uint16_t* out_total) {
+    if (out_idx)   *out_idx   = s_idx;
+    if (out_total) *out_total = s_total;
+}
+
 void gui_status_set_wait(uint32_t rem_sec) {
     s_wait_sec = rem_sec;
 }

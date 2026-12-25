@@ -13,6 +13,7 @@ bool gui_status_mon(void);
 
 // Вызывать из мод при смене передаваемого символа  
 void gui_status_set_char(uint16_t ch, uint16_t idx, uint16_t total);  
+void gui_status_progress(uint16_t* out_idx, uint16_t* out_total);
 
 // Обратный отсчёт ожидания временного слота UTC (0 = ожидание окончено)
 void gui_status_set_wait(uint32_t rem_sec);

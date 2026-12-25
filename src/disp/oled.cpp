@@ -13,18 +13,25 @@
 #include "../modes/rtty.h"
 #include "../trx/tx_seq.h"
 #include "../ui/enc_ui.h"
+#include "../ui/gui_status.h"
 #include "../keyer.h"
 #include <Wire.h>
   
 // Шрифты во Flash: 5x7 определены в src/disp/font5x7.cpp, 16x24 — в src/disp/big_digits.cpp
-extern const uint8_t FONT5x7[95][5];
-extern const uint8_t FONT5x7_RU[66][5];
-extern const uint8_t kBigDigits16x24[10][16][3];
+extern const uint8_t  FONT5x7[95][5];
+extern const uint8_t  FONT5x7_RU[66][5];
+extern const uint8_t  kBigDigits16x24[166][16][3];
+extern const uint32_t kBigDigits16x24Codepoints[166];
 
+static char    s_big_prev[36];
+static int8_t  s_ul_prev     = -2;
+static uint8_t s_prog_prev   = 255;
+static bool    s_big_active  = false;
 
-static char   s_big8_prev[10];
-static int8_t s_ul_prev = -2;
-static bool   s_big_active = false;
+// Кольцевой буфер бегущей строки эфира (UTF-8) для крупного экрана Маяка
+static char     s_tx_marq[128];
+static uint8_t  s_tx_marq_len = 0;
+static uint32_t s_tx_marq_ms  = 0;
   
 // ---------------------------------------------------------------------------  
 // Состояние  
@@ -81,7 +88,11 @@ void disp_tx_begin(void) {
   oled_col = 0;
   oled_utf8_hi = 0;
   oled_slot_until_us = 0;
-  oled_dirty_pages |= 0x0Cu;
+  memset(s_tx_marq, ' ', 8);
+  s_tx_marq[8] = 0;
+  s_tx_marq_len = 8;
+  s_tx_marq_ms = millis();
+  oled_dirty_pages |= 0x0Eu;
 }
 
 void disp_tx_slot_us(uint32_t dur_us) {
@@ -147,10 +158,39 @@ static void oled_render_page(uint8_t page) {
   oled_data(buf, OLED_W);  
 }  
 
-// Вспомогательный рендер одной страницы (1..3) крупных цифр 16x24:
-// 8 разрядов (100МГц..10Гц) с шагом 15 px и двумя полупробелами по 4 px (8*15 + 2*4 = 128 px)
-static void oled_render_big_page(uint8_t page, const char* big8, int8_t ul_col) {
+static int16_t oled_big_glyph_idx(uint32_t cp) {
+  if (cp >= '0' && cp <= '9') return (int16_t)(cp - '0');
+  if (cp == '-') return 10;
+  for (uint16_t i = 11; i < 166u; i++) {
+    if (kBigDigits16x24Codepoints[i] == cp) return (int16_t)i;
+  }
+  return -1;
+}
+
+static void oled_decode_8_cp(const char* utf8, uint32_t out_cp[8]) {
+  for (uint8_t i = 0; i < 8; i++) out_cp[i] = 0x20u;
+  const uint8_t* p = (const uint8_t*)utf8;
+  uint8_t k = 0;
+  while (*p && k < 8) {
+    uint32_t cp = 0x20u;
+    if (*p < 0x80u) { cp = *p++; }
+    else if ((*p & 0xE0u) == 0xC0u && p[1]) {
+      cp = ((uint32_t)(p[0] & 0x1Fu) << 6) | (uint32_t)(p[1] & 0x3Fu);
+      p += 2;
+    } else if ((*p & 0xF0u) == 0xE0u && p[1] && p[2]) {
+      cp = ((uint32_t)(p[0] & 0x0Fu) << 12) | ((uint32_t)(p[1] & 0x3Fu) << 6) | (uint32_t)(p[2] & 0x3Fu);
+      p += 3;
+    } else { p++; continue; }
+    out_cp[k++] = cp;
+  }
+}
+
+// Вспомогательный рендер одной страницы (1..3) крупных символов 16x24 + 1-пиксельный прогресс-бар внизу
+static void oled_render_big_page(uint8_t page, const char* big_utf8, int8_t ul_col, uint8_t prog_px) {
   static const uint8_t kDigitX[8] = { 0, 15, 30, 49, 64, 79, 98, 113 };
+  uint32_t cps[8];
+  oled_decode_8_cp(big_utf8, cps);
+
   oled_cmd(0x20); oled_cmd(0x02);
   oled_cmd(0xB0 + page);
   oled_cmd(0x00);
@@ -159,14 +199,14 @@ static void oled_render_big_page(uint8_t page, const char* big8, int8_t ul_col) 
   memset(buf, 0x00, sizeof(buf));
   for (uint8_t i = 0; i < 8; i++) {
     uint8_t x0 = kDigitX[i];
-    char c = big8[i];
-    if (c >= '0' && c <= '9') {
-      uint8_t d = (uint8_t)(c - '0');
+    int16_t gi = oled_big_glyph_idx(cps[i]);
+    if (gi >= 0) {
       for (uint8_t col = 0; col < 15; col++) {
-        uint32_t g24 = (uint32_t)kBigDigits16x24[d][col][0] |
-                       ((uint32_t)kBigDigits16x24[d][col][1] << 8) |
-                       ((uint32_t)kBigDigits16x24[d][col][2] << 16);
-        if ((int8_t)i == ul_col) g24 >>= 2; // активную цифру приподнимаем на 2 px над курсором
+        uint32_t g24 = (uint32_t)kBigDigits16x24[gi][col][0] |
+                       ((uint32_t)kBigDigits16x24[gi][col][1] << 8) |
+                       ((uint32_t)kBigDigits16x24[gi][col][2] << 16);
+        if ((int8_t)i == ul_col) g24 >>= 2;      // активную цифру приподнимаем на 2 px над курсором
+        else if (prog_px > 0)    g24 >>= 1;      // при прогресс-баре приподнимаем текст на 1 px от нижней линии
         buf[x0 + col] = (uint8_t)((g24 >> ((page - 1) * 8)) & 0xFFu);
       }
     }
@@ -176,10 +216,12 @@ static void oled_render_big_page(uint8_t page, const char* big8, int8_t ul_col) 
       }
     }
   }
+  if (page == 3 && prog_px > 0) {
+    uint8_t lim = (prog_px > OLED_W) ? OLED_W : prog_px;
+    for (uint8_t x = 0; x < lim; x++) buf[x] |= 0x80u; // нижняя линия толщиной 1 пиксель
+  }
   oled_data(buf, OLED_W);
 }
-
-
   
 // ---------------------------------------------------------------------------  
 // UTF-8 -> кодировка буфера (кириллица = 0x80+index), запись в строку row  
@@ -252,6 +294,22 @@ static void oled_build_status(void) {
 // ---------------------------------------------------------------------------  
 // Реализация DispEngine  
 // ---------------------------------------------------------------------------  
+void oled_get_tx_marquee(char* out_utf8, size_t out_len) {
+  if (!out_utf8 || out_len == 0) return;
+  if (s_tx_marq_len == 0) { snprintf(out_utf8, out_len, "        "); return; }
+  // Берём последние 8 UTF-8 символов из s_tx_marq
+  const uint8_t* s = (const uint8_t*)s_tx_marq;
+  size_t total_b = strlen(s_tx_marq);
+  size_t pos = total_b;
+  uint8_t chars = 0;
+  while (pos > 0 && chars < 8) {
+    pos--;
+    if ((s[pos] & 0xC0u) != 0x80u) chars++;
+  }
+  strncpy(out_utf8, s_tx_marq + pos, out_len - 1);
+  out_utf8[out_len - 1] = 0;
+}
+
 static bool eng_init(uint8_t wire_no, uint8_t sda, uint8_t scl, uint8_t addr) {  
   s_wire_no = wire_no;
   s_sda     = sda;
@@ -343,18 +401,21 @@ static void eng_poll(void) {
 
     if (enc_ui_is_big_freq()) {
       char l0[48];
-      char b8[10];
+      char btxt[36];
       int8_t ul = -1;
-      enc_ui_render_big_freq(l0, sizeof(l0), b8, &ul);
+      uint8_t prog = 0;
+      enc_ui_render_big_freq(l0, sizeof(l0), btxt, sizeof(btxt), &ul, &prog);
       oled_write_row(0, l0);
       if (memcmp(oled_lines[0], oled_status_prev, OLED_COLS) != 0) {
         memcpy(oled_status_prev, oled_lines[0], OLED_COLS);
         oled_dirty_pages |= 0x01u;
       }
-      if (!s_big_active || strncmp(b8, s_big8_prev, 8) != 0 || ul != s_ul_prev) {
+      if (!s_big_active || strcmp(btxt, s_big_prev) != 0 || ul != s_ul_prev || prog != s_prog_prev) {
         s_big_active = true;
-        memcpy(s_big8_prev, b8, 8);
+        strncpy(s_big_prev, btxt, sizeof(s_big_prev) - 1);
+        s_big_prev[sizeof(s_big_prev) - 1] = 0;
         s_ul_prev = ul;
+        s_prog_prev = prog;
         oled_dirty_pages |= 0x0Eu;
       }
     } else {
@@ -418,7 +479,7 @@ static void eng_poll(void) {
     if (render_mask & (1u << page)) {
       oled_dirty_pages &= ~(1u << page);
       if (s_big_active && page >= 1) {
-        oled_render_big_page(page, s_big8_prev, s_ul_prev);
+        oled_render_big_page(page, s_big_prev, s_ul_prev, s_prog_prev);
       } else {
         oled_render_page(page);
       }
@@ -440,6 +501,18 @@ static void eng_poll(void) {
 static void eng_putc(char c) {  
   if (!oled_ok) return;  
   uint8_t b = (uint8_t)c;  
+  // Добавляем символ в бегущую строку крупного экрана Маяка (сохраняем UTF-8)
+  if (b >= 0x20u) {
+    if (s_tx_marq_len + 2 >= sizeof(s_tx_marq)) {
+      size_t skip = 1;
+      while (skip < s_tx_marq_len && ((uint8_t)s_tx_marq[skip] & 0xC0u) == 0x80u) skip++;
+      memmove(s_tx_marq, s_tx_marq + skip, s_tx_marq_len - skip + 1);
+      s_tx_marq_len = (uint8_t)(s_tx_marq_len - skip);
+    }
+    s_tx_marq[s_tx_marq_len++] = c;
+    s_tx_marq[s_tx_marq_len] = 0;
+    s_tx_marq_ms = millis();
+  }
   if (oled_utf8_hi) {  
     uint8_t hi = oled_utf8_hi; oled_utf8_hi = 0;  
     if (hi == 0xD0 && b >= 0x90 && b <= 0xBF)      c = (char)(0x80 + (b - 0x90));  

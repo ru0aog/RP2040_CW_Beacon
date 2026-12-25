@@ -4,6 +4,7 @@
 
 #include "enc_ui.h"
 #include "gui_cmd.h"
+#include "gui_status.h"
 #include "../keyer.h"
 #include "../rtc.h"
 #include "../config.h"
@@ -11,6 +12,7 @@
 #include "../beacon_state.h"
 #include "../diagnostics.h"
 #include "../disp/oled.h"
+#include "../vfo/vfo_iface.h"
 #include "../trx/tx_seq.h"
 #include "../sensors/sensors.h"
 #include "../gps/gps.h"
@@ -23,6 +25,7 @@ extern BeaconRuntime rt;
 extern HwConfig      hw_cfg;
 extern TxConfig      tx_cfg;
 extern void          beacon_manual_run_task(uint8_t idx); // хелпер в RP2040_CW_Beacon.cpp
+extern void          oled_get_tx_marquee(char* out_utf8, size_t out_len);
 
 // ----------------------------------------------------------------------------
 // Квадратурный декодер энкодера (ISR по CHANGE на A и B)
@@ -550,6 +553,7 @@ static void on_single_click(void) {
         uint8_t pos = (uint8_t)(s_bcn_view - 3);
         if (pos < n) {
           beacon_manual_run_task(tlist[pos]);
+          s_bcn_view = 0; // автопереход на крупный экран бегущей строки эфира
         }
       }
     }
@@ -716,20 +720,21 @@ void enc_ui_poll(void) {
 }
 
 bool enc_ui_owns_oled(void) {
-  if (s_locked) return true;
-  if (keyer_cw_tx_mode()) return true;
-  if (s_screen != UI_NORMAL) return true;
-  return (s_bcn_view > 0);
+  return true; // главный экран Маяка теперь тоже крупный (16x24) как и ТЛГ
 }
 
 bool enc_ui_is_big_freq(void) {
   if (s_locked) return true;
-  return (s_screen == UI_NORMAL && keyer_cw_tx_mode()) ||
-         (s_screen == UI_CW_WPM_BIG) ||
-         (s_screen == UI_BCN_TASK_FREQ);
+  if (s_screen == UI_NORMAL) return (keyer_cw_tx_mode() || s_bcn_view == 0);
+  return (s_screen == UI_CW_WPM_BIG) || (s_screen == UI_BCN_TASK_FREQ);
 }
-void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underline_col) {
+
+void enc_ui_render_big_freq(char* line0, size_t len0, char* big_txt, size_t big_len,
+                            int8_t* underline_col, uint8_t* progress_px) {
+  *underline_col = -1;
+  *progress_px   = 0;
   uint32_t f = 0;
+
   if (s_locked) {
     if (keyer_cw_tx_mode()) {
       f = keyer_get_freq_hz();
@@ -744,32 +749,67 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underl
       if (f == 0) f = keyer_get_freq_hz();
     }
     if (f > 256000000UL) f = 256000000UL;
-    snprintf(big8, 9, "%8lu", (unsigned long)(f / 10UL));
+    snprintf(big_txt, big_len, "%8lu", (unsigned long)(f / 10UL));
     if (s_btn_lvl && !s_hold_3s_done) {
       uint32_t held = millis() - s_btn_down_ms;
       uint32_t rem_ms = (held < 3000UL) ? (3000UL - held) : 0;
-      uint32_t rem_d10 = (rem_ms + 99UL) / 100UL; // десятые доли секунды (3.0 .. 0.1)
+      uint32_t rem_d10 = (rem_ms + 99UL) / 100UL;
       snprintf(line0, len0, " РАЗБЛОК ЧЕРЕЗ %u.%uс",
                (unsigned)(rem_d10 / 10U), (unsigned)(rem_d10 % 10U));
     } else {
       snprintf(line0, len0, "     БЛОКИРОВКА");
     }
-    *underline_col = -1;
     return;
   }
 
   if (s_screen == UI_CW_WPM_BIG) {
     snprintf(line0, len0, " СКОРОСТЬ КЛЮЧА WPM");
-    snprintf(big8, 9, "   %2u   ", (unsigned)keyer_wpm());
-    *underline_col = -1;
+    snprintf(big_txt, big_len, "   %2u   ", (unsigned)keyer_wpm());
     return;
   }
 
+  // Главный экран Маяка (s_screen == UI_NORMAL && !keyer_cw_tx_mode() && s_bcn_view == 0)
+  if (s_screen == UI_NORMAL && !keyer_cw_tx_mode()) {
+    uint32_t wsec = gui_status_wait_sec();
+    if (wsec > 0) {
+      snprintf(line0, len0, "ЖДЁМ %-4s %8lu", tx_seq_mode_name(), (unsigned long)tx_seq_freq_hz());
+      snprintf(big_txt, big_len, "  %02lu:%02lu ", (unsigned long)(wsec / 60UL), (unsigned long)(wsec % 60UL));
+      return;
+    }
+    bool active_tx = (rt.is_transmitting || rt.state == ST_TX_PREPARE || rt.state == ST_TX_ACTIVE);
+    if (active_tx) {
+      snprintf(line0, len0, "TX %-4s %8lu Hz", tx_seq_mode_name(), (unsigned long)tx_seq_freq_hz());
+      oled_get_tx_marquee(big_txt, big_len);
+      uint16_t idx = 0, tot = 0;
+      gui_status_progress(&idx, &tot);
+      uint8_t px = (tot > 0) ? (uint8_t)(((uint32_t)idx * 128UL) / (uint32_t)tot) : 1u;
+      *progress_px = (px == 0) ? 1u : px;
+      return;
+    }
+    // Простой (IDLE): крупная частота следующей активной задачи + статус сверху
+    uint32_t f_next = 0;
+    TaskItem* tasks = scheduler_tasks();
+    for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {
+      if (tasks[i].active && tasks[i].freq_hz > 0) { f_next = tasks[i].freq_hz; break; }
+    }
+    if (f_next == 0) f_next = keyer_get_freq_hz();
+    if (f_next > 256000000UL) f_next = 256000000UL;
+    uint32_t due = scheduler_next_due_sec();
+    const char* be = (rt.active_backend == VFO_BACKEND_DDS)    ? "DDS" :
+                     (rt.active_backend == VFO_BACKEND_SI5351) ? "SI"  : "--";
+    if (due != 0xFFFFFFFFUL) {
+      snprintf(line0, len0, "IDLE %02lu:%02lu       %s",
+               (unsigned long)(due / 60UL), (unsigned long)(due % 60UL), be);
+    } else {
+      snprintf(line0, len0, "IDLE НЕТ ЗАДАЧ   %s", be);
+    }
+    snprintf(big_txt, big_len, "%8lu", (unsigned long)(f_next / 10UL));
+    return;
+  }
 
   f = (s_screen == UI_BCN_TASK_FREQ) ? scheduler_tasks()[s_task_idx].freq_hz : keyer_get_freq_hz();
   if (f > 256000000UL) f = 256000000UL;
-  // Делим на 10 (отбрасываем единицы Гц) — получаем 8 разрядов: MMM kkk hh
-  snprintf(big8, 9, "%8lu", (unsigned long)(f / 10UL));
+  snprintf(big_txt, big_len, "%8lu", (unsigned long)(f / 10UL));
   if (s_screen == UI_BCN_TASK_FREQ) {
     snprintf(line0, len0, "TASK_%02u FREQ (Hz)", (unsigned)s_task_idx);
   } else {

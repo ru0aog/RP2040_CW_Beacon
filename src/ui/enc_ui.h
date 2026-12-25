@@ -25,8 +25,9 @@ bool enc_ui_owns_oled(void);
 // (CW-VFO или редактирование частоты задачи расписания).
 bool enc_ui_is_big_freq(void);
 
-// Заполнение строки 0 (5x7), 8-символьного буфера цифр 16x24 и индекса полоски (-1 = выкл)
-void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underline_col);
+// Заполнение строки 0 (5x7), 8-символьного текста 16x24 (UTF-8), индекса полоски (-1 = выкл) и прогресс-бара (0..128 px)
+void enc_ui_render_big_freq(char* line0, size_t len0, char* big_txt, size_t big_len,
+                            int8_t* underline_col, uint8_t* progress_px);
 
 // Заполнение 4 строк (до 21 символа UTF-8 -> 48 байт) для текстовых экранов меню
 void enc_ui_render_menu(char lines[4][48]);
