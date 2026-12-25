@@ -983,7 +983,9 @@ class BeaconPanel(tk.Tk):
                     if mver:  
                         if self._probing:
                             self._confirm_probed_port()
-                        self.title(f"RP2040 Beacon Panel — v{mver.group(1)} ({mver.group(2)})")  
+                        self._fw_ver = f"v{mver.group(1)} ({mver.group(2)})"
+                        if self.conn_btn["text"] == "Отключить":
+                            self.title(f"RP2040 Beacon Panel {self._fw_ver} — by RU0AOG © 2026")
                     mrev = re.match(r"^GREV=([01])$", text.strip())  
                     if mrev:  
                         self._rev_on = (mrev.group(1) == "1")  
@@ -997,13 +999,14 @@ class BeaconPanel(tk.Tk):
                     self.status_var.set(f" подключено: {text}")            
                     self.conn_btn.config(text="Отключить")      
                     self._port = text  
+                    ver_part = f" {self._fw_ver}" if getattr(self, "_fw_ver", None) else ""
+                    self.title(f"RP2040 Beacon Panel{ver_part} — by RU0AOG © 2026")
                     # дренируем накопленные PING — после реконнекта не уйдут пачкой  
                     while not self.tx_q.empty():  
                         try: self.tx_q.get_nowait()  
                         except queue.Empty: break  
                     self.tx_q.put("STMON 1")   # телеметрия — автоматически            
                     self._stmon_on = True    
-                    self.stmon_btn.config(text="STMON*")    
                     self.tx_q.put("GREV")      # запросить текущее состояние [REVERSE] из SET.TXT  
                     self.tx_q.put("GFREQ")     # запросить сохранённую частоту [FREQ_PANEL] из SET.TXT  
                     self._set_reading = False
@@ -1027,6 +1030,7 @@ class BeaconPanel(tk.Tk):
 
                 elif kind == "disc":
                     self.status_var.set(" нет соединения")  
+                    self._fw_ver = None
                     self.title("RP2040 Beacon Panel")  
                     self.conn_btn.config(text="Подключить")    
                     self._set_lamp("#808080", "OFFLINE")    
@@ -1036,7 +1040,6 @@ class BeaconPanel(tk.Tk):
                     self._last_pong = None  # остановить heartbeat          
                     self._st_state = None        
                     self._stmon_on = False   # после реконнекта STMON в прошивке выкл    
-                    self.stmon_btn.config(text="STMON")    
                     self._rev_on = False    
                     self.rev_btn.config(text="REV")    
                     self._beacon_freq = None    
