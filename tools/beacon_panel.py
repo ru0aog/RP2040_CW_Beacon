@@ -33,23 +33,49 @@ HB_FLASH_MS   = 120             # длительность вспышки лам
 LOG_FILE      = "beacon_panel_log.jsonl"   # TODO: JSONL-лог сессии (пока не используется)    
   
 MODES = [
-    "CW", "RTTY",
+    "CW", "RTTY", "WSPR", "FT8", "PSK31", "NAVTEX", "QRSS",
     "AX25", "CONTESTIA", "DOMINOEX", "FSQ", "HELL",
     "IFKP", "JTTY", "MFSK", "OLIVIA", "THOR", "WHELL",
     "RSID",
 ]
 PARAM_HINT = {
-    "CW": "WPM", "RTTY": "бод", "RSID": "код",
+    "CW": "WPM", "RTTY": "Бод", "RSID": "Код RSID",
+    "WSPR": "Мощность", "FT8": "Режим FT", "PSK31": "Скорость",
+    "QRSS": "Режим", "AX25": "Скорость",
     "FSQ": "Скорость", "IFKP": "Скорость",
     "THOR": "Подмода", "DOMINOEX": "Подмода", "MFSK": "Подмода",
     "OLIVIA": "Тон/Полоса", "CONTESTIA": "Тон/Полоса",
-    "JTTY": "", "HELL": "", "WHELL": "",
-    "AX25": "",
+    "NAVTEX": "", "JTTY": "", "HELL": "", "WHELL": "",
 }
 CW_WPM_PRESETS = ("12", "15", "18", "20", "25", "30", "35", "40")
 
 # Подрежимы для многорежимных мод: имя -> (числовой_param_GTX, код_RSID_по_rsid_defs.cxx)
 SUBMODE_MAP = {
+    "WSPR": {
+        "0 дБм (1 мВт)": (0, 0), "3 дБм (2 мВт)": (3, 0),
+        "10 дБм (10 мВт)": (10, 0), "13 дБм (20 мВт)": (13, 0),
+        "17 дБм (50 мВт)": (17, 0), "20 дБм (100 мВт)": (20, 0),
+        "23 дБм (200 мВт)": (23, 0), "27 дБм (500 мВт)": (27, 0),
+        "30 дБм (1 Вт)": (30, 0), "37 дБм (5 Вт)": (37, 0),
+    },
+    "FT8": {
+        "FT8 (8-FSK, 15с)": (8, 0),
+        "FT4 (4-FSK, 7.5с)": (4, 0),
+        "JS8 (FreeText)": (10, 0),
+    },
+    "PSK31": {
+        "BPSK31 (31.25 бод)": (31, 3),
+        "BPSK63 (62.5 бод)": (63, 4),
+    },
+    "QRSS": {
+        "QRSS3 (OOK, 3с)": (3, 0), "QRSS6 (OOK, 6с)": (6, 0), "QRSS10 (OOK, 10с)": (10, 0),
+        "DFCW3 (FSK, 3с)": (103, 0), "DFCW6 (FSK, 6с)": (106, 0), "DFCW10 (FSK, 10с)": (110, 0),
+        "FSKCW3 (FSK, 3с)": (203, 0), "FSKCW6 (FSK, 6с)": (206, 0), "FSKCW10 (FSK, 10с)": (210, 0),
+    },
+    "AX25": {
+        "300 бод (КВ 200 Гц)": (300, 0),
+        "1200 бод (Bell202)": (1200, 0),
+    },
     "FSQ": {
         "FSQ-1.5": (15, 0), "FSQ-2": (20, 0), "FSQ-3": (30, 0),
         "FSQ-4.5": (45, 0), "FSQ-6": (60, 0),
@@ -82,12 +108,18 @@ SUBMODE_MAP = {
     },
 }
 SUBMODE_DEFAULTS = {
+    "WSPR": "20 дБм (100 мВт)",
+    "FT8": "FT8 (8-FSK, 15с)",
+    "PSK31": "BPSK31 (31.25 бод)",
+    "QRSS": "QRSS3 (OOK, 3с)",
+    "AX25": "300 бод (КВ 200 Гц)",
     "FSQ": "FSQ-4.5", "IFKP": "IFKP 1.0", "THOR": "THOR 11",
     "DOMINOEX": "EX 8", "MFSK": "MFSK-16",
     "OLIVIA": "8/250", "CONTESTIA": "8/250",
 }
 
 RSID_NAMES = {
+    "3": "BPSK31", "4": "BPSK63",
     "26": "CW", "39": "RTTY45", "40": "RTTY50", "41": "RTTY75",
     "104": "FELD_HELL", "106": "HELL_80",
     "203": "OLIVIA 4/125", "75": "OLIVIA 4/250", "69": "OLIVIA 8/250",
@@ -104,7 +136,7 @@ RSID_NAMES = {
 RSID_PRESETS = tuple(RSID_NAMES.keys())
 
 MODE_TO_RSID = {
-    "CW": 26, "RTTY": 39, "HELL": 104,
+    "PSK31": 3, "CW": 26, "RTTY": 39, "HELL": 104,
     "OLIVIA": 69, "CONTESTIA": 49, "MFSK": 57,
     "THOR": 143, "DOMINOEX": 86,
     "IFKP": 1171,
@@ -408,34 +440,34 @@ class BeaconPanel(tk.Tk):
         tx.pack(fill="x", padx=6, pady=4)  
   
         # --- Строка 0: Мода | Частота | Чекбокс RSID ---
-        ttk.Label(tx, text="Мода:").grid(row=0, column=0, sticky="w", pady=(2, 2))    
+        ttk.Label(tx, text="Мода:").grid(row=0, column=0, sticky="w", padx=(4, 2), pady=(2, 2))    
         self.mode_var = tk.StringVar(value="CW")    
         self.mode_box = ttk.Combobox(tx, textvariable=self.mode_var,    
-                                     values=MODES, width=11, state="readonly")    
+                                     values=MODES, width=17, state="readonly")    
         self.mode_box.grid(row=0, column=1, padx=(2, 10), pady=(2, 2), sticky="w")    
         self.mode_box.bind("<<ComboboxSelected>>", self._on_mode)    
     
         ttk.Label(tx, text="Частота, Гц:").grid(row=0, column=2, sticky="w", pady=(2, 2))    
         self.freq_var = tk.StringVar(value="14065000")    
-        self.freq_ent = ttk.Entry(tx, textvariable=self.freq_var, width=12)    
-        self.freq_ent.grid(row=0, column=3, padx=(2, 10), pady=(2, 2), sticky="w")    
+        self.freq_ent = ttk.Entry(tx, textvariable=self.freq_var, width=11)    
+        self.freq_ent.grid(row=0, column=3, padx=(2, 8), pady=(2, 2), sticky="w")    
         self._entry_menu(self.freq_ent)    
 
         self.use_rsid_var = tk.BooleanVar(value=False)
         self.use_rsid_chk = ttk.Checkbutton(tx, text="RSID", variable=self.use_rsid_var)
-        self.use_rsid_chk.grid(row=0, column=4, columnspan=4, padx=(2, 4), pady=(2, 2), sticky="w")
+        self.use_rsid_chk.grid(row=0, column=4, columnspan=2, padx=(2, 4), pady=(2, 2), sticky="w")
     
-        # --- Строка 1: Параметры выбранной моды (постоянная высота) ---
-        self.param_lbl = ttk.Label(tx, text="WPM:")        
-        self.param_lbl.grid(row=1, column=0, sticky="w", pady=(2, 4))        
-        self.param_var = tk.StringVar(value="20")        
-        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=11)    
-        self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")    
-        self._entry_menu(self.param_ent)      
+        # --- Строка 1: Параметры выбранной моды (постоянная сетка без сдвигов) ---
+        self.param_lbl = ttk.Label(tx, text="WPM:")
+        self.param_lbl.grid(row=1, column=0, sticky="w", padx=(4, 2), pady=(2, 4))        
+        self.param_var = tk.StringVar(value="20")
+        self.param_ent = ttk.Combobox(tx, textvariable=self.param_var, width=17)
+        self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")
+        self._entry_menu(self.param_ent)
 
         # подсказка RSID (или «Параметры: по умолчанию» для безпараметровых мод)
         self.param_tip_lbl = ttk.Label(tx, text="", foreground="gray")      
-        self.param_tip_lbl.grid(row=1, column=2, columnspan=6, sticky="w", pady=(2, 4))      
+        self.param_tip_lbl.grid(row=1, column=2, columnspan=4, sticky="w", pady=(2, 4))      
         self.param_ent.bind("<<ComboboxSelected>>", self._on_param)      
         self.param_ent.bind("<KeyRelease>", self._on_param)      
     
@@ -449,21 +481,22 @@ class BeaconPanel(tk.Tk):
                                           variable=self.rtty_inv_var)      
   
         # --- Строка 2: Текст и кнопки ---
-        ttk.Label(tx, text="Текст:").grid(row=2, column=0, sticky="w", pady=(2, 2))    
+        ttk.Label(tx, text="Текст:").grid(row=2, column=0, sticky="w", padx=(4, 2), pady=(2, 2))    
         self.text_var = tk.StringVar(value="--- TEST RU0AOG/B ---")  
         self.text_ent = ttk.Entry(tx, textvariable=self.text_var, width=20)          
-        self.text_ent.grid(row=2, column=1, columnspan=8, sticky="we", padx=4, pady=(2, 2))               
+        self.text_ent.grid(row=2, column=1, columnspan=3, sticky="we", padx=(2, 8), pady=(2, 2))               
         self._entry_menu(self.text_ent)      
       
         btn_fr = ttk.Frame(tx)    
-        btn_fr.grid(row=2, column=9, sticky="e", padx=4, pady=(2, 2))    
-        ttk.Button(btn_fr, text="Передать", command=self._send_gtx).pack(side="left", padx=(0, 4))  
-        self.stop_btn = ttk.Button(btn_fr, text="СТОП", command=self._stop_tx)  
+        btn_fr.grid(row=2, column=4, columnspan=2, sticky="e", padx=4, pady=(2, 2))    
+        ttk.Button(btn_fr, text="Передать", width=9, command=self._send_gtx).pack(side="left", padx=(0, 4))  
+        self.stop_btn = ttk.Button(btn_fr, text="СТОП", width=6, command=self._stop_tx)  
         self.stop_btn.pack(side="left")  
   
-        for c in range(0, 10):  
+        for c in range(0, 6):  
             tx.columnconfigure(c, weight=0)  
-        tx.columnconfigure(8, weight=1)  
+        tx.columnconfigure(0, minsize=78)
+        tx.columnconfigure(3, weight=1)  
 
         # инициализировать строку 1 под начальную моду (CW)
         self._on_mode()
@@ -634,16 +667,16 @@ class BeaconPanel(tk.Tk):
             self.use_rsid_var.set(False)
 
         if mode == "RTTY":          
-            self.param_lbl.grid(row=1, column=0, sticky="w", pady=(2, 4))
+            self.param_lbl.grid(row=1, column=0, sticky="w", padx=(4, 2), pady=(2, 4))
             self.param_lbl.config(text="Бод:")
             self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")
-            self.param_ent.config(state="normal",          
+            self.param_ent.config(width=17, state="normal",          
                                   values=("45.45", "50", "75", "100", "110", "150", "300"))            
             self.param_var.set("45.45")
             self.rtty_shift_var.set("170")
             self.param_tip_lbl.grid_remove()
             self.rtty_shift_lbl.grid(row=1, column=2, sticky="w", pady=(2, 4))          
-            self.rtty_shift_ent.grid(row=1, column=3, padx=(2, 10), pady=(2, 4), sticky="w")          
+            self.rtty_shift_ent.grid(row=1, column=3, padx=(2, 8), pady=(2, 4), sticky="w")          
             self.rtty_inv_chk.grid(row=1, column=4, columnspan=2, padx=(2, 0), pady=(2, 4), sticky="w")          
             self._on_param()
       
@@ -651,32 +684,32 @@ class BeaconPanel(tk.Tk):
             self.rtty_shift_lbl.grid_remove()
             self.rtty_shift_ent.grid_remove()
             self.rtty_inv_chk.grid_remove()
-            self.param_lbl.grid(row=1, column=0, sticky="w", pady=(2, 4))
+            self.param_lbl.grid(row=1, column=0, sticky="w", padx=(4, 2), pady=(2, 4))
             self.param_lbl.config(text=hint + ":")
             self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")
             opts = tuple(SUBMODE_MAP[mode].keys())
-            self.param_ent.config(state="readonly", values=opts)
+            self.param_ent.config(width=17, state="readonly", values=opts)
             self.param_var.set(SUBMODE_DEFAULTS[mode])
-            self.param_tip_lbl.config(text="выбор подрежима (скорость / полоса)")
-            self.param_tip_lbl.grid(row=1, column=2, columnspan=6, sticky="w", pady=(2, 4))
+            self.param_tip_lbl.config(text="выбор подрежима")
+            self.param_tip_lbl.grid(row=1, column=2, columnspan=4, sticky="w", pady=(2, 4))
             self._on_param()
         elif hint:                
             self.rtty_shift_lbl.grid_remove()  
             self.rtty_shift_ent.grid_remove()            
             self.rtty_inv_chk.grid_remove()            
-            self.param_lbl.grid(row=1, column=0, sticky="w", pady=(2, 4))
+            self.param_lbl.grid(row=1, column=0, sticky="w", padx=(4, 2), pady=(2, 4))
             self.param_lbl.config(text=hint + ":")
             self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")
-            self.param_ent.config(state="normal", values=(
+            self.param_ent.config(width=17, state="normal", values=(
                 CW_WPM_PRESETS if mode == "CW" else
                 RSID_PRESETS if mode == "RSID" else ()))
             self.param_var.set({"CW": "20", "RSID": "143"}.get(mode, ""))
             if mode == "RSID":    
-                self.param_tip_lbl.grid(row=1, column=2, columnspan=6, sticky="w", pady=(2, 4))    
+                self.param_tip_lbl.grid(row=1, column=2, columnspan=4, sticky="w", pady=(2, 4))    
                 self._on_param()    
             else:    
-                self.param_tip_lbl.config(text="скорость передачи (5..40 WPM)")
-                self.param_tip_lbl.grid(row=1, column=2, columnspan=6, sticky="w", pady=(2, 4))
+                self.param_tip_lbl.config(text="скорость (5..40 WPM)")
+                self.param_tip_lbl.grid(row=1, column=2, columnspan=4, sticky="w", pady=(2, 4))
         else:
             # безпараметровая мода: оставляем строку 1 видимой с подписью-заглушкой
             self.rtty_shift_lbl.grid_remove()  
@@ -685,8 +718,7 @@ class BeaconPanel(tk.Tk):
             self.param_lbl.grid_remove()
             self.param_ent.grid_remove()
             self.param_tip_lbl.config(text="Параметры: по умолчанию")
-            self.param_tip_lbl.grid(row=1, column=0, columnspan=8, sticky="w", pady=(2, 4))
-
+            self.param_tip_lbl.grid(row=1, column=0, columnspan=6, sticky="w", padx=(4, 2), pady=(2, 4))
 
     def _toggle_stmon(self):      
         self._stmon_on = not self._stmon_on      
@@ -1179,7 +1211,8 @@ class ScheduleEditor(tk.Toplevel):
     """Интерактивный редактор расписания TX.TXT (цепочки NEXT + свой текст |)."""
 
     SCHED_MODES = [
-        "CW", "RTTY", "JTTY", "HELL", "WHELL", "AX25",
+        "CW", "RTTY", "WSPR", "FT8", "PSK31", "NAVTEX", "QRSS",
+        "JTTY", "HELL", "WHELL", "AX25",
         "OLIVIA", "CONTESTIA", "MFSK", "THOR", "DOMINOEX", "FSQ", "IFKP", "OFF",
     ]
     MACROS = [
@@ -1550,7 +1583,19 @@ class ScheduleEditor(tk.Toplevel):
                     continue
                 m_raw = parts[0].upper()
                 active = (m_raw != "OFF")
-                mode = "CW" if not active else ("MFSK" if m_raw == "MFSK16" else m_raw)
+                alias_map = {
+                    "MFSK16": ("MFSK", None),
+                    "FT4": ("FT8", "4"),
+                    "JS8": ("FT8", "10"),
+                    "DFCW": ("QRSS", "103"),
+                    "FSKCW": ("QRSS", "203"),
+                }
+                if not active:
+                    mode, forced_p = "CW", None
+                elif m_raw in alias_map:
+                    mode, forced_p = alias_map[m_raw]
+                else:
+                    mode, forced_p = m_raw, None
                 is_nxt = parts[1].upper() in ("NEXT", "CHAIN")
                 self.tasks.append({
                     "active": active,
@@ -1561,7 +1606,7 @@ class ScheduleEditor(tk.Toplevel):
                     "end": parts[3] or "23:59",
                     "interval": parts[4] or ("S5" if is_nxt else "S60"),
                     "freq": parts[5] or "14065000",
-                    "param": parts[6] if len(parts) > 6 else "0",
+                    "param": (parts[6] if len(parts) > 6 and parts[6] else (forced_p or "0")),
                     "baud": parts[7] if len(parts) > 7 else "45.45",
                     "shift": parts[8] if len(parts) > 8 else "170",
                     "msg": custom_msg,
@@ -1584,8 +1629,8 @@ class ScheduleEditor(tk.Toplevel):
             ]
             if t["mode"] == "RTTY":
                 row.extend([t["param"] or "0", t["baud"] or "45.45", t["shift"] or "170"])
-            elif t["param"] and t["param"] != "0":
-                row.append(t["param"])
+            elif t["mode"] == "WSPR" or (t["param"] and t["param"] != "0"):
+                row.append(t["param"] or "20")
             line = f"[TASK_{i:02d}]=" + ",".join(row)
             if t.get("msg"):
                 line += " | " + t["msg"]
