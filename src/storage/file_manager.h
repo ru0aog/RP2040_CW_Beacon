@@ -48,9 +48,10 @@ enum FmFileId : uint8_t {
   FM_README,    // README.TXT— инструкция (read-only)    
   FM_SHEM,      // SHEM.GIF  — схема подключения (read-only, ≤128 КБ)    
   FM_DEVICES,   // DEVICES.TBL — таблица устройств    
-  FM_LOG,       // LOG.TXT   — климат-лог, окно до 1.5 МБ (данные во Flash)        
+  FM_LOG,       // LOG.TXT   — климат-лог, окно до 1.5 МБ (данные во Flash)
+  FM_PIC,       // PIC.BMP   — картинка SSTV 320x256 24-bit BMP (248 КБ Flash)
   FM_COUNT      
-};      
+};
   
 // Битовая маска затронутых ПК регионов (pc_written_regions)  
 #define FM_REGION_FAT      0x40            // бут/FAT/каталог (бит вне диапазона файлов)  

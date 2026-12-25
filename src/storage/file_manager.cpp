@@ -21,6 +21,7 @@
 #include "../beacon_state.h"  
 #include "config_parser.h"
 #include "shem_gif.h"          // shem_gif[] / shem_gif_len  
+#include "../ui/gui_cmd.h"     // g_txt_work_buf (общий 4 КБ буфер)
 #include <Adafruit_TinyUSB.h>  
   
 static void fm_dir_set_size(FmFileId id, uint32_t size);    
@@ -29,7 +30,7 @@ static void fm_load_files();
 // ----------------------------------------------------------------------------  
 // Геометрия FAT16  
 // ----------------------------------------------------------------------------  
-#define FM_DIR_SECTORS    1u                             // 16 записей: 6 файлов + запас    
+#define FM_DIR_SECTORS    1u                             // 16 записей: 7 файлов + запас    
 #define FM_DIR_LBA        (1u + FM_FAT_SECTORS)          // 81      
 #define FM_DATA_START     (FM_DIR_LBA + FM_DIR_SECTORS)  // 82
   
@@ -40,23 +41,25 @@ static void fm_load_files();
 #define FM_GIF_CLUSTERS     256u   // 128 КБ — реальная схема ~103 КБ  
 #define FM_DEVICES_CLUSTERS 4u     // 2 КБ  
 #define FM_LOG_CLUSTERS     3072u  // 1.5 МБ — вся таблица при полном кольце  
-                                   // (16384 записей x ~78 Б + шапка ~1.3 МБ)  
+#define FM_PIC_CLUSTERS     496u   // 248 КБ (62 сектора Flash под PIC.BMP 320x256x24)
   
 #define FM_SET_LBA     FM_DATA_START                                   // 82  
-#define FM_TX_LBA      (FM_SET_LBA + FM_SET_CLUSTERS)                  // 98  
-#define FM_README_LBA  (FM_TX_LBA + FM_TX_CLUSTERS)                    // 114  
-#define FM_GIF_LBA     (FM_README_LBA + FM_README_CLUSTERS)            // 162  
-#define FM_DEVICES_LBA (FM_GIF_LBA + FM_GIF_CLUSTERS)                  // 418  
-#define FM_LOG_LBA     (FM_DEVICES_LBA + FM_DEVICES_CLUSTERS)          // 422      
-#define FM_FREE_LBA    (FM_LOG_LBA + FM_LOG_CLUSTERS)                  // 3494
+#define FM_TX_LBA      (FM_SET_LBA + FM_SET_CLUSTERS)                  // 90  
+#define FM_README_LBA  (FM_TX_LBA + FM_TX_CLUSTERS)                    // 98  
+#define FM_GIF_LBA     (FM_README_LBA + FM_README_CLUSTERS)            // 146  
+#define FM_DEVICES_LBA (FM_GIF_LBA + FM_GIF_CLUSTERS)                  // 402  
+#define FM_LOG_LBA     (FM_DEVICES_LBA + FM_DEVICES_CLUSTERS)          // 406      
+#define FM_PIC_LBA     (FM_LOG_LBA + FM_LOG_CLUSTERS)                  // 3478
+#define FM_FREE_LBA    (FM_PIC_LBA + FM_PIC_CLUSTERS)                  // 3974
   
 // Первые кластеры (нумерация с 2):  
 #define CL_SET     2u  
-#define CL_TX      (CL_SET + FM_SET_CLUSTERS)              // 18  
-#define CL_README  (CL_TX + FM_TX_CLUSTERS)                // 34  
-#define CL_GIF     (CL_README + FM_README_CLUSTERS)        // 82  
-#define CL_DEVICES (CL_GIF + FM_GIF_CLUSTERS)              // 338  
-#define CL_LOG     (CL_DEVICES + FM_DEVICES_CLUSTERS)      // 342
+#define CL_TX      (CL_SET + FM_SET_CLUSTERS)              // 10  
+#define CL_README  (CL_TX + FM_TX_CLUSTERS)                // 18  
+#define CL_GIF     (CL_README + FM_README_CLUSTERS)        // 66  
+#define CL_DEVICES (CL_GIF + FM_GIF_CLUSTERS)              // 322  
+#define CL_LOG     (CL_DEVICES + FM_DEVICES_CLUSTERS)      // 326
+#define CL_PIC     (CL_LOG + FM_LOG_CLUSTERS)              // 3398
   
 // ----------------------------------------------------------------------------  
 // Таблица файлов  
@@ -69,7 +72,14 @@ static const FmFile s_files[FM_COUNT] = {
   { "SHEM    GIF", CL_GIF,     FM_GIF_CLUSTERS,     FM_GIF_LBA,     FM_GIF_CLUSTERS*512u,     true  },  
   { "DEVICES TBL", CL_DEVICES, FM_DEVICES_CLUSTERS, FM_DEVICES_LBA, FM_DEVICES_CLUSTERS*512u, false },  
   { "LOG     TXT", CL_LOG,     FM_LOG_CLUSTERS,     FM_LOG_LBA,     FM_LOG_CLUSTERS*512u,     true  },  
+  { "PIC     BMP", CL_PIC,     FM_PIC_CLUSTERS,     FM_PIC_LBA,     FM_PIC_CLUSTERS*512u,     false },
 };  
+
+// Состояние потоковой записи PIC.BMP по USB MSC (буфер 4 КБ = g_txt_work_buf)
+static int8_t   s_pic_cur_sec   = -1;     // текущий 4КБ сектор Flash в g_txt_work_buf
+static uint8_t  s_pic_sub_mask  = 0;      // битовая маска принятых 512Б подсекторов (0..7)
+static uint32_t s_pic_pool_lba  = 0;      // если Windows перезаписала PIC.BMP в пул — базовый LBA
+static uint32_t s_pic_last_ms   = 0;      // время последнего принятого сектора PIC.BMP
   
 // RAM: boot + dir + SET + TX + DEVICES (~19 КБ). FAT/README/SHEM/LOG — синтез.  
 static uint8_t  s_boot[FM_SECTOR_SIZE];  
@@ -189,7 +199,62 @@ static uint8_t* file_data_ptr(FmFileId id) {
     default:         return nullptr;      // README/SHEM — rodata  
   }  
 }  
-  
+
+// Генерация 512-байтного куска дефолтного 24-битного BMP 320x256 (EBU Color Bars)
+static void fm_pic_synth_default(uint32_t off, uint8_t* dst, uint32_t len) {
+  static const uint8_t kHdr[54] = {
+    'B','M', 0x36,0xC0,0x03,0x00, 0,0,0,0, 54,0,0,0,
+    40,0,0,0, 0x40,0x01,0,0, 0x00,0x01,0,0, 1,0, 24,0,
+    0,0,0,0, 0x00,0xC0,0x03,0x00, 0x13,0x0B,0,0, 0x13,0x0B,0,0, 0,0,0,0, 0,0,0,0
+  };
+  // 8 вертикальных цветных полос BGR: Белый, Жёлтый, Голубой, Зелёный, Пурпурный, Красный, Синий, Чёрный
+  static const uint8_t kBars[8][3] = {
+    {235,235,235}, {0,235,235}, {235,235,0}, {0,235,0},
+    {235,0,235},   {0,0,235},   {235,0,0},   {16,16,16}
+  };
+  for (uint32_t i = 0; i < len; i++) {
+    uint32_t p = off + i;
+    if (p < 54u) {
+      dst[i] = kHdr[p];
+    } else if (p < FS_PIC_BMP_SIZE) {
+      uint32_t pix_off = p - 54u;
+      uint32_t x = (pix_off % 960u) / 3u;
+      uint32_t ch = pix_off % 3u;
+      uint8_t bar = (uint8_t)((x * 8u) / 320u);
+      dst[i] = kBars[bar & 7u][ch];
+    } else {
+      dst[i] = 0;
+    }
+  }
+}
+
+static void fm_pic_flush_sector(void) {
+  if (s_pic_cur_sec >= 0 && s_pic_sub_mask != 0) {
+    flash_pic_write_sector((uint8_t)s_pic_cur_sec, (const uint8_t*)g_txt_work_buf);
+    s_pic_cur_sec  = -1;
+    s_pic_sub_mask = 0;
+  }
+}
+
+static void fm_pic_stage_512(uint32_t file_off, const uint8_t* sec512) {
+  if (file_off >= FS_PIC_FLASH_LEN) return;
+  uint8_t sec4k = (uint8_t)(file_off / FS_SECTOR_SIZE);
+  uint8_t sub   = (uint8_t)((file_off % FS_SECTOR_SIZE) / FM_SECTOR_SIZE);
+  if (s_pic_cur_sec != (int8_t)sec4k) {
+    fm_pic_flush_sector();
+    // Подгружаем текущее содержимое сектора из Flash, чтобы не затереть соседние подсектора
+    memcpy(g_txt_work_buf, flash_pic_xip_ptr() + (uint32_t)sec4k * FS_SECTOR_SIZE, FS_SECTOR_SIZE);
+    s_pic_cur_sec  = (int8_t)sec4k;
+    s_pic_sub_mask = 0;
+  }
+  memcpy((uint8_t*)g_txt_work_buf + (uint32_t)sub * FM_SECTOR_SIZE, sec512, FM_SECTOR_SIZE);
+  s_pic_sub_mask |= (uint8_t)(1u << sub);
+  s_pic_last_ms   = millis();
+  if (s_pic_sub_mask == 0xFFu) {
+    fm_pic_flush_sector();
+  }
+}
+
 // Загрузка файлов: сначала flash (FOBJ_*), при отсутствии валидного слота —  
 // дефолты. Без этого конфиг писался во flash, но никогда не читался обратно:  
 // после ребута SET/TX/DEVICES всегда были дефолтными (BUG-002).  
@@ -218,6 +283,7 @@ static void fm_load_files() {
   fm_default_readme_txt(nullptr, &len);    
   fm_dir_set_size(FM_README, len);    
   fm_dir_set_size(FM_SHEM, shem_gif_len);      
+  fm_dir_set_size(FM_PIC, FS_PIC_BMP_SIZE);
   
   // LOG: размер = длина синтезируемого CSV из кольцевого лога.    
   // log_ring_init() должен быть вызван до fm_init() (в setup()).    
@@ -266,6 +332,14 @@ static int32_t msc_read_cb(uint32_t lba, void* buffer, uint32_t bufsize) {
         memcpy(buf, shem_gif + off, n);  
         memset(buf + n, 0, FM_SECTOR_SIZE - n);  
       } else memset(buf, 0, FM_SECTOR_SIZE);  
+    } else if (f == FM_PIC) {
+      if (off < FS_PIC_BMP_SIZE) {
+        uint32_t n = FS_PIC_BMP_SIZE - off;
+        if (n > FM_SECTOR_SIZE) n = FM_SECTOR_SIZE;
+        if (flash_pic_is_valid()) memcpy(buf, flash_pic_xip_ptr() + off, n);
+        else fm_pic_synth_default(off, buf, n);
+        memset(buf + n, 0, FM_SECTOR_SIZE - n);
+      } else memset(buf, 0, FM_SECTOR_SIZE);
     } else {  
       memcpy(buf, file_data_ptr((FmFileId)f) + off, FM_SECTOR_SIZE);  
     }  
@@ -325,6 +399,12 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
             rt.last_tx_stop_reason = TX_STOP_CONFIG;  
       if (rt.state == ST_TX_ACTIVE) beacon_set_state(ST_TX_STOP);
           }  
+        } else if (known == FM_PIC) {
+          uint32_t psize = FS_PIC_BMP_SIZE;
+          memcpy(e + 28, &psize, 4);
+          if (hcl >= 2u && hcl != CL_PIC) {
+            s_pic_pool_lba = FM_DATA_START + ((uint32_t)hcl - 2u);
+          }
         } else {      
           memcpy(e + 28, saved[known] + 2, 4);        // размер — наш (LOG/README/…)      
         }      
@@ -339,18 +419,22 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
         l[0] = 0xE5;    
       }    
     }      
-    // Хвост сектора 0 (записи 6..15): хост мог занулить → вернуть 0xE5,    
-    // иначе 0x00 = конец каталога и RPT_* в секторах 1..4 невидимы    
+    // Хвост сектора 0 (записи 7..15): хост мог занулить → вернуть 0xE5,    
+    // иначе 0x00 = конец каталога    
     for (uint8_t i = FM_COUNT; i < 16; i++)    
       if (s_dir[i * 32] == 0x00) s_dir[i * 32] = 0xE5;    
     return FM_SECTOR_SIZE;      
   }      
   
-  // Данные: пишем только SET/TX/DEVICES; read-only и пул — проглотить с OK  
+  // Данные: пишем SET/TX/DEVICES/PIC; read-only — проглотить с OK  
   for (uint8_t f = 0; f < FM_COUNT; f++) {  
     if (lba < s_files[f].lba || lba >= s_files[f].lba + s_files[f].clusters)  
       continue;  
     if (s_files[f].read_only) return FM_SECTOR_SIZE;  
+    if (f == FM_PIC) {
+      fm_pic_stage_512((lba - s_files[FM_PIC].lba) * FM_SECTOR_SIZE, buffer);
+      return FM_SECTOR_SIZE;
+    }
     uint8_t* d = file_data_ptr((FmFileId)f);  
     memcpy(d + (lba - s_files[f].lba) * FM_SECTOR_SIZE, buffer, FM_SECTOR_SIZE);  
     last_msc_write_time = millis();    
@@ -363,9 +447,12 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
     if (f == FM_DEVICES) flash_store_request(FREQ_DEVICES);    
     return FM_SECTOR_SIZE;    
   }  
-  // Свободный пул: atomic-save редакторы пишут temp-файл сюда.  
-  // Копим в shadow — при dir-записи с чужим кластером перенесём в файл.  
+  // Свободный пул: перезапись PIC.BMP в пул (при замене через Проводник) или atomic-save SET/TX
   if (lba >= FM_FREE_LBA) {  
+    if (s_pic_pool_lba != 0 && lba >= s_pic_pool_lba && lba < s_pic_pool_lba + FM_PIC_CLUSTERS) {
+      fm_pic_stage_512((lba - s_pic_pool_lba) * FM_SECTOR_SIZE, buffer);
+      return FM_SECTOR_SIZE;
+    }
     uint32_t off = (lba - FM_FREE_LBA) * FM_SECTOR_SIZE;  
     if (off < sizeof(s_shadow)) {  
       memcpy(s_shadow + off, buffer, FM_SECTOR_SIZE);  
@@ -463,6 +550,11 @@ void fm_update() {
 
   // Команда REENUM: полный detach/attach — сбрасывает кэш Windows,      
   // COM-порт падает на ~1 с. Та же защита от записи хоста.      
+  if (s_pic_cur_sec >= 0 && (uint32_t)(millis() - s_pic_last_ms) > 800) {
+    fm_pic_flush_sector();
+    s_pic_pool_lba = 0;
+  }
+
   if (s_reenum_pending && !pc_file_written &&        
       (uint32_t)(millis() - last_msc_write_time) > 2000) {        
     s_reenum_pending = false;        

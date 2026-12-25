@@ -71,7 +71,10 @@ bool flash_store_pending();
 // Внутри: FLASH-SAFE EXECUTE — erase/program из SRAM.  
 // Возвращает true при успехе всех операций.  
 bool flash_store_commit();  
-  
+
+// FS_LOG_MAGIC удалён: кольцевой лог не использует заголовок окна —    
+// валидность каждой записи определяется её собственным CRC32.
+
 // Чтение последних валидных данных объекта в buf.  
 // Возвращает длину или 0, если валидных слотов нет.  
 uint32_t flash_store_read(FlashObjType t, uint8_t* buf, uint32_t buf_size);  
@@ -99,12 +102,22 @@ void flash_store_update_passport(const HwPassport* p); // ставит FREQ_PASS
 // Свободная область после прошивки: от ~1 МБ до окна лога.    
 // Раньше — окно отчётов RPT_* (удалено). Граница нужна cmd_fmap    
 // для оценки «свободно перед логом»; при росте firmware сдвинуть вверх.    
-#define FS_FREE_FLASH_OFF  0x100000u                          // 1 МБ — с запасом под рост firmware    
-#define FS_FREE_FLASH_LEN  (FS_LOG_FLASH_OFF - FS_FREE_FLASH_OFF) 
-  
 // Окно лога: без изменений  
 #define FS_LOG_FLASH_LEN   (512u * 1024u)  
 #define FS_LOG_FLASH_OFF   (PICO_FLASH_SIZE_BYTES - FS_STORE_BYTES - FS_LOG_FLASH_LEN)  
 
-// FS_LOG_MAGIC удалён: кольцевой лог не использует заголовок окна —    
-// валидность каждой записи определяется её собственным CRC32.    
+// Окно картинки SSTV (PIC.BMP 320x256x24 = 245814 Б -> 62 сектора = 248 КБ)
+#define FS_PIC_SECTORS     62u
+#define FS_PIC_FLASH_LEN   (FS_PIC_SECTORS * FS_SECTOR_SIZE)  // 253952 Б (248 КБ)
+#define FS_PIC_FLASH_OFF   (FS_LOG_FLASH_OFF - FS_PIC_FLASH_LEN)
+#define FS_PIC_BMP_SIZE    245814u                            // 54 + 320*256*3
+
+// Свободная область после прошивки до окна картинки PIC.BMP
+#define FS_FREE_FLASH_OFF  0x100000u
+#define FS_FREE_FLASH_LEN  (FS_PIC_FLASH_OFF - FS_FREE_FLASH_OFF)
+
+// Работа с окном картинки PIC.BMP во Flash (XIP + flash-safe запись по 4 КБ)
+const uint8_t* flash_pic_xip_ptr(void);
+bool           flash_pic_is_valid(void);
+bool           flash_pic_write_sector(uint8_t sec_idx, const uint8_t* data4k);
+

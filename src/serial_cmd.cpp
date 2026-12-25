@@ -174,17 +174,17 @@ static void cmd_status() {
   gps_print_stats();
   Serial.println(F("============================================================================\r\n"));
 }
-  
-static void cmd_fmtable() {  
-  static const char* names[FM_COUNT] =  
-    {"SET.TXT","TX.TXT","README.TXT","SHEM.GIF","DEVICES.TBL","LOG.TXT"};    
-  for (uint8_t i = 0; i < FM_COUNT; i++) {  
-    Serial.printf("%-12s size=%lu max=%lu\r\n", names[i],  
-      (unsigned long)fm_file_size((FmFileId)i),  
-      (unsigned long)fm_file_max_size((FmFileId)i));  
-  }  
-}  
-  
+
+static void cmd_fmtable() {
+static const char* names[FM_COUNT] =
+  {"SET.TXT","TX.TXT","README.TXT","SHEM.GIF","DEVICES.TBL","LOG.TXT","PIC.BMP"};
+  for (uint8_t i = 0; i < FM_COUNT; i++) {
+    Serial.printf("%-12s size=%lu max=%lu\r\n", names[i],
+      (unsigned long)fm_file_size((FmFileId)i),
+      (unsigned long)fm_file_max_size((FmFileId)i));
+  }
+}
+
 // Диагностика MSC: почему хост не видит диск  
 static void cmd_fmtest() {  
   Serial.println(F("--- FMTEST ---"));  

@@ -239,3 +239,36 @@ void flash_store_update_passport(const HwPassport* p) {
   memcpy(&s_passport, p, sizeof(s_passport));  
   flash_store_request(FREQ_PASSPORT);  
 }
+
+// ----------------------------------------------------------------------------
+// Окно картинки SSTV (PIC.BMP 320x256 24-bit) во Flash
+// ----------------------------------------------------------------------------
+const uint8_t* flash_pic_xip_ptr(void) {
+  return (const uint8_t*)(XIP_BASE + FS_PIC_FLASH_OFF);
+}
+
+bool flash_pic_is_valid(void) {
+  const uint8_t* p = flash_pic_xip_ptr();
+  if (p[0] != 'B' || p[1] != 'M') return false;
+  uint32_t fsz = 0, off = 0, w = 0, h = 0;
+  uint16_t bpp = 0;
+  memcpy(&fsz, p + 2, 4);
+  memcpy(&off, p + 10, 4);
+  memcpy(&w,   p + 18, 4);
+  memcpy(&h,   p + 22, 4);
+  memcpy(&bpp, p + 28, 2);
+  return (w == 320u && (h == 256u || h == (uint32_t)-256) && bpp == 24u &&
+          off >= 54u && off <= 256u && fsz >= off + 320u * 256u * 3u);
+}
+
+bool flash_pic_write_sector(uint8_t sec_idx, const uint8_t* data4k) {
+  if (sec_idx >= FS_PIC_SECTORS || !data4k) return false;
+  uint32_t offs = FS_PIC_FLASH_OFF + (uint32_t)sec_idx * FS_SECTOR_SIZE;
+  if (!flash_commit_sector(offs, data4k)) {
+    diag_event(EV_FLASH_ERROR, 0xFD);
+    diag_count_flash_error();
+    return false;
+  }
+  return true;
+}
+
