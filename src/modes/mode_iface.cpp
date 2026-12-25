@@ -29,6 +29,7 @@ const Mode* mode_by_id(uint8_t id) {
     case MODE_QRSS:     return mode_qrss();
     case MODE_FT8:      return mode_ft8();
     case MODE_PSK31:    return mode_psk31();
+    case MODE_SSTV:     return mode_sstv();
     default:        return nullptr;
   }    
 }

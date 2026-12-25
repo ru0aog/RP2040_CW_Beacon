@@ -268,6 +268,7 @@ static const char* sched_mode_name(uint8_t m) {
     case MODE_QRSS:      return "QRSS";
     case MODE_FT8:       return "FT8";
     case MODE_PSK31:     return "PSK";
+    case MODE_SSTV:      return "SSTV";
     default:             return "?";    
   }    
 }    

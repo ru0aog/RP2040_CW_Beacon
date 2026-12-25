@@ -32,6 +32,7 @@ enum ModeId : uint8_t {
   MODE_QRSS,        // QRSS / DFCW / FSKCW (modes/qrss.cpp)
   MODE_FT8,         // FT8 / FT4 / JS8 (modes/ft8.cpp)
   MODE_PSK31,       // BPSK31 / BPSK63 (modes/psk31.cpp)
+  MODE_SSTV,        // SSTV Robot 36/72, Martin M1/M2, Scottie S1/S2 (modes/sstv.cpp)
   MODE_COUNT
 };
   
@@ -95,6 +96,7 @@ const Mode* mode_wspr(void);     // WSPR-2 (modes/wspr.cpp)
 const Mode* mode_qrss(void);     // QRSS / DFCW / FSKCW (modes/qrss.cpp)
 const Mode* mode_ft8(void);      // FT8 / FT4 / JS8 (modes/ft8.cpp)
 const Mode* mode_psk31(void);    // BPSK31 / BPSK63 (modes/psk31.cpp)
+const Mode* mode_sstv(void);     // SSTV (modes/sstv.cpp)
   
 // Доступ к мода по id (для scheduler: task->mode)  
 const Mode* mode_by_id(uint8_t id);  

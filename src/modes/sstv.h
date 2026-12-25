@@ -1,0 +1,19 @@
+#pragma once
+// ============================================================================
+// src/modes/sstv.h — мода SSTV (Robot 36/72, Martin M1/M2, Scottie S1/S2)
+// Работает на Core 0 из PIC.BMP во Flash (0 байт RAM) с наложением телеметрии.
+// Параметр submode:
+//   36 (или 0) -> Robot 36 (VIS 8, 320x240)
+//   72         -> Robot 72 (VIS 12, 320x240)
+//   1          -> Martin M1 (VIS 44, 320x256)
+//   2          -> Martin M2 (VIS 40, 320x256)
+//   11         -> Scottie S1 (VIS 60, 320x256)
+//   12         -> Scottie S2 (VIS 56, 320x256)
+// ============================================================================
+
+#include "mode_iface.h"
+
+const Mode* mode_sstv(void);
+void sstv_set_submode(uint32_t submode);
+bool sstv_load_message(const char* msg);
+

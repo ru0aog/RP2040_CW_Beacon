@@ -42,6 +42,7 @@
 #include "src/modes/qrss.h"        // qrss_load_message
 #include "src/modes/ft8.h"         // ft8_load_message
 #include "src/modes/psk31.h"       // psk31_load_message
+#include "src/modes/sstv.h"        // sstv_load_message
 #include "src/storage/flash_store.h"  
 #include "src/storage/file_manager.h"  
 #include "src/storage/config_parser.h"
@@ -261,6 +262,7 @@ static void st_tx_prepare() {
     else if (mode_id == MODE_QRSS)      qrss_set_submode(sub);
     else if (mode_id == MODE_FT8)       ft8_set_submode(sub);
     else if (mode_id == MODE_PSK31)     psk31_set_submode(sub);
+    else if (mode_id == MODE_SSTV)      sstv_set_submode(sub);
   }
 
   // Сетка тонов: база = freq_hz + смещение мода        
@@ -387,6 +389,7 @@ static void st_tx_prepare() {
       case MODE_QRSS:      load_ok = qrss_load_message(msg); break;
       case MODE_FT8:       load_ok = ft8_load_message(msg, !manual); break;
       case MODE_PSK31:     load_ok = psk31_load_message(msg); break;
+      case MODE_SSTV:      load_ok = sstv_load_message(msg); break;
       case MODE_JTTY:  
       default:             load_ok = jtty_load_message(msg); break;  
 
@@ -688,16 +691,20 @@ void loop() {
   gui_status_poll();            // репортер [ST] — Core 0, рядом с serial_cmd  
   vfo_poll();
   keyer_poll();   // опрос педалей 1 мс; внутри — конфликт с расписанием и сторож
-  enc_ui_poll();  // опрос энкодера, жестов кнопки и таймера автосохранения 10 с
-  disp_poll();    // мгновенное обновление экрана (400 кГц I2C, 1 страница ~3.5 мс)
-  // Во время работы на ключе пропускаем тяжёлые опросы датчиков/GPS/RTC,
-  // чтобы отклик на замыкание ключа был < 1 мс
-  if (!keyer_paddle() && !keyer_tx()) {
+  bool fast_tx = (rt.state == ST_TX_ACTIVE && s_mode == mode_sstv());
+  if (!fast_tx) {
+    enc_ui_poll();  // опрос энкодера, жестов кнопки и таймера автосохранения 10 с
+    disp_poll();    // мгновенное обновление экрана (400 кГц I2C, 1 страница ~3.5 мс)
+  }
+  // Во время работы на ключе или SSTV пропускаем тяжёлые опросы датчиков/GPS/RTC,
+  // чтобы отклик был < 100 мкс
+  if (!fast_tx && !keyer_paddle() && !keyer_tx()) {
     rtc_poll();
     sensors_poll(); // фоновый неблокирующий опрос DS18B20 (1-Wire)
     gps_poll();     // разбор NMEA и контроль питания GPS
     led_poll();
   }
+
   
   switch (rt.state) {    
     case ST_IDLE:           if (!rt.is_transmitting) st_idle();  break;  // ключ держит тракт — idle-активность глушим  

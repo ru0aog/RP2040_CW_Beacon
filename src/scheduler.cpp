@@ -335,8 +335,8 @@ void scheduler_print() {
                      (t->mode == MODE_WSPR)      ? "WSPR" :
                      (t->mode == MODE_QRSS)      ? "QRSS" :
                      (t->mode == MODE_FT8)       ? "FT8"  :
-                     (t->mode == MODE_PSK31)     ? "PSK"  : "?";
-
+                     (t->mode == MODE_PSK31)     ? "PSK"  :
+                     (t->mode == MODE_SSTV)      ? "SSTV" : "?";
     if (t->is_next)
       Serial.printf("[TASK_%02d] mode=%-4s trigger=NEXT delay=S%lus freq=%lu Hz param=%u custom_msg=%uB\n",
                     i, mn, (unsigned long)t->interval_sec, (unsigned long)t->freq_hz,

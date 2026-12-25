@@ -406,6 +406,7 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     else if (f[0].equalsIgnoreCase("FT4"))    { it->mode = MODE_FT8;  it->param = 4; }
     else if (f[0].equalsIgnoreCase("JS8"))    { it->mode = MODE_FT8;  it->param = 10; }
     else if (f[0].equalsIgnoreCase("PSK31"))    it->mode = MODE_PSK31;
+    else if (f[0].equalsIgnoreCase("SSTV"))     it->mode = MODE_SSTV;
     else continue;
       
     it->active = true;   // только после успешного разбора моды

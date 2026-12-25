@@ -27,6 +27,7 @@
 #include "../modes/ft8.h"
 #include "../modes/psk31.h"
 #include "../modes/wspr.h"
+#include "../modes/sstv.h"
 #include "../storage/config_parser.h"  // hw_cfg.ax25_invert
 #include "../led.h"                // led_tx — TX-индикатор на [PIN_LED]
 
@@ -92,7 +93,7 @@ const char* tx_seq_mode_name(void) {
   static const char* kNames[MODE_COUNT] = {    
     "JTTY", "RTTY", "RSID", "CW", "SEQ", "HELL", "WHELL", "AX25",
     "OLIVIA", "CONTESTIA", "MFSK", "THOR", "NAVTEX",
-    "DOMINOEX", "FSQ", "IFKP", "WSPR", "QRSS", "FT8", "PSK31"
+    "DOMINOEX", "FSQ", "IFKP", "WSPR", "QRSS", "FT8", "PSK31", "SSTV"
   };
   return (s_text_mode < MODE_COUNT) ? kNames[s_text_mode] : "?";    
 }
@@ -104,7 +105,7 @@ void tx_seq_status_lines(bool active_tx, char* line0, size_t len0, char* line1, 
   static const char* kMode4[MODE_COUNT] = {
     "JTTY", "RTTY", "RSID", "CW  ", "SEQ ", "HELL", "WHEL", "AX25",
     "OLIV", "CONT", "MFSK", "THOR", "NVTX", "DOMN", "FSQ ", "IFKP",
-    "WSPR", "QRSS", "FT8 ", "PSK "
+    "WSPR", "QRSS", "FT8 ", "PSK ", "SSTV"
   };
 
   const char* m4 = (s_text_mode < MODE_COUNT) ? kMode4[s_text_mode] : "----";
@@ -220,6 +221,9 @@ void tx_seq_status_lines(bool active_tx, char* line0, size_t len0, char* line1, 
       break;
     case MODE_PSK31:
       snprintf(line1, len1, "BPSK%lu Varicode", (unsigned long)(s_submode == 63UL ? 63UL : 31UL));
+      break;
+    case MODE_SSTV:
+      snprintf(line1, len1, "SSTV mode #%lu", (unsigned long)(s_submode ? s_submode : 36UL));
       break;
     default:
       snprintf(line1, len1, "Ready");
@@ -452,6 +456,7 @@ static bool seg_begin(uint8_t i) {
         case MODE_QRSS:     qrss_set_submode(s_submode); ok = qrss_load_message(buf); break;
         case MODE_FT8:      ft8_set_submode(s_submode);  ok = ft8_load_message(buf, false); break;
         case MODE_PSK31:    psk31_set_submode(s_submode);ok = psk31_load_message(buf); break;
+        case MODE_SSTV:     sstv_set_submode(s_submode); ok = sstv_load_message(buf); break;
         default: break;    
       }
       if (!ok) {  

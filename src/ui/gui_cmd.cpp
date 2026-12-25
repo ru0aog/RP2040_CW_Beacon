@@ -178,9 +178,9 @@ void gui_cmd_gtx(char* arg) {
         }  
         while (*arg == ' ') arg++;  
     }
-    // текст обязателен для всех мод, кроме RSID, WSPR и FT8/FT4 (берут CALL + LOC)
+    // текст обязателен для всех мод, кроме RSID, WSPR, FT8/FT4 и SSTV (без наложения)
     if (!*arg && strcmp(mode_s, "RSID") && strcmp(mode_s, "WSPR") &&
-        strcmp(mode_s, "FT8") && strcmp(mode_s, "FT4")) {   
+        strcmp(mode_s, "FT8") && strcmp(mode_s, "FT4") && strcmp(mode_s, "SSTV")) {   
         Serial.printf("ERR GTX: empty text\n"); return;   
     }
 
@@ -215,6 +215,7 @@ void gui_cmd_gtx(char* arg) {
     else if (!strcmp(mode_s, "FT4"))    { mode = MODE_FT8;  param = 4; }
     else if (!strcmp(mode_s, "JS8"))    { mode = MODE_FT8;  param = 10; }
     else if (!strcmp(mode_s, "PSK31"))    mode = MODE_PSK31;
+    else if (!strcmp(mode_s, "SSTV"))     mode = MODE_SSTV;
     else { printf("ERR GTX: unknown mode '%s'\n", mode_s); return; }  
 
   
@@ -252,6 +253,9 @@ void gui_cmd_gtx(char* arg) {
     case MODE_FT8:
     case MODE_PSK31:
         g_tx_submode = (param > 0) ? (uint32_t)param : 0;
+        break;
+    case MODE_SSTV:
+        g_tx_submode = (param > 0) ? (uint32_t)param : 36;
         break;
     case MODE_WSPR:
         g_tx_submode = (param >= 0) ? (uint32_t)param : 20;
