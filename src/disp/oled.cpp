@@ -163,7 +163,11 @@ static void oled_render_big_page(uint8_t page, const char* big8, int8_t ul_col) 
     if (c >= '0' && c <= '9') {
       uint8_t d = (uint8_t)(c - '0');
       for (uint8_t col = 0; col < 15; col++) {
-        buf[x0 + col] = kBigDigits16x24[d][col][page - 1];
+        uint32_t g24 = (uint32_t)kBigDigits16x24[d][col][0] |
+                       ((uint32_t)kBigDigits16x24[d][col][1] << 8) |
+                       ((uint32_t)kBigDigits16x24[d][col][2] << 16);
+        if ((int8_t)i == ul_col) g24 >>= 2; // активную цифру приподнимаем на 2 px над курсором
+        buf[x0 + col] = (uint8_t)((g24 >> ((page - 1) * 8)) & 0xFFu);
       }
     }
     if (page == 3 && (int8_t)i == ul_col) {
@@ -174,6 +178,7 @@ static void oled_render_big_page(uint8_t page, const char* big8, int8_t ul_col) 
   }
   oled_data(buf, OLED_W);
 }
+
 
   
 // ---------------------------------------------------------------------------  
