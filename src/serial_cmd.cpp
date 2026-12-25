@@ -260,9 +260,14 @@ static const char* sched_mode_name(uint8_t m) {
     case MODE_CONTESTIA: return "CONT";
     case MODE_MFSK16:    return "MFSK";
     case MODE_THOR:      return "THOR";
+    case MODE_NAVTEX:    return "NVTX";
     case MODE_DOMINOEX:  return "DOMX";
     case MODE_FSQ:       return "FSQ";
     case MODE_IFKP:      return "IFKP";
+    case MODE_WSPR:      return "WSPR";
+    case MODE_QRSS:      return "QRSS";
+    case MODE_FT8:       return "FT8";
+    case MODE_PSK31:     return "PSK";
     default:             return "?";    
   }    
 }    

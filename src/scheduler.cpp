@@ -328,9 +328,15 @@ void scheduler_print() {
                      (t->mode == MODE_CONTESTIA) ? "CONT" :
                      (t->mode == MODE_MFSK16)    ? "MFSK" :
                      (t->mode == MODE_THOR)      ? "THOR" :
+                     (t->mode == MODE_NAVTEX)    ? "NVTX" :
                      (t->mode == MODE_DOMINOEX)  ? "DOMX" :
                      (t->mode == MODE_FSQ)       ? "FSQ"  :
-                     (t->mode == MODE_IFKP)      ? "IFKP" : "?";
+                     (t->mode == MODE_IFKP)      ? "IFKP" :
+                     (t->mode == MODE_WSPR)      ? "WSPR" :
+                     (t->mode == MODE_QRSS)      ? "QRSS" :
+                     (t->mode == MODE_FT8)       ? "FT8"  :
+                     (t->mode == MODE_PSK31)     ? "PSK"  : "?";
+
     if (t->is_next)
       Serial.printf("[TASK_%02d] mode=%-4s trigger=NEXT delay=S%lus freq=%lu Hz param=%u custom_msg=%uB\n",
                     i, mn, (unsigned long)t->interval_sec, (unsigned long)t->freq_hz,

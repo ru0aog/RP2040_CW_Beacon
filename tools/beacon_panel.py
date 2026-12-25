@@ -320,9 +320,49 @@ class BeaconPanel(tk.Tk):
         self._read_deadline = 0.0          # скользящий дедлайн получения данных
         self._cmd_history = []             # история введённых вручную команд (стрелки Вверх/Вниз)
         self._cmd_hist_idx = 0             # текущий индекс в истории
+        self._install_global_clipboard()
         self.after(50, self._drain_queue)        
  
         self.protocol("WM_DELETE_WINDOW", self._on_close)  
+
+    def _install_global_clipboard(self):
+        """Включает Ctrl+C/V/X/A (в любой раскладке) и ПКМ-меню во всех полях всех окон."""
+        def _on_key(e):
+            if not (e.state & 0x4):
+                return
+            w = e.widget
+            if e.keycode == 65:  # Ctrl+A
+                try:
+                    w.selection_range(0, "end")
+                    w.icursor("end")
+                except Exception:
+                    pass
+                return "break"
+            ev = {86: "<<Paste>>", 67: "<<Copy>>", 88: "<<Cut>>"}.get(e.keycode)
+            if ev:
+                try:
+                    w.event_generate(ev)
+                except Exception:
+                    pass
+                return "break"
+
+        def _on_rmb(e):
+            w = e.widget
+            try:
+                w.focus_set()
+            except Exception:
+                pass
+            menu = tk.Menu(w, tearoff=0)
+            menu.add_command(label="Вырезать",   command=lambda: w.event_generate("<<Cut>>"))
+            menu.add_command(label="Копировать", command=lambda: w.event_generate("<<Copy>>"))
+            menu.add_command(label="Вставить",   command=lambda: w.event_generate("<<Paste>>"))
+            menu.add_separator()
+            menu.add_command(label="Выделить всё", command=lambda: (w.selection_range(0, "end"), w.icursor("end")))
+            menu.tk_popup(e.x_root, e.y_root)
+
+        for cls in ("TEntry", "Entry", "TCombobox"):
+            self.bind_class(cls, "<KeyPress>", _on_key, add="+")
+            self.bind_class(cls, "<Button-3>", _on_rmb, add="+")
   
     # --- виджеты -----------------------------------------------------------  
     def _build_ui(self):  
