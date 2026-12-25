@@ -20,7 +20,8 @@
 // Шрифты во Flash: 5x7 определены в src/disp/font5x7.cpp, 16x24 — в src/disp/big_digits.cpp
 extern const uint8_t  FONT5x7[95][5];
 extern const uint8_t  FONT5x7_RU[66][5];
-extern const uint8_t  kBigDigits16x24[166][16][3];
+extern const uint8_t  kBigDigits16x24[10][16][3];      // жирные цифры частоты (big_font.cpp)
+extern const uint8_t  kBigFont16x24[166][16][3];       // расширенный шрифт бегущей строки (big_font_extended.cpp)
 extern const uint32_t kBigDigits16x24Codepoints[166];
 
 static char    s_big_prev[36];
@@ -201,10 +202,12 @@ static void oled_render_big_page(uint8_t page, const char* big_utf8, int8_t ul_c
     uint8_t x0 = kDigitX[i];
     int16_t gi = oled_big_glyph_idx(cps[i]);
     if (gi >= 0) {
+      // Для бегущей строки (prog_px > 0) используем kBigFont16x24, для частоты — жирные цифры kBigDigits16x24
+      const uint8_t (*glyph)[3] = (prog_px == 0 && gi < 10) ? kBigDigits16x24[gi] : kBigFont16x24[gi];
       for (uint8_t col = 0; col < 15; col++) {
-        uint32_t g24 = (uint32_t)kBigDigits16x24[gi][col][0] |
-                       ((uint32_t)kBigDigits16x24[gi][col][1] << 8) |
-                       ((uint32_t)kBigDigits16x24[gi][col][2] << 16);
+        uint32_t g24 = (uint32_t)glyph[col][0] |
+                       ((uint32_t)glyph[col][1] << 8) |
+                       ((uint32_t)glyph[col][2] << 16);
         if ((int8_t)i == ul_col) g24 >>= 2;      // активную цифру приподнимаем на 2 px над курсором
         else if (prog_px > 0)    g24 >>= 1;      // при прогресс-баре приподнимаем текст на 1 px от нижней линии
         buf[x0 + col] = (uint8_t)((g24 >> ((page - 1) * 8)) & 0xFFu);
