@@ -17,9 +17,9 @@
 extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);  
   
 // ----------------------------------------------------------------------------  
-// Состояние сеанса  
+// Состояние сеанса (в общем буфере g_mode_scratch)
 // ----------------------------------------------------------------------------  
-static uint8_t  s_tones[JTTY_NSYMS * JTTY_MAX_FRAMES];  // до 160×59 = 9440 байт
+#define s_tones ((uint8_t*)(g_mode_scratch + 0))
 static uint16_t s_total;                  // всего символов  
 static uint16_t s_pos;                    // текущий символ  
 static uint64_t s_t0;                     // время старта, мкс  
@@ -44,14 +44,14 @@ static const ModeDesc* jtty_desc(void) { return &s_desc; }
 // Кодирование: текст → кадры → плоский массив тонов
 // ----------------------------------------------------------------------------
 static uint16_t jtty_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
-  static JttyFrameList fl;
-  if (!jtty_pack_message(msg, &fl, 0, -1)) return 0;
+  JttyFrameList* fl = (JttyFrameList*)(g_mode_scratch + 4096);
+  if (!jtty_pack_message(msg, fl, 0, -1)) return 0;
 
-  uint16_t total = (uint16_t)fl.nframes * JTTY_NSYMS;
+  uint16_t total = (uint16_t)fl->nframes * JTTY_NSYMS;
   if (total > buf_size) return 0;
   
-  for (int f = 0; f < fl.nframes; f++) {
-    jtty_payload_to_tones(fl.frames[f], &tones[f * JTTY_NSYMS]);
+  for (int f = 0; f < fl->nframes; f++) {
+    jtty_payload_to_tones(fl->frames[f], &tones[f * JTTY_NSYMS]);
   }  
   return total;  
 }  
@@ -135,7 +135,7 @@ bool jtty_load_message(const char* msg) {
   if (!msg) return false;
   strncpy(s_msg, msg, JTTY_MAX_MSG);
   s_msg[JTTY_MAX_MSG] = 0;
-  s_total = jtty_encode(msg, s_tones, sizeof(s_tones));  
+  s_total = jtty_encode(msg, s_tones, JTTY_NSYMS * JTTY_MAX_FRAMES);  
   return s_total > 0;  
 }  
   

@@ -65,15 +65,15 @@ void olivia_set_submode(uint32_t submode) {
 static const ModeDesc* olivia_desc(void) { return &s_desc; }
 
 // ----------------------------------------------------------------------------
-// Состояние сеанса
+// Состояние сеанса (в общем буфере g_mode_scratch)
 // ----------------------------------------------------------------------------
-static uint8_t  s_tones[OLIVIA_MAX_MSG * OLIVIA_SPB];
+#define s_tones   ((uint8_t*)(g_mode_scratch + 0))
+#define s_tone_ci ((uint8_t*)(g_mode_scratch + (OLIVIA_MAX_MSG * OLIVIA_SPB)))
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint16_t s_msg_cp[OLIVIA_MAX_MSG + 1];
-static uint8_t  s_tone_ci[OLIVIA_MAX_MSG * OLIVIA_SPB];
 static uint8_t  s_printed_ci;
 
 // ----------------------------------------------------------------------------

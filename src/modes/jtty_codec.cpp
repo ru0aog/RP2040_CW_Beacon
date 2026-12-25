@@ -18,10 +18,11 @@
  *                          полиномы 0o1167/0o1545, Gray-маппинг дибитов    
  * ============================================================================    
  */    
-  
-#include "jtty_codec.h"    
-#include <string.h>    
-#include <ctype.h>    
+
+#include "jtty_codec.h"
+#include "mode_iface.h"
+#include <string.h>
+#include <ctype.h> 
   
 /* ============================================================================    
  * 1. Алфавит    
@@ -157,11 +158,13 @@ bool jtty_pack_message(const char* umsg_in, JttyFrameList* fl,
                        int exchange_profile, int is_final)    
 {    
     (void)exchange_profile;    
-    static char msg[JTTY_MAX_MSG + 1];
+    char* const msg     = (char*)(g_mode_scratch + 4620);
+    JttyAtom* const atoms = (JttyAtom*)(g_mode_scratch + 4944);
+    char* const seg     = (char*)(g_mode_scratch + 5392);
     strncpy(msg, umsg_in, JTTY_MAX_MSG); msg[JTTY_MAX_MSG] = 0;
     normalize_jtty(msg);    
-    if (!msg[0]) return false;  
-  
+    if (!msg[0]) return false; 
+
     /* Сегментация по алфавиту (split_text_segments из референса):  
      *  - кириллица образует RU-сегменты -> атомы 'XXXX (маркер+4 транслита);  
      *  - латиница/цифры -> обычные 5-символьные атомы;  
@@ -169,7 +172,6 @@ bool jtty_pack_message(const char* umsg_in, JttyFrameList* fl,
      *    сегмент и прилипает к началу следующего;  
      *  - пунктуация TEXT5 (не пробел, не апостроф) — нейтральная:  
      *    внутри RU-сегмента остаётся, сама сегмент не начинает. */  
-    static JttyAtom atoms[JTTY_MAX_FRAMES];      
     int na = 0;      
     int len = (int)strlen(msg);      
     int pos = 0;      
@@ -180,7 +182,7 @@ bool jtty_pack_message(const char* umsg_in, JttyFrameList* fl,
         bool is_ru = (utf8_next(msg + pos, &adv) , adv == 2) &&      
                      ru_translit(utf8_next(msg + pos, &adv)) != 0;      
         /* собрать сегмент */      
-        static char seg[JTTY_MAX_MSG + 1]; int sl = 0; 
+        int sl = 0; 
         if (pending_space) { seg[sl++] = ' '; pending_space = false; }      
         while (pos < len) {      
             uint16_t cp = utf8_next(msg + pos, &adv);      

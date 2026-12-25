@@ -71,16 +71,16 @@ void thor_set_submode(uint32_t submode) {
 static const ModeDesc* thor_desc(void)  { return &s_desc_thor11; }
 
 // ----------------------------------------------------------------------------
-// Состояние сеанса
+// Состояние сеанса (в общем буфере g_mode_scratch)
 // ----------------------------------------------------------------------------
-static uint8_t  s_tones[THOR_MAX_MSG * 24];
+#define s_tones   ((uint8_t*)(g_mode_scratch + 0))
+#define s_tone_ci ((uint8_t*)(g_mode_scratch + (THOR_MAX_MSG * 24)))
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint8_t  s_prevtone;
 static uint16_t s_msg_cp[THOR_MAX_MSG + 1];
-static uint8_t  s_tone_ci[THOR_MAX_MSG * 24];
 static uint8_t  s_cur_ci;
 static uint8_t  s_printed_ci;
 
@@ -196,7 +196,7 @@ static uint16_t thor_encode_common(const char* msg,
   s_cur_ci = 0;
 
   uint16_t n = 0;
-  static uint8_t out[THOR_MAX_MSG * 24];
+  uint8_t* const out = (uint8_t*)(g_mode_scratch + (THOR_MAX_MSG * 48));
 
   // ----------------------------------------------------------
   // PREAMBLE:
@@ -269,7 +269,7 @@ static uint16_t thor_encode_common(const char* msg,
   // ----------------------------------------------------------
   // Сохранение последовательности тонов
   // ----------------------------------------------------------
-  if (n > sizeof(s_tones))
+  if (n > THOR_MAX_MSG * 24)
     return 0;
 
   memcpy(s_tones, out, n);

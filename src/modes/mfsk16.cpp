@@ -97,15 +97,15 @@ void mfsk16_set_submode(uint32_t submode) {
 }
 
 // ----------------------------------------------------------------------------
-// Состояние сеанса
+// Состояние сеанса (в общем буфере g_mode_scratch)
 // ----------------------------------------------------------------------------
-static uint8_t  s_tones[MFSK16_MAX_TONES_BUF];
+#define s_tones   ((uint8_t*)(g_mode_scratch + 0))
+#define s_tone_ci ((uint8_t*)(g_mode_scratch + MFSK16_MAX_TONES_BUF))
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
 static bool     s_finished;
 static uint16_t s_msg_cp[MFSK16_MAX_MSG + 1];
-static uint8_t  s_tone_ci[MFSK16_MAX_TONES_BUF];
 static uint8_t  s_cur_ci;
 static uint8_t  s_printed_ci;
 
