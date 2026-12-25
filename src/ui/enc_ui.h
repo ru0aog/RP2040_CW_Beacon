@@ -28,6 +28,6 @@ bool enc_ui_is_big_freq(void);
 // Заполнение строки 0 (5x7), 8-символьного буфера цифр 16x24 и индекса полоски (-1 = выкл)
 void enc_ui_render_big_freq(char* line0, size_t len0, char* big8, int8_t* underline_col);
 
-// Заполнение 4 строк (по 21 символу, 5x7) для текстовых экранов меню
-void enc_ui_render_menu(char lines[4][22]);
+// Заполнение 4 строк (до 21 символа UTF-8 -> 48 байт) для текстовых экранов меню
+void enc_ui_render_menu(char lines[4][48]);
 

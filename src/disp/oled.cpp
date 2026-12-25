@@ -207,8 +207,8 @@ static void oled_write_row(uint8_t row, const char* s) {
 // Строка 0: override (msg_status) или постоянный статус автомата  
 // ---------------------------------------------------------------------------  
 static void oled_build_status(void) {  
-  char line0[32];  
-  char line1[32];
+  char line0[48];  
+  char line1[48];
   line1[0] = 0;
 
   bool active_tx = (rt.is_transmitting || rt.state == ST_TX_PREPARE || rt.state == ST_TX_ACTIVE);
@@ -363,7 +363,7 @@ static void eng_poll(void) {
         memset(prev_menu, 0xFF, sizeof(prev_menu));
         oled_dirty_pages |= 0x0Fu;
       }
-      char mlines[4][22];
+      char mlines[4][48];
       enc_ui_render_menu(mlines);
       for (uint8_t r = 0; r < OLED_ROWS; r++) {
         oled_write_row(r, mlines[r]);
