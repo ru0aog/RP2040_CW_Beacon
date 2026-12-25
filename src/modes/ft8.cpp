@@ -332,11 +332,18 @@ static void ft8_start(uint64_t t0_us) {
         uint8_t rem = (uint8_t)(15u - (sec % 15u));
         if (rem < 15u) s_t0 = t0_us + (uint64_t)rem * 1000000ULL;
       }
+      if (s_t0 > t0_us) {
+        uint32_t rem_s = (uint32_t)((s_t0 - t0_us + 999999ULL) / 1000000ULL);
+        gui_status_set_wait(rem_s);
+        if (Serial) Serial.printf("[%s] ожидание слота UTC: %02lu:%02lu...\n",
+                                  (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8",
+                                  (unsigned long)(rem_s / 60u), (unsigned long)(rem_s % 60u));
+      }
     }
   }
   if (!s_finished) {
     for (const char* p = s_disp_txt; *p; p++) disp_putc(*p);
-    gui_status_set_char(0, 0, s_total);
+    if (s_t0 <= t0_us) gui_status_set_char(0, 0, s_total);
   }
 }
 
@@ -346,6 +353,8 @@ static bool ft8_service(void) {
 
   if (now < s_t0) {
     if (s_pos == 0 && vfo_is_keyed()) { vfo_key(false); led_tx(false); }
+    uint32_t rem = (uint32_t)((s_t0 - now + 999999ULL) / 1000000ULL);
+    gui_status_set_wait(rem);
     return true;
   }
 
@@ -361,8 +370,15 @@ static bool ft8_service(void) {
     return true;
   }
 
-  if (s_pos == 0 && !vfo_is_keyed()) {
-    if (!vfo_key(true)) { diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR); return false; }
+  if (s_pos == 0) {
+    if (gui_status_wait_sec() > 0) {
+      gui_status_set_wait(0);
+      if (Serial) Serial.printf("[%s] TX start\n",
+                                (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8");
+    }
+    if (!vfo_is_keyed()) {
+      if (!vfo_key(true)) { diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR); return false; }
+    }
   }
 
   if (!vfo_tone(s_tones[s_pos])) {

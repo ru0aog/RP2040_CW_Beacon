@@ -146,6 +146,7 @@ ST_RE = re.compile(
     r"\[ST\]\s+state=(\d+)"    
     r"(?:\s+mode=(\S+))?"  
     r"(?:\s+freq=(\d+))?"  
+    r"(?:\s+wait=(\d{2}:\d{2}))?"
     r"(?:\s+sym=(\d+)/(\d+))?"  
     r"(?:\s+ch=U\+([0-9A-Fa-f]{4}))?"  
 )  
@@ -921,7 +922,8 @@ class BeaconPanel(tk.Tk):
                             self._confirm_probed_port()
                         for m in ms:
                             self._update_status(m)
-                        self._log(text, "st")
+                        if "wait=" not in text:
+                            self._log(text, "st")
                         continue
 
                     if "<<TX_BEGIN>>" in stxt:
@@ -1116,8 +1118,17 @@ class BeaconPanel(tk.Tk):
                 self.st_info_var.set(name)    
             return    
         freq = m.group(3) or "-"  
-        idx, total = m.group(4), m.group(5)  
-        ch = m.group(6)  
+        wait_str = m.group(4)
+        idx, total = m.group(5), m.group(6)  
+        ch = m.group(7)  
+        if wait_str:
+            freq_s = f"{int(freq):,}".replace(",", " ") if freq.isdigit() else freq
+            self._set_lamp("#ffee00", "WAIT SLOT")
+            self._st_state = 6
+            self.prog["value"] = 0
+            self.status_var.set(f" WAIT_SLOT  mode={mode}  freq={freq_s}  до старта {wait_str}")
+            self.st_info_var.set(f"{mode}  {freq_s} Гц  ожидание {wait_str}")
+            return
         sym = ""  
         if ch:  
             cp = int(ch, 16)  

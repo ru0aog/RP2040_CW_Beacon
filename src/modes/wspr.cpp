@@ -220,14 +220,16 @@ static void wspr_start(uint64_t t0_us) {
                      : ((mi % 2u) == 0 ? (120u - sec) : (60u - sec));
       if (rem_s > 0 && rem_s <= 119u) {
         s_t0 = t0_us + (uint64_t)rem_s * 1000000ULL;
-        if (Serial) Serial.printf("[WSPR] waiting %lu s for even UTC minute...\n", (unsigned long)rem_s);
+        gui_status_set_wait(rem_s);
+        if (Serial) Serial.printf("[WSPR] ожидание чётной минуты UTC: %02lu:%02lu...\n",
+                                  (unsigned long)(rem_s / 60u), (unsigned long)(rem_s % 60u));
       }
     }
   }
 
   if (!s_finished) {
     for (const char* p = s_info_str; *p; p++) disp_putc(*p);
-    gui_status_set_char(0, 0, s_total);
+    if (s_t0 <= t0_us) gui_status_set_char(0, 0, s_total);
   }
 }
 
@@ -241,6 +243,8 @@ static bool wspr_service(void) {
       vfo_key(false);
       led_tx(false);
     }
+    uint32_t rem = (uint32_t)((s_t0 - now + 999999ULL) / 1000000ULL);
+    gui_status_set_wait(rem);
     return true;
   }
 
@@ -255,10 +259,16 @@ static bool wspr_service(void) {
     return true;
   }
 
-  if (s_pos == 0 && !vfo_is_keyed()) {
-    if (!vfo_key(true)) {
-      diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
-      return false;
+  if (s_pos == 0) {
+    if (gui_status_wait_sec() > 0) {
+      gui_status_set_wait(0);
+      if (Serial) Serial.println(F("[WSPR] TX start"));
+    }
+    if (!vfo_is_keyed()) {
+      if (!vfo_key(true)) {
+        diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+        return false;
+      }
     }
   }
 
