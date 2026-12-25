@@ -91,7 +91,7 @@ static inline bool dds_is_simple_frac(uint8_t frac) {
 
 // Сетка тонов FSK: общий pll_out, у каждого тона свой div_q8 + step
 // Переключение — через dds_target_* без сброса накопителей (фаза непрерывна)
-#define DDS_MAX_TONES  33   // до 33 тонов MFSK (FSQ/IFKP — 33)
+#define DDS_MAX_TONES  180  // до 180 тонов (MFSK/IFKP — 33, SSTV — 177)
 static uint8_t  dds_ntones = 0;
 static uint32_t dds_tone_div_q8[DDS_MAX_TONES];
 static uint32_t dds_tone_step[DDS_MAX_TONES];

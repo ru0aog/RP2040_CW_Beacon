@@ -47,7 +47,7 @@ struct PddsToneParams {
     uint32_t target_freq_chz; // целевая частота тона, сантгерцы  
 };  
   
-#define PDDS_TONES_COUNT     64  
+#define PDDS_TONES_COUNT    180  
 #define PDDS_TONE_NONE      255  
   
 extern PddsToneParams __attribute__((section(".time_critical.pdds_tones")))  

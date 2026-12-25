@@ -48,7 +48,7 @@ static bool     s_divby4[3]  = {false, false, false};  // clk был в DIVBY4
 static uint8_t  s_clk_ctrl[3] = {0x0F, 0x0F, 0x0F};    // тень CLKx_CTRL  
   
 // Кэш предвычисленных multisynth-параметров для сетки тонов  
-#define SI_GRID_MAX 33   // 8 тонов (JTTY) + 16/18/33 (MFSK-моды)
+#define SI_GRID_MAX 180  // до 180 тонов (MFSK — до 33, SSTV — 177)
 static uint64_t s_grid_mHz[SI_GRID_MAX];  
 static uint8_t  s_grid_regs[SI_GRID_MAX][8];    
 static uint8_t  s_grid_n = 0;      
@@ -592,7 +592,7 @@ static bool si5351_prepare_grid_pll(const uint64_t* freqs_mHz, uint8_t n) {
   uint32_t d_eff = (uint32_t)d << rdiv;        // полный делитель MS0    
   
   const uint64_t XT = SI_XTAL_HZ * 1000ULL;    
-  uint8_t tmp[SI_GRID_MAX][8];    
+  static uint8_t tmp[SI_GRID_MAX][8];    
   for (uint8_t i = 0; i < n; i++) {    
     uint64_t vt = freqs_mHz[i] * d_eff;                // целевой VCO, мГц    
     uint64_t pa = vt / XT;  
@@ -714,7 +714,7 @@ bool si5351_prepare_grid(const uint64_t* freqs_mHz, uint8_t n) {
   }    
   // Во временный массив: при ошибке на i-м тоне кэш не остаётся  
   // частично заполненным под новый VCO  
-  uint8_t tmp_regs[SI_GRID_MAX][8];    
+  static uint8_t tmp_regs[SI_GRID_MAX][8];
   for (uint8_t i = 0; i < n; i++) {    
     if (!si_calc_ms(s_vco_mHz, freqs_mHz[i], s_grid_tol_mHz,    
                     tmp_regs[i], nullptr)) {    

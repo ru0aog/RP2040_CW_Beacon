@@ -12,6 +12,7 @@
 #include "../led.h"
 #include "../ui/gui_status.h"
 #include "../storage/flash_store.h"
+#include "sstv_pics.h"
 #include <string.h>
 #include <ctype.h>
 
@@ -77,6 +78,7 @@ static uint8_t  s_substep    = 0; // шаг внутри строки
 static uint16_t s_pix        = 0;
 static int16_t  s_last_tone  = -1;
 static char     s_overlay[36];
+static uint8_t  s_pic_id     = 0; // 0=авто (PIC.BMP или #1), 1=Вышка, 2=Спутник, 3=Яги
 
 // Строчные буферы в общем g_mode_scratch (0 байт статической RAM)
 #define s_line_rgb ((uint8_t*)(g_mode_scratch + 0))       // 320 * 3 = 960 Б (R,G,B)
@@ -109,13 +111,14 @@ static void sstv_render_row(uint16_t y, uint8_t* out_rgb) {
   // Для 240-строчных мод берём центральные 240 строк из 256-строчного PIC.BMP (смещение 8)
   uint16_t src_y = (H == 240u) ? (uint16_t)(y + 8u) : y;
 
-  if (flash_pic_is_valid()) {
+  if (s_pic_id >= 1u && s_pic_id <= SSTV_BUILTIN_COUNT) {
+    sstv_builtin_render_row(s_pic_id, src_y, out_rgb);
+  } else if (flash_pic_is_valid()) {
     const uint8_t* p = flash_pic_xip_ptr();
     uint32_t data_off = 54u;
     int32_t h_bmp = 256;
     memcpy(&data_off, p + 10, 4);
     memcpy(&h_bmp,    p + 22, 4);
-    // В стандартном BMP строки идут снизу вверх (h_bmp > 0)
     uint16_t bmp_row = (h_bmp > 0) ? (uint16_t)(255u - src_y) : src_y;
     const uint8_t* src = p + data_off + (uint32_t)bmp_row * 960u;
     for (uint16_t x = 0; x < 320u; x++) {
@@ -124,17 +127,8 @@ static void sstv_render_row(uint16_t y, uint8_t* out_rgb) {
       out_rgb[x * 3 + 2] = src[x * 3 + 0]; // B
     }
   } else {
-    // Встроенная испытательная таблица EBU Color Bars (RGB)
-    static const uint8_t kBarsRgb[8][3] = {
-      {235,235,235}, {235,235,0}, {0,235,235}, {0,235,0},
-      {235,0,235},   {235,0,0},   {0,0,235},   {16,16,16}
-    };
-    for (uint16_t x = 0; x < 320u; x++) {
-      uint8_t bar = (uint8_t)((x * 8u) / 320u);
-      out_rgb[x * 3 + 0] = kBarsRgb[bar & 7u][0];
-      out_rgb[x * 3 + 1] = kBarsRgb[bar & 7u][1];
-      out_rgb[x * 3 + 2] = kBarsRgb[bar & 7u][2];
-    }
+    // По умолчанию (если пользовательский PIC.BMP не загружен) — встроенная заставка #1 (Вышка)
+    sstv_builtin_render_row(1u, src_y, out_rgb);
   }
 
   // Наложение живой телеметрии внизу кадра (последние 20 строк, 2x шрифт 10x14)
@@ -170,7 +164,15 @@ static void sstv_render_row(uint16_t y, uint8_t* out_rgb) {
 
 bool sstv_load_message(const char* msg) {
   s_overlay[0] = 0;
-  if (msg && *msg && strcasecmp(msg, "RAW") != 0 && strcasecmp(msg, "NONE") != 0) {
+  s_pic_id = 0;
+  if (!msg) return true;
+  while (*msg == ' ') msg++;
+  if (msg[0] == '#' && msg[1] >= '0' && msg[1] <= '3') {
+    s_pic_id = (uint8_t)(msg[1] - '0');
+    msg += 2;
+    while (*msg == ' ') msg++;
+  }
+  if (*msg && strcasecmp(msg, "RAW") != 0 && strcasecmp(msg, "NONE") != 0) {
     strncpy(s_overlay, msg, sizeof(s_overlay) - 1);
     s_overlay[sizeof(s_overlay) - 1] = 0;
   }
