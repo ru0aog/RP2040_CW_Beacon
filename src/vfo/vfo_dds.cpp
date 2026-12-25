@@ -824,8 +824,11 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
             if (d_min < 2)  d_min = 2;      
             if (dq8 < d_min * 256u) { cand_ok = false; break; }      
             uint32_t dist = (st < (0xFFFFFFFFu - st)) ? st : (0xFFFFFFFFu - st);    
+            // Не допускаем пересечения целочисленного узла div (dq8 % 256 == 0) внутри многотоновой сетки
+            if ((dq8 & 0xFFu) == 0u && dist < 0x80000000u) dist += 0x40000000u;
             if (dist > worst) worst = dist;
             if (worst >= best_worst) { pruned = true; break; }
+
         }
         if (!cand_ok || pruned) continue;
         if (worst < best_worst) {
