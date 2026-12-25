@@ -253,9 +253,9 @@ static uint16_t whell_utf8_next(const char** pp) {
 }    
 
 // ----------------------------------------------------------------------------  
-// Буфер пикселей: 0 = тишина, 1..14 = тон строки (тон = значение - 1)  
+// Буфер пикселей в общем буфере g_mode_scratch: 0 = тишина, 1..14 = тон строки
 // ----------------------------------------------------------------------------  
-static uint8_t  s_pixels[WHELL_MAX_PIXELS];  
+#define s_pixels ((uint8_t*)g_mode_scratch)
 static uint16_t s_total;  
 static uint64_t s_t0;  
 static bool     s_key_state;  
@@ -427,7 +427,7 @@ bool whell_load_message(const char* msg) {
     if (strlen(msg) > WHELL_MAX_MSG) return false;  
     strncpy(s_msg, msg, WHELL_MAX_MSG);  
     s_msg[WHELL_MAX_MSG] = 0;  
-    s_total = whell_encode(msg, s_pixels, sizeof(s_pixels));  
+    s_total = whell_encode(msg, s_pixels, WHELL_MAX_PIXELS);  
     return s_total > 0;  
 }  
   

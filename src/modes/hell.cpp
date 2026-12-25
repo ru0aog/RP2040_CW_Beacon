@@ -242,9 +242,9 @@ static uint16_t hell_utf8_next(const char* s, uint16_t* idx) {
 }      
   
 // ----------------------------------------------------------------------------  
-// Состояние сеанса  
+// Состояние сеанса (в общем буфере g_mode_scratch)
 // ----------------------------------------------------------------------------  
-static uint8_t  s_pixels[HELL_MAX_PIXELS]; // 1 = излучаем, 0 = тишина  
+#define s_pixels ((uint8_t*)g_mode_scratch)
 static uint16_t s_total;  
 static uint16_t s_pos;  
 static uint64_t s_t0;                      // время старта посылки  
@@ -399,7 +399,7 @@ bool hell_load_message(const char* msg) {
     if (strlen(msg) > HELL_MAX_MSG) return false;  // fail, не truncate  
     strncpy(s_msg, msg, HELL_MAX_MSG);  
     s_msg[HELL_MAX_MSG] = 0;  
-    s_total = hell_encode(msg, s_pixels, sizeof(s_pixels));  
+    s_total = hell_encode(msg, s_pixels, HELL_MAX_PIXELS);  
     return s_total > 0;  
 }  
   

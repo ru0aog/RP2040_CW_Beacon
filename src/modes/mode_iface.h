@@ -89,3 +89,8 @@ const Mode* mode_ifkp(void);     // IFKP (modes/ifkp.cpp)
   
 // Доступ к мода по id (для scheduler: task->mode)  
 const Mode* mode_by_id(uint8_t id);  
+
+// Общий рабочий scratch-буфер для всех мод (одновременно активна только одна мода)
+#define MODE_SCRATCH_BYTES (40u * 1024u)
+extern uint8_t g_mode_scratch[MODE_SCRATCH_BYTES];
+ 

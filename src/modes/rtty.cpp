@@ -71,10 +71,10 @@ static const uint16_t mtk2_rus[32] = {
 #define MTK2_RUS  0x00   // код сдвига в русский регистр (blank)    
 
 // ----------------------------------------------------------------------------  
-// Состояние сеанса  
+// Состояние сеанса (в общем буфере g_mode_scratch)
 // ----------------------------------------------------------------------------  
-static uint8_t  s_tones[RTTY_MAX_SYMS];   // индексы тонов (0/1)  
-static uint8_t  s_dur[RTTY_MAX_SYMS];     // длительность в полубитах (2 или 3)  
+#define s_tones ((uint8_t*)(g_mode_scratch + 0))
+#define s_dur   ((uint8_t*)(g_mode_scratch + 5792))
 static uint16_t s_total;  
 static uint16_t s_pos;  
 static uint64_t s_t_next;                 // время начала текущего символа  
@@ -301,7 +301,7 @@ static bool rtty_is_finished(void) { return s_finished; }
 // ----------------------------------------------------------------------------  
 bool rtty_load_message(const char* msg, bool invert) {      
   (void)invert;   // инверсия задаётся rtty_set_params (знак shift)
-  s_total  = rtty_encode(msg, s_tones, sizeof(s_tones));  
+  s_total  = rtty_encode(msg, s_tones, RTTY_MAX_SYMS);  
   if (Serial) Serial.printf("[RTTY] msg='%s' len=%u total=%u\n",  
                           msg, (unsigned)strlen(msg), (unsigned)s_total);  
   return s_total > 0;    

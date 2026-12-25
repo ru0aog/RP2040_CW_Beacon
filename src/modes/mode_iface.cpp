@@ -5,6 +5,8 @@
 #include "mode_iface.h"  
 #include "../trx/tx_seq.h"       // mode_seq — секвенсор сегментов
 
+alignas(4) uint8_t g_mode_scratch[MODE_SCRATCH_BYTES];
+
 const Mode* mode_by_id(uint8_t id) {    
   switch (id) {
     case MODE_CW:   return mode_cw();

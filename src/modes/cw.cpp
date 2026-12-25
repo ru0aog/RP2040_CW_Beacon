@@ -107,11 +107,11 @@ static const cw_sym_t* cw_lookup(char c) {
 }    
   
 // ----------------------------------------------------------------------------  
-// Состояние сеанса  
+// Состояние сеанса (в общем буфере g_mode_scratch: 10240 + 10240 + 20480 = 40960 Б)
 // ----------------------------------------------------------------------------  
-static uint8_t  s_key[CW_MAX_ELEMS];    // 1 = излучаем, 0 = тишина    
-static uint8_t  s_dur[CW_MAX_ELEMS];    // длительность в точках (1..7)    
-static uint16_t s_chr[CW_MAX_ELEMS];    // индекс символа msg (0xFFFF = служебная пауза)
+#define s_key  ((uint8_t*)(g_mode_scratch + 0))
+#define s_dur  ((uint8_t*)(g_mode_scratch + CW_MAX_ELEMS))
+#define s_chr  ((uint16_t*)(g_mode_scratch + CW_MAX_ELEMS * 2))
 static uint16_t s_total;    
 static uint16_t s_pos;    
 static uint64_t s_t_next;               // время начала текущего элемента    
@@ -285,7 +285,7 @@ bool cw_load_message(const char* msg, uint8_t wpm) {
     strncpy(s_msg, msg, CW_MAX_MSG);         // для посимвольного эхо
     s_msg[CW_MAX_MSG] = 0;
     s_dot_us = 1200000UL / wpm;              // точка = 1200/wpm мс
-    s_total  = cw_encode(msg, s_key, sizeof(s_key));
+    s_total  = cw_encode(msg, s_key, CW_MAX_ELEMS);
     return s_total > 0;
 }
 
