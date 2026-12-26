@@ -32,7 +32,7 @@ extern const uint8_t FONT5x7[95][5];
 enum SstvSub : uint8_t {
   SSTV_R36   = 0,
   SSTV_R72   = 1,
-  SSTV_R24BW = 2,
+  SSTV_PD120 = 2,
   SSTV_M1    = 3,
   SSTV_M2    = 4,
   SSTV_S1    = 5,
@@ -41,6 +41,8 @@ enum SstvSub : uint8_t {
   SSTV_PD50  = 8,
   SSTV_PD90  = 9,
   SSTV_SC180 = 10,
+  SSTV_BW8   = 11,
+  SSTV_BW12  = 12,
 };
 
 struct SstvSpec {
@@ -53,10 +55,10 @@ struct SstvSpec {
   uint32_t chroma_us;  // для Robot: длительность канала цветности
 };
 
-static const SstvSpec kSpecs[11] = {
+static const SstvSpec kSpecs[13] = {
   { 8,  240,  9000, 3000, 4500,  88000, 44000 }, // Robot 36
   { 12, 240,  9000, 3000, 4500, 138000, 69000 }, // Robot 72
-  { 10, 240,  7000, 3000,    0,  93000,     0 }, // Robot 24 B/W (ч/б)
+  { 95, 256, 20000, 2080,    0, 121600,     0 }, // PD 120 (пары строк, 126 с)
   { 44, 256,  4862,  572,  572, 146432,     0 }, // Martin M1
   { 40, 256,  4862,  572,  572,  73216,     0 }, // Martin M2
   { 60, 256,  9000, 1500, 1500, 138240,     0 }, // Scottie S1
@@ -65,6 +67,8 @@ static const SstvSpec kSpecs[11] = {
   { 93, 256, 20000, 2080,    0,  91520,     0 }, // PD 50 (пары строк)
   { 99, 256, 20000, 2080,    0, 170240,     0 }, // PD 90 (пары строк)
   { 55, 256,  5522,  500,    0, 235000,     0 }, // Wraase SC2-180 (R -> G -> B)
+  { 2,  120,  6000,  500,  500,  60000,     0 }, // Robot 8 B/W (ч/б: 60+0.5+6+0.5 = 67 мс/стр)
+  { 6,  120,  6000, 1000, 1000,  92000,     0 }, // Robot 12 B/W (ч/б: 92+1+6+1 = 100 мс/стр)
 };
 
 static ModeDesc s_desc = {
@@ -98,8 +102,10 @@ static uint8_t  s_pic_id     = 0; // 0=авто (PIC.BMP или #1), 1=Вышк�
 
 void sstv_set_submode(uint32_t submode) {
   switch (submode) {
+    case 8u:   s_sub = SSTV_BW8;   break;
+    case 6u:   s_sub = SSTV_BW12;  break;
     case 72u:  s_sub = SSTV_R72;   break;
-    case 24u:  s_sub = SSTV_R24BW; break;
+    case 120u: s_sub = SSTV_PD120; break;
     case 1u:   s_sub = SSTV_M1;    break;
     case 2u:   s_sub = SSTV_M2;    break;
     case 11u:  s_sub = SSTV_S1;    break;
@@ -125,8 +131,9 @@ static void set_tone_fast(uint16_t t) {
 // Загрузка строки y (0..height-1) в s_line_rgb (R,G,B) + наложение плашки телеметрии
 static void sstv_render_row(uint16_t y, uint8_t* out_rgb) {
   uint16_t H = kSpecs[s_sub].height;
-  // Для 240-строчных мод берём центральные 240 строк из 256-строчного BMP (смещение 8)
-  uint16_t src_y = (H == 240u) ? (uint16_t)(y + 8u) : y;
+  // Для 120-строчных B/W берём каждую 2-ю строку; для 240-строчных — центральные 240 строк
+  uint16_t src_y = (H == 120u) ? (uint16_t)(y * 2u + 8u)
+                 : (H == 240u) ? (uint16_t)(y + 8u) : y;
   uint8_t slot = (s_pic_id >= 1u && s_pic_id <= FS_PIC_SLOTS) ? (uint8_t)(s_pic_id - 1u) : 0u;
 
   if (flash_pic_is_valid(slot)) {
@@ -250,7 +257,7 @@ static bool sstv_service(void) {
       s_substep = 0;
       s_pix     = 0;
       sstv_render_row(0, s_line_rgb);
-      if (s_sub == SSTV_R36 || s_sub == SSTV_PD50 || s_sub == SSTV_PD90) {
+      if (s_sub == SSTV_R36 || s_sub == SSTV_PD50 || s_sub == SSTV_PD90 || s_sub == SSTV_PD120) {
         sstv_render_row(1, s_line_next);
       }
       return true;
@@ -276,8 +283,43 @@ static bool sstv_service(void) {
         tight_loop_contents();
       }
 
-      // Режимы PD 50 / PD 90 (Sync -> Porch -> Y0 -> Cr -> Cb -> Y1 — пара строк за цикл)
-      if (s_sub == SSTV_PD50 || s_sub == SSTV_PD90) {
+      // Режимы Robot 8 B/W и Robot 12 B/W (по QSSTV modeBW: Y -> FP 1500 -> Sync 1200 -> BP 1500)
+      if (s_sub == SSTV_BW8 || s_sub == SSTV_BW12) {
+        if (s_substep == 0) {
+          // 160 пикселей яркости Y (берём каждый 2-й пиксель из 320-пиксельной строки)
+          uint16_t px = (uint16_t)(s_pix * 2u);
+          uint8_t r = s_line_rgb[px * 3 + 0];
+          uint8_t g = s_line_rgb[px * 3 + 1];
+          uint8_t b = s_line_rgb[px * 3 + 2];
+          uint8_t yv = (uint8_t)(16 + ((66 * r + 129 * g + 25 * b + 128) >> 8));
+          set_tone_fast(val_to_tone(yv));
+          s_elapsed_us += sp.chan_us / 160u;
+          if (++s_pix >= 160u) { s_pix = 0; s_substep = 1; }
+        } else if (s_substep == 1) {
+          set_tone_fast(TONE_BLACK); // Front Porch 1500 Гц
+          s_elapsed_us += sp.sep_us;
+          s_substep = 2;
+        } else if (s_substep == 2) {
+          set_tone_fast(TONE_SYNC);  // Sync 1200 Гц (6 мс)
+          s_elapsed_us += sp.sync_us;
+          s_substep = 3;
+        } else {
+          set_tone_fast(TONE_BLACK); // Back Porch 1500 Гц
+          s_elapsed_us += sp.porch_us;
+          s_row++;
+          s_substep = 0;
+          wd_report(WD_CH_MAIN_LOOP);
+          if (s_row < sp.height) {
+            sstv_render_row(s_row, s_line_rgb);
+            if ((s_row & 7u) == 0) gui_status_set_char(0, s_row, sp.height);
+          }
+          return true;
+        }
+        continue;
+      }
+
+      // Режимы PD 50 / PD 90 / PD 120 (Sync -> Porch -> Y0 -> Cr -> Cb -> Y1 — пара строк за цикл)
+      if (s_sub == SSTV_PD50 || s_sub == SSTV_PD90 || s_sub == SSTV_PD120) {
         if (s_substep == 0)      { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 1; }
         else if (s_substep == 1) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 2; s_pix = 0; }
         else if (s_substep == 2 || s_substep == 5) {
@@ -341,32 +383,6 @@ static bool sstv_service(void) {
               }
               return true;
             }
-          }
-        }
-        continue;
-      }
-
-      // Режим Robot 24 B/W (Sync -> Porch -> Y, ч/б 240 строк)
-      if (s_sub == SSTV_R24BW) {
-        if (s_substep == 0)      { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 1; }
-        else if (s_substep == 1) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 2; s_pix = 0; }
-        else {
-          uint8_t r = s_line_rgb[s_pix * 3 + 0];
-          uint8_t g = s_line_rgb[s_pix * 3 + 1];
-          uint8_t b = s_line_rgb[s_pix * 3 + 2];
-          uint8_t yv = (uint8_t)(16 + ((66 * r + 129 * g + 25 * b + 128) >> 8));
-          set_tone_fast(val_to_tone(yv));
-          s_elapsed_us += sp.chan_us / 320u;
-          if (++s_pix >= 320u) {
-            s_pix = 0;
-            s_row++;
-            s_substep = 0;
-            wd_report(WD_CH_MAIN_LOOP);
-            if (s_row < sp.height) {
-              sstv_render_row(s_row, s_line_rgb);
-              if ((s_row & 7u) == 0) gui_status_set_char(0, s_row, sp.height);
-            }
-            return true;
           }
         }
         continue;
