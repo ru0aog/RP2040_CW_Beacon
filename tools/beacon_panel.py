@@ -71,7 +71,10 @@ SUBMODE_MAP = {
         "PD 50 (50с)": (50, 0),
         "PD 90 (90с)": (90, 0),
         "PD 120 HD (126с)": (120, 0),
+        "PD 160 (161с)": (160, 0),
         "PD 180 HD (187с)": (181, 0),
+        "PD 240 HD (248с)": (240, 0),
+        "PD 290 HD (290с)": (290, 0),
         "Pasokon P3 HD (203с)": (3, 0),
         "Martin M1 (114с)": (1, 0),
         "Martin M2 (58с)": (2, 0),
@@ -2451,12 +2454,11 @@ class SstvPictureEditor(tk.Toplevel):
             with open(pic_path, "wb") as f:
                 for off in range(0, len(padded), 4096):
                     f.write(padded[off : off + 4096])
-                    f.flush()
-                    time.sleep(0.08)
                     pct = min(100, int((off + 4096) * 100 / len(padded)))
                     self.drive_var.set(f"Запись {fname} во Flash маяка: {pct}%...")
                     self.update_idletasks()
-            time.sleep(0.4)
+                f.flush()
+            time.sleep(0.8)
             self.drive_var.set(f"USB-диск маяка: {drv} — {fname} записан ({total} Б)")
             self.panel._log(f"{fname} ({total} Б) записан во Flash на {drv}", "sys")
         except Exception as e:

@@ -33,18 +33,21 @@ enum SstvSub : uint8_t {
   SSTV_R36   = 0,
   SSTV_R72   = 1,
   SSTV_PD120 = 2,
-  SSTV_PD180 = 3,
-  SSTV_P3    = 4,
-  SSTV_M1    = 5,
-  SSTV_M2    = 6,
-  SSTV_S1    = 7,
-  SSTV_S2    = 8,
-  SSTV_SDX   = 9,
-  SSTV_PD50  = 10,
-  SSTV_PD90  = 11,
-  SSTV_SC180 = 12,
-  SSTV_BW8   = 13,
-  SSTV_BW12  = 14,
+  SSTV_PD160 = 3,
+  SSTV_PD180 = 4,
+  SSTV_PD240 = 5,
+  SSTV_PD290 = 6,
+  SSTV_P3    = 7,
+  SSTV_M1    = 8,
+  SSTV_M2    = 9,
+  SSTV_S1    = 10,
+  SSTV_S2    = 11,
+  SSTV_SDX   = 12,
+  SSTV_PD50  = 13,
+  SSTV_PD90  = 14,
+  SSTV_SC180 = 15,
+  SSTV_BW8   = 16,
+  SSTV_BW12  = 17,
 };
 
 struct SstvSpec {
@@ -58,22 +61,25 @@ struct SstvSpec {
   uint32_t chroma_us;  // для Robot: длительность канала цветности
 };
 
-static const SstvSpec kSpecs[15] = {
-  { 8,   320, 240,  9000, 3000, 4500,  88000, 44000 }, // Robot 36
-  { 12,  320, 240,  9000, 3000, 4500, 138000, 69000 }, // Robot 72
-  { 95,  640, 496, 20000, 2080,    0, 121600,     0 }, // PD 120 (640x496 HD, 126 с)
-  { 96,  640, 496, 20000, 2000,    0, 183040,     0 }, // PD 180 (640x496 HD, 187 с)
-  { 113, 640, 496,  5200, 2100, 1040, 133333,     0 }, // Pasokon P3 (640x496 HD, 203 с)
-  { 44,  320, 256,  4862,  572,  572, 146432,     0 }, // Martin M1
-  { 40,  320, 256,  4862,  572,  572,  73216,     0 }, // Martin M2
-  { 60,  320, 256,  9000, 1500, 1500, 138240,     0 }, // Scottie S1
-  { 56,  320, 256,  9000, 1500, 1500,  88064,     0 }, // Scottie S2
-  { 76,  320, 256,  9000, 1500, 1500, 345600,     0 }, // Scottie DX
-  { 93,  320, 256, 20000, 2080,    0,  91520,     0 }, // PD 50 (пары строк)
-  { 99,  320, 256, 20000, 2080,    0, 170240,     0 }, // PD 90 (пары строк)
-  { 55,  320, 256,  5522,  500,    0, 235000,     0 }, // Wraase SC2-180 (R -> G -> B)
-  { 0x82, 160, 120, 6000,  500,  500,  60000,     0 }, // Robot 8 B/W (VIS 0x82, 67.0 мс/стр)
-  { 0x86, 160, 120, 6000, 1000, 1000,  92000,     0 }, // Robot 12 B/W (VIS 0x86 как в QSSTV/MMSSTV)
+static const SstvSpec kSpecs[18] = {
+  { 8,    320, 240,  9000, 3000, 4500,  88000, 44000 }, // Robot 36
+  { 12,   320, 240,  9000, 3000, 4500, 138000, 69000 }, // Robot 72
+  { 95,   640, 496, 20000, 2080,    0, 121600,     0 }, // PD 120 (640x496 HD, 126 с)
+  { 98,   512, 400, 20000, 2080,    0, 195584,     0 }, // PD 160 (512x400, 161 с)
+  { 96,   640, 496, 20000, 2000,    0, 183040,     0 }, // PD 180 (640x496 HD, 187 с)
+  { 97,   640, 496, 20000, 2000,    0, 244480,     0 }, // PD 240 (640x496 HD, 248 с)
+  { 94,   800, 616, 20000, 2080,    0, 228800,     0 }, // PD 290 (800x616 HD, 290 с)
+  { 113,  640, 496,  5200, 2100, 1040, 133333,     0 }, // Pasokon P3 (640x496 HD, 203 с)
+  { 44,   320, 256,  4862,  572,  572, 146432,     0 }, // Martin M1
+  { 40,   320, 256,  4862,  572,  572,  73216,     0 }, // Martin M2
+  { 60,   320, 256,  9000, 1500, 1500, 138240,     0 }, // Scottie S1
+  { 56,   320, 256,  9000, 1500, 1500,  88064,     0 }, // Scottie S2
+  { 76,   320, 256,  9000, 1500, 1500, 345600,     0 }, // Scottie DX
+  { 93,   320, 256, 20000, 2080,    0,  91520,     0 }, // PD 50 (пары строк)
+  { 99,   320, 256, 20000, 2080,    0, 170240,     0 }, // PD 90 (пары строк)
+  { 55,   320, 256,  5522,  500,    0, 235000,     0 }, // Wraase SC2-180 (R -> G -> B)
+  { 0x82, 160, 120,  6000,  500,  500,  60000,     0 }, // Robot 8 B/W (VIS 0x82, 67.0 мс/стр)
+  { 0x86, 160, 120,  6000, 1000, 1000,  92000,     0 }, // Robot 12 B/W (VIS 0x86, 100.0 мс/стр)
 };
 
 static ModeDesc s_desc = {
@@ -101,25 +107,65 @@ static int16_t  s_last_tone  = -1;
 static char     s_overlay[36];
 static uint8_t  s_pic_id     = 0; // 0=авто (PIC.BMP или #1), 1=Вышка, 2=Спутник, 3=Яги
 
-// Строчные буферы в общем g_mode_scratch (1920 + 1920 = 3840 Б <= 4096 Б, 0 байт RAM)
-#define s_line_rgb  ((uint8_t*)(g_mode_scratch + 0))       // до 640 * 3 = 1920 Б (R,G,B)
-#define s_line_next ((uint8_t*)(g_mode_scratch + 1920))    // до 1920 Б (вторая строка пары)
+// Буферы в общем g_mode_scratch (2400 + 800 + 800 = 4000 Б <= 4096 Б, 0 байт статической RAM)
+#define s_line_rgb  ((uint8_t*)(g_mode_scratch + 0))       // до 800 * 3 = 2400 Б (текущая строка R,G,B)
+#define s_pd_cr     ((uint8_t*)(g_mode_scratch + 2400))    // до 800 Б: усреднённый Cr пары строк PD
+#define s_pd_cb     ((uint8_t*)(g_mode_scratch + 3200))    // до 800 Б: усреднённый Cb пары строк PD
+
+static void sstv_render_row(uint16_t y, uint8_t* out_rgb);
+
+static inline bool sstv_is_pd(SstvSub s) {
+  return (s == SSTV_PD50 || s == SSTV_PD90 || s == SSTV_PD120 ||
+          s == SSTV_PD160 || s == SSTV_PD180 || s == SSTV_PD240 || s == SSTV_PD290);
+}
+
+// Предрасчёт усреднённых Cr и Cb по паре строк (y, y+1) без хранения второй полной RGB-строки
+static void sstv_prepare_pd_chroma(uint16_t y) {
+  uint16_t W = kSpecs[s_sub].width;
+  uint16_t H = kSpecs[s_sub].height;
+  uint16_t y1 = ((uint16_t)(y + 1u) < H) ? (uint16_t)(y + 1u) : y;
+  sstv_render_row(y1, s_line_rgb);
+  for (uint16_t x = 0; x < W; x++) {
+    uint8_t r = s_line_rgb[x * 3 + 0];
+    uint8_t g = s_line_rgb[x * 3 + 1];
+    uint8_t b = s_line_rgb[x * 3 + 2];
+    int cr = 128 + ((112 * r - 94 * g - 18 * b + 128) >> 8);
+    int cb = 128 + ((-38 * r - 74 * g + 112 * b + 128) >> 8);
+    s_pd_cr[x] = (uint8_t)(cr < 0 ? 0 : (cr > 255 ? 255 : cr));
+    s_pd_cb[x] = (uint8_t)(cb < 0 ? 0 : (cb > 255 ? 255 : cb));
+  }
+  sstv_render_row(y, s_line_rgb);
+  for (uint16_t x = 0; x < W; x++) {
+    uint8_t r = s_line_rgb[x * 3 + 0];
+    uint8_t g = s_line_rgb[x * 3 + 1];
+    uint8_t b = s_line_rgb[x * 3 + 2];
+    int cr = 128 + ((112 * r - 94 * g - 18 * b + 128) >> 8);
+    int cb = 128 + ((-38 * r - 74 * g + 112 * b + 128) >> 8);
+    uint8_t cr0 = (uint8_t)(cr < 0 ? 0 : (cr > 255 ? 255 : cr));
+    uint8_t cb0 = (uint8_t)(cb < 0 ? 0 : (cb > 255 ? 255 : cb));
+    s_pd_cr[x] = (uint8_t)(((uint16_t)cr0 + s_pd_cr[x]) >> 1);
+    s_pd_cb[x] = (uint8_t)(((uint16_t)cb0 + s_pd_cb[x]) >> 1);
+  }
+}
 
 void sstv_set_submode(uint32_t submode) {
   switch (submode) {
     case 8u:   s_sub = SSTV_BW8;   break;
     case 6u:   s_sub = SSTV_BW12;  break;
     case 72u:  s_sub = SSTV_R72;   break;
+    case 50u:  s_sub = SSTV_PD50;  break;
+    case 90u:  s_sub = SSTV_PD90;  break;
     case 120u: s_sub = SSTV_PD120; break;
+    case 160u: s_sub = SSTV_PD160; break;
     case 181u: s_sub = SSTV_PD180; break;
+    case 240u: s_sub = SSTV_PD240; break;
+    case 290u: s_sub = SSTV_PD290; break;
     case 3u:   s_sub = SSTV_P3;    break;
     case 1u:   s_sub = SSTV_M1;    break;
     case 2u:   s_sub = SSTV_M2;    break;
     case 11u:  s_sub = SSTV_S1;    break;
     case 12u:  s_sub = SSTV_S2;    break;
     case 76u:  s_sub = SSTV_SDX;   break;
-    case 50u:  s_sub = SSTV_PD50;  break;
-    case 90u:  s_sub = SSTV_PD90;  break;
     case 180u: s_sub = SSTV_SC180; break;
     default:   s_sub = SSTV_R36;   break;
   }
@@ -165,13 +211,15 @@ static void sstv_render_row(uint16_t y, uint8_t* out_rgb) {
     uint16_t sy = (uint16_t)(((uint32_t)y * 256u) / H);
     if (sy >= 256u) sy = 255u;
     sstv_builtin_render_row((uint8_t)(slot + 1u), sy, out_rgb);
-    if (W == 640u) {
-      for (int16_t x = 319; x >= 0; x--) {
-        uint8_t r = out_rgb[x * 3 + 0], g = out_rgb[x * 3 + 1], b = out_rgb[x * 3 + 2];
-        out_rgb[x * 6 + 0] = r; out_rgb[x * 6 + 1] = g; out_rgb[x * 6 + 2] = b;
-        out_rgb[x * 6 + 3] = r; out_rgb[x * 6 + 4] = g; out_rgb[x * 6 + 5] = b;
+    if (W > 320u) {
+      // Растягиваем справа налево, чтобы не затирать ещё не прочитанные пиксели (320 -> 512/640/800)
+      for (int16_t x = (int16_t)(W - 1u); x >= 0; x--) {
+        uint16_t sx = (uint16_t)(((uint32_t)x * 320u) / W);
+        out_rgb[x * 3 + 0] = out_rgb[sx * 3 + 0];
+        out_rgb[x * 3 + 1] = out_rgb[sx * 3 + 1];
+        out_rgb[x * 3 + 2] = out_rgb[sx * 3 + 2];
       }
-    } else if (W != 320u) {
+    } else if (W < 320u) {
       for (uint16_t x = 0; x < W; x++) {
         uint16_t sx = (uint16_t)(((uint32_t)x * 320u) / W);
         out_rgb[x * 3 + 0] = out_rgb[sx * 3 + 0];
@@ -285,10 +333,10 @@ static bool sstv_service(void) {
       s_row     = 0;
       s_substep = 0;
       s_pix     = 0;
-      sstv_render_row(0, s_line_rgb);
-      if (s_sub == SSTV_R36 || s_sub == SSTV_PD50 || s_sub == SSTV_PD90 ||
-          s_sub == SSTV_PD120 || s_sub == SSTV_PD180) {
-        sstv_render_row(1, s_line_next);
+      if (sstv_is_pd(s_sub)) {
+        sstv_prepare_pd_chroma(0);
+      } else {
+        sstv_render_row(0, s_line_rgb);
       }
       return true;
     }
@@ -348,49 +396,51 @@ static bool sstv_service(void) {
         continue;
       }
 
-      // Режимы PD 50 / PD 90 / PD 120 / PD 180 (Sync -> Porch -> Y0 -> Cr -> Cb -> Y1 — пара строк)
-      if (s_sub == SSTV_PD50 || s_sub == SSTV_PD90 || s_sub == SSTV_PD120 || s_sub == SSTV_PD180) {
+      // Все 7 режимов PD: PD 50 / 90 / 120 / 160 / 180 / 240 / 290 (Sync -> Porch -> Y0 -> Cr -> Cb -> Y1)
+      if (sstv_is_pd(s_sub)) {
         if (s_substep == 0)      { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 1; }
         else if (s_substep == 1) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 2; s_pix = 0; }
         else if (s_substep == 2 || s_substep == 5) {
-          const uint8_t* rowp = (s_substep == 2) ? s_line_rgb : s_line_next;
-          uint8_t r = rowp[s_pix * 3 + 0];
-          uint8_t g = rowp[s_pix * 3 + 1];
-          uint8_t b = rowp[s_pix * 3 + 2];
+          uint8_t r = s_line_rgb[s_pix * 3 + 0];
+          uint8_t g = s_line_rgb[s_pix * 3 + 1];
+          uint8_t b = s_line_rgb[s_pix * 3 + 2];
           uint8_t yv = (uint8_t)(16 + ((66 * r + 129 * g + 25 * b + 128) >> 8));
           set_tone_fast(val_to_tone(yv));
           s_elapsed_us += sp.chan_us / W;
           if (++s_pix >= W) {
             s_pix = 0;
-            if (s_substep == 2) { s_substep = 3; }
-            else {
+            if (s_substep == 2) {
+              s_substep = 3;
+            } else {
               s_row += 2u;
               s_substep = 0;
               wd_report(WD_CH_MAIN_LOOP);
               if (s_row < sp.height) {
-                sstv_render_row(s_row, s_line_rgb);
-                if ((uint16_t)(s_row + 1u) < sp.height) sstv_render_row((uint16_t)(s_row + 1u), s_line_next);
+                sstv_prepare_pd_chroma(s_row);
                 if ((s_row & 7u) == 0) gui_status_set_char(0, s_row, sp.height);
               }
               return true;
             }
           }
         } else {
-          // Усреднённая цветность Cr (s_substep==3) или Cb (s_substep==4) по паре строк
-          uint16_t r = ((uint16_t)s_line_rgb[s_pix * 3 + 0] + s_line_next[s_pix * 3 + 0]) >> 1;
-          uint16_t g = ((uint16_t)s_line_rgb[s_pix * 3 + 1] + s_line_next[s_pix * 3 + 1]) >> 1;
-          uint16_t b = ((uint16_t)s_line_rgb[s_pix * 3 + 2] + s_line_next[s_pix * 3 + 2]) >> 1;
-          int cv = (s_substep == 3)
-                   ? (128 + ((112 * (int)r - 94 * (int)g - 18 * (int)b + 128) >> 8))
-                   : (128 + ((-38 * (int)r - 74 * (int)g + 112 * (int)b + 128) >> 8));
-          if (cv < 0) cv = 0;
-          if (cv > 255) cv = 255;
-          set_tone_fast(val_to_tone((uint8_t)cv));
+          uint8_t cv = (s_substep == 3) ? s_pd_cr[s_pix] : s_pd_cb[s_pix];
+          set_tone_fast(val_to_tone(cv));
           s_elapsed_us += sp.chan_us / W;
-          if (++s_pix >= W) { s_pix = 0; s_substep++; }
+          if (++s_pix >= W) {
+            s_pix = 0;
+            if (s_substep == 3) {
+              s_substep = 4;
+            } else {
+              // Перед передачей Y1 (s_substep == 5) загружаем нечётную строку s_row + 1 в s_line_rgb
+              uint16_t y1 = ((uint16_t)(s_row + 1u) < sp.height) ? (uint16_t)(s_row + 1u) : s_row;
+              sstv_render_row(y1, s_line_rgb);
+              s_substep = 5;
+            }
+          }
         }
         continue;
       }
+
 
       // Режим Wraase SC2-180 (Sync -> Porch -> R -> G -> B без разделителей)
       if (s_sub == SSTV_SC180) {

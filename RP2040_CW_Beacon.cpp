@@ -697,15 +697,15 @@ void loop() {
   gui_status_poll();            // репортер [ST] — Core 0, рядом с serial_cmd  
   vfo_poll();
   keyer_poll();   // опрос педалей 1 мс; внутри — конфликт с расписанием и сторож
-  bool fast_tx = (rt.state == ST_TX_ACTIVE && (s_mode == mode_sstv() || s_mode == mode_psk31() || s_mode == mode_mfsk16() || s_mode == mode_thor()));
+  bool fast_tx = (rt.state == ST_TX_ACTIVE && (s_mode == mode_sstv() || s_mode == mode_psk31() || s_mode == mode_mfsk16() || s_mode == mode_thor())) || fm_pic_busy();
 
   if (!fast_tx) {
     enc_ui_poll();  // опрос энкодера, жестов кнопки и таймера автосохранения 10 с
     disp_poll();    // мгновенное обновление экрана (400 кГц I2C, 1 страница ~3.5 мс)
   }
-  // Во время работы на ключе или SSTV пропускаем тяжёлые опросы датчиков/GPS/RTC,
-  // чтобы отклик был < 100 мкс
+  // Во время работы на ключе, быстрых мод или USB-записи картинки пропускаем фоновые опросы
   if (!fast_tx && !keyer_paddle() && !keyer_tx()) {
+
     rtc_poll();
     sensors_poll(); // фоновый неблокирующий опрос DS18B20 (1-Wire)
     gps_poll();     // разбор NMEA и контроль питания GPS

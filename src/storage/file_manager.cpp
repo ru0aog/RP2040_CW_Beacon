@@ -82,15 +82,26 @@ static const FmFile s_files[FM_COUNT] = {
   { "PIC_03  BMP", CL_PIC3,    FM_PIC_CLUSTERS,     FM_PIC3_LBA,    FM_PIC_CLUSTERS*512u,     false },  
 };  
 
-// Состояние потоковой записи PIC_01..03.BMP (выделенный буфер 4 КБ, коммит в loop)
-static uint8_t           s_pic_sec_buf[FS_SECTOR_SIZE];
-static volatile uint8_t  s_pic_cur_slot  = 0;
-static volatile int16_t  s_pic_cur_sec   = -1;
-static volatile uint8_t  s_pic_sub_mask  = 0;
-static volatile bool     s_pic_dirty     = false;
+// Двухбуферный конвейер записи PIC_01..03.BMP (msc_write_cb -> SRAM -> fm_update -> Flash)
+static uint8_t           s_pic_buf[2][FS_SECTOR_SIZE];
+static uint8_t           s_pic_w_idx     = 0;      // активный буфер приёма из USB (0 или 1)
+static uint8_t           s_pic_cur_slot  = 0;
+static int16_t           s_pic_cur_sec   = -1;
+static uint8_t           s_pic_sub_mask  = 0;
+
+static volatile bool     s_pic_pend_flag = false;  // второй буфер ждёт записи во Flash в fm_update()
+static volatile uint8_t  s_pic_pend_idx  = 0;
+static volatile uint8_t  s_pic_pend_slot = 0;
+static volatile uint16_t s_pic_pend_sec  = 0;
+
 static volatile uint32_t s_pic_pool_lba  = 0;
 static volatile uint8_t  s_pic_pool_slot = 0;
 static volatile uint32_t s_pic_last_ms   = 0;
+
+bool fm_pic_busy(void) {
+  return s_pic_pend_flag || (s_pic_cur_sec >= 0) ||
+         (s_pic_last_ms != 0 && (uint32_t)(millis() - s_pic_last_ms) < 1500u);
+}
   
 // RAM: boot + dir + SET + TX + DEVICES (~19 КБ). FAT/README/SHEM/LOG — синтез.  
 static uint8_t  s_boot[FM_SECTOR_SIZE];  
@@ -249,34 +260,44 @@ static void fm_pic_synth_default(uint8_t slot, uint32_t off, uint8_t* dst, uint3
   }
 }
 
-static void fm_pic_flush_sector(void) {
-  if (s_pic_cur_sec >= 0 && s_pic_sub_mask != 0) {
-    flash_pic_write_sector(s_pic_cur_slot, (uint16_t)s_pic_cur_sec, s_pic_sec_buf);
-    s_pic_cur_sec  = -1;
-    s_pic_sub_mask = 0;
-    s_pic_dirty    = false;
-  }
+static void fm_pic_commit_pending(void) {
+  if (!s_pic_pend_flag) return;
+  flash_pic_write_sector(s_pic_pend_slot, s_pic_pend_sec, s_pic_buf[s_pic_pend_idx]);
+  s_pic_pend_flag = false;
 }
 
-static void fm_pic_stage_512(uint8_t slot, uint32_t file_off, const uint8_t* sec512) {
-  if (slot >= flash_pic_slot_count() || file_off >= FS_PIC_SLOT_LEN) return;
+static bool fm_pic_push_active_to_pending(void) {
+  if (s_pic_cur_sec < 0 || s_pic_sub_mask == 0) return true;
+  if (s_pic_pend_flag) return false; // второй буфер ещё прожигается — просим USB подождать
+  s_pic_pend_idx  = s_pic_w_idx;
+  s_pic_pend_slot = s_pic_cur_slot;
+  s_pic_pend_sec  = (uint16_t)s_pic_cur_sec;
+  s_pic_pend_flag = true;
+  s_pic_w_idx    ^= 1u;
+  s_pic_cur_sec   = -1;
+  s_pic_sub_mask  = 0;
+  return true;
+}
+
+// Возвращает false, если оба буфера заняты (msc_write_cb вернёт 0 -> USB flow control)
+static bool fm_pic_stage_512(uint8_t slot, uint32_t file_off, const uint8_t* sec512) {
+  if (slot >= flash_pic_slot_count() || file_off >= FS_PIC_SLOT_LEN) return true;
   uint16_t sec4k = (uint16_t)(file_off / FS_SECTOR_SIZE);
   uint8_t  sub   = (uint8_t)((file_off % FS_SECTOR_SIZE) / FM_SECTOR_SIZE);
   if (s_pic_cur_slot != slot || s_pic_cur_sec != (int16_t)sec4k) {
-    if (s_pic_dirty) fm_pic_flush_sector();
-    memcpy(s_pic_sec_buf, flash_pic_xip_ptr(slot) + (uint32_t)sec4k * FS_SECTOR_SIZE, FS_SECTOR_SIZE);
+    if (!fm_pic_push_active_to_pending()) return false;
+    memcpy(s_pic_buf[s_pic_w_idx], flash_pic_xip_ptr(slot) + (uint32_t)sec4k * FS_SECTOR_SIZE, FS_SECTOR_SIZE);
     s_pic_cur_slot = slot;
     s_pic_cur_sec  = (int16_t)sec4k;
     s_pic_sub_mask = 0;
-    s_pic_dirty    = false;
   }
-  memcpy(s_pic_sec_buf + (uint32_t)sub * FM_SECTOR_SIZE, sec512, FM_SECTOR_SIZE);
+  memcpy(s_pic_buf[s_pic_w_idx] + (uint32_t)sub * FM_SECTOR_SIZE, sec512, FM_SECTOR_SIZE);
   s_pic_sub_mask |= (uint8_t)(1u << sub);
-  s_pic_dirty     = true;
   s_pic_last_ms   = millis();
   if (s_pic_sub_mask == 0xFFu) {
-    fm_pic_flush_sector();
+    fm_pic_push_active_to_pending();
   }
+  return true;
 }
 
 // Загрузка файлов: сначала flash (FOBJ_*), при отсутствии валидного слота —  
@@ -474,8 +495,8 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
     if (s_files[f].read_only) return FM_SECTOR_SIZE;  
     if (f >= FM_PIC1 && f <= FM_PIC3) {
       uint8_t slot = (uint8_t)(f - FM_PIC1);
-      fm_pic_stage_512(slot, (lba - s_files[f].lba) * FM_SECTOR_SIZE, buffer);
-      return FM_SECTOR_SIZE;
+      return fm_pic_stage_512(slot, (lba - s_files[f].lba) * FM_SECTOR_SIZE, buffer)
+             ? (int32_t)FM_SECTOR_SIZE : 0;
     }
     uint8_t* d = file_data_ptr((FmFileId)f);  
     memcpy(d + (lba - s_files[f].lba) * FM_SECTOR_SIZE, buffer, FM_SECTOR_SIZE);  
@@ -494,13 +515,13 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
   if (lba >= FM_FREE_LBA) {  
     if (buffer[0] == 'B' && buffer[1] == 'M' &&
         (s_pic_pool_lba == 0 || lba < s_pic_pool_lba || lba >= s_pic_pool_lba + FM_PIC_CLUSTERS)) {
-      if (s_pic_dirty) fm_pic_flush_sector();
+      if (!fm_pic_push_active_to_pending()) return 0;
       s_pic_pool_lba = lba;
       if (s_pic_pool_slot >= flash_pic_slot_count()) s_pic_pool_slot = 0;
     }
     if (s_pic_pool_lba != 0 && lba >= s_pic_pool_lba && lba < s_pic_pool_lba + FM_PIC_CLUSTERS) {
-      fm_pic_stage_512(s_pic_pool_slot, (lba - s_pic_pool_lba) * FM_SECTOR_SIZE, buffer);
-      return FM_SECTOR_SIZE;
+      return fm_pic_stage_512(s_pic_pool_slot, (lba - s_pic_pool_lba) * FM_SECTOR_SIZE, buffer)
+             ? (int32_t)FM_SECTOR_SIZE : 0;
     }
     uint32_t off = (lba - FM_FREE_LBA) * FM_SECTOR_SIZE;  
     if (off < sizeof(s_shadow)) {  
@@ -599,8 +620,13 @@ void fm_update() {
 
   // Команда REENUM: полный detach/attach — сбрасывает кэш Windows,      
   // COM-порт падает на ~1 с. Та же защита от записи хоста.      
-  if (s_pic_cur_sec >= 0 && (uint32_t)(millis() - s_pic_last_ms) > 300) {
-    fm_pic_flush_sector();
+  fm_pic_commit_pending();
+  if (s_pic_cur_sec >= 0 && !s_pic_pend_flag && (uint32_t)(millis() - s_pic_last_ms) > 400) {
+    fm_pic_push_active_to_pending();
+    fm_pic_commit_pending();
+  }
+  if (s_pic_pool_lba != 0 && !s_pic_pend_flag && s_pic_cur_sec < 0 &&
+      (uint32_t)(millis() - s_pic_last_ms) > 2500) {
     s_pic_pool_lba = 0;
   }
 

@@ -109,3 +109,5 @@ void fm_request_reenum(void);            // ручной re-enum (команда
 
 bool fm_save_inflight(void);   // запись хоста принята, дебаунс/парсер ещё идёт
 
+bool fm_pic_busy(void);
+
