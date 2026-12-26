@@ -13,6 +13,7 @@
 #include "../diagnostics.h"
 #include "../disp/oled.h"
 #include "../vfo/vfo_iface.h"
+#include "../vfo/vfo.h"
 #include "../trx/tx_seq.h"
 #include "../sensors/sensors.h"
 #include "../gps/gps.h"
@@ -544,20 +545,19 @@ static void on_single_click(void) {
   if (s_screen == UI_NORMAL) {
     if (keyer_cw_tx_mode()) {
       s_cursor_mode = !s_cursor_mode;
+    } else if (rt.is_transmitting || rt.state == ST_TX_PREPARE || rt.state == ST_TX_ACTIVE) {
+      beacon_request_tx_stop(TX_STOP_CMD);
     } else if (s_bcn_view >= 3) {
-      if (rt.is_transmitting || rt.state == ST_TX_PREPARE || rt.state == ST_TX_ACTIVE) {
-        beacon_request_tx_stop(TX_STOP_CMD);
-      } else {
-        uint8_t tlist[MAX_SCHEDULE_TASKS];
-        uint8_t n = bcn_collect_tasks(tlist);
-        uint8_t pos = (uint8_t)(s_bcn_view - 3);
-        if (pos < n) {
-          beacon_manual_run_task(tlist[pos]);
-          s_bcn_view = 0; // автопереход на крупный экран бегущей строки эфира
-        }
+      uint8_t tlist[MAX_SCHEDULE_TASKS];
+      uint8_t n = bcn_collect_tasks(tlist);
+      uint8_t pos = (uint8_t)(s_bcn_view - 3);
+      if (pos < n) {
+        beacon_manual_run_task(tlist[pos]);
+        s_bcn_view = 0; // автопереход на крупный экран бегущей строки эфира
       }
     }
-  } else if (s_screen == UI_CW_LIST) {
+  }
+  else if (s_screen == UI_CW_LIST) {
     s_screen = UI_CW_EDIT;
   } else if (s_screen == UI_CW_EDIT) {
     s_screen = UI_CW_LIST;
@@ -740,13 +740,8 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big_txt, size_t big_
       f = keyer_get_freq_hz();
     } else {
       f = tx_seq_freq_hz();
-      if (f == 0) {
-        TaskItem* tasks = scheduler_tasks();
-        for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {
-          if (tasks[i].active && tasks[i].freq_hz > 0) { f = tasks[i].freq_hz; break; }
-        }
-      }
-      if (f == 0) f = keyer_get_freq_hz();
+      if (f == 0) f = scheduler_next_task_freq_hz();
+      if (f == 0) f = hw_cfg.panel_freq_hz;
     }
     if (f > 256000000UL) f = 256000000UL;
     snprintf(big_txt, big_len, "%8lu", (unsigned long)(f / 10UL));
@@ -786,22 +781,19 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big_txt, size_t big_
       *progress_px = (px == 0) ? 1u : px;
       return;
     }
-    // Простой (IDLE): крупная частота следующей активной задачи + статус сверху
-    uint32_t f_next = 0;
-    TaskItem* tasks = scheduler_tasks();
-    for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {
-      if (tasks[i].active && tasks[i].freq_hz > 0) { f_next = tasks[i].freq_hz; break; }
-    }
-    if (f_next == 0) f_next = keyer_get_freq_hz();
+    // Простой (IDLE): крупная частота ближайшей по времени задачи из расписания
+    uint32_t f_next = scheduler_next_task_freq_hz();
+    if (f_next == 0) f_next = hw_cfg.panel_freq_hz;
     if (f_next > 256000000UL) f_next = 256000000UL;
     uint32_t due = scheduler_next_due_sec();
-    const char* be = (rt.active_backend == VFO_BACKEND_DDS)    ? "DDS" :
-                     (rt.active_backend == VFO_BACKEND_SI5351) ? "SI"  : "--";
+    const char* be = (rt.active_backend == VFO_BACKEND_SI5351) ? "SI"   :
+                     (rt.active_backend == VFO_BACKEND_DDS)    ?
+                       ((active_topology == DDS_TOPO_PIO) ? "PDDS" : "DDS") : "--";
     if (due != 0xFFFFFFFFUL) {
-      snprintf(line0, len0, "IDLE %02lu:%02lu       %s",
+      snprintf(line0, len0, "IDLE %02lu:%02lu      %4s",
                (unsigned long)(due / 60UL), (unsigned long)(due % 60UL), be);
     } else {
-      snprintf(line0, len0, "IDLE НЕТ ЗАДАЧ   %s", be);
+      snprintf(line0, len0, "IDLE НЕТ ЗАДАЧ  %4s", be);
     }
     snprintf(big_txt, big_len, "%8lu", (unsigned long)(f_next / 10UL));
     return;

@@ -415,25 +415,30 @@ static void st_tx_prepare() {
   rt.is_transmitting = true;
   disp_poll();
 
-  // Поднимаем тракт: ФНЧ поддиапазона -> питание Si5351 -> УМ -> несущая
+  // Поднимаем тракт: ФНЧ поддиапазона -> питание Si5351 -> УМ
   power_set_subband(freq_hz);
   if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
   delay(5); // пауза на срабатывание реле ФНЧ до подачи ВЧ
   power_set_amp(true);
-  if (!vfo_key(true)) {  
-    diag_event(EV_TX_ABORT, 0xE2);        // vfo_key/start fail  
-    power_set_amp(false);
-    power_subband_off();
-    s_tx_task = -1;  
-    beacon_tx_release(TX_OWNER_SCHED);  
-    beacon_set_state(ST_IDLE);  
-    return;  
-  }  
-  led_tx(true);
-  
+
   rt.is_transmitting = true;
   wd_resume(WD_CH_TX);
   diag_event(EV_TX_START, (uint8_t)s_tx_task);
+
+  bool is_ook_start = (mode_id == MODE_CW || mode_id == MODE_QRSS || s_mode == mode_seq());
+  if (!is_ook_start) {
+    if (!vfo_key(true)) {
+      diag_event(EV_TX_ABORT, 0xE2);
+      power_set_amp(false);
+      power_subband_off();
+      rt.is_transmitting = false;
+      s_tx_task = -1;
+      beacon_tx_release(TX_OWNER_SCHED);
+      beacon_set_state(ST_IDLE);
+      return;
+    }
+    led_tx(true);
+  }
   s_mode->start(time_us_64());
   beacon_set_state(ST_TX_ACTIVE);
 }
@@ -697,12 +702,14 @@ void loop() {
   gui_status_poll();            // репортер [ST] — Core 0, рядом с serial_cmd  
   vfo_poll();
   keyer_poll();   // опрос педалей 1 мс; внутри — конфликт с расписанием и сторож
+
   bool fast_tx = (rt.state == ST_TX_ACTIVE && (s_mode == mode_sstv() || s_mode == mode_psk31() || s_mode == mode_mfsk16() || s_mode == mode_thor())) || fm_pic_busy();
 
+  enc_ui_poll();    // быстрый опрос кнопки и валкодера (< 2 мкс) — СТОП работает в любой моде!
   if (!fast_tx) {
-    enc_ui_poll();  // опрос энкодера, жестов кнопки и таймера автосохранения 10 с
-    disp_poll();    // мгновенное обновление экрана (400 кГц I2C, 1 страница ~3.5 мс)
+    disp_poll();    // обновление OLED (400 кГц I2C, 1 страница ~3.5 мс)
   }
+
   // Во время работы на ключе, быстрых мод или USB-записи картинки пропускаем фоновые опросы
   if (!fast_tx && !keyer_paddle() && !keyer_tx()) {
 
@@ -753,5 +760,4 @@ void loop1()  {
   vfo_pdds_poll();          // обработка смены тона при key_up
   if (!vfo_dds_running() && !vfo_pdds_running()) sleep_ms(1);
 }
-
 

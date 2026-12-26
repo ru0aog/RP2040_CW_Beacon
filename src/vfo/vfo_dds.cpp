@@ -490,11 +490,16 @@ bool vfo_dds_tune_raw(uint8_t pin, const DdsPllConfig* pll) {
     dds_carrier_hz = (double)out_hz * 256.0 /      
                      ((double)pll->gpout_div_q8 + (double)pll->dither_step / 4294967296.0);           
     
-    // clk_gpoutN -> pll_usb, делитель 24.8, enable    
-    clock_configure(dds_clk_idx, 0,    
-                    CLOCKS_CLK_GPOUT0_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB,    
-                    out_hz, (uint32_t)lrint(dds_carrier_hz));    
-    clocks_hw->clk[dds_clk_idx].div = pll->gpout_div_q8;  // точный делитель    
+    // Прямая настройка clk_gpoutN без clock_configure():
+    // исключает цикл «выкл -> глитч AUXSRC -> вкл» и преждевременный вывод на GP21
+    gpio_set_function(pin, GPIO_FUNC_SIO);
+    gpio_set_dir(pin, GPIO_OUT);
+    gpio_put(pin, 0);
+    hw_clear_bits(&clocks_hw->clk[dds_clk_idx].ctrl, CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS);
+    hw_write_masked(&clocks_hw->clk[dds_clk_idx].ctrl,
+                    CLOCKS_CLK_GPOUT0_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB << CLOCKS_CLK_GPOUT0_CTRL_AUXSRC_LSB,
+                    CLOCKS_CLK_GPOUT0_CTRL_AUXSRC_BITS);
+    clocks_hw->clk[dds_clk_idx].div = pll->gpout_div_q8;
     
     dds_target_div_q8 = pll->gpout_div_q8;      
 #if DDS_DITHER_EN    
@@ -506,7 +511,13 @@ bool vfo_dds_tune_raw(uint8_t pin, const DdsPllConfig* pll) {
     __dmb();
     dds_tone_changed  = true;      
 
-    
+    dds_running = true;  
+    // Ждём подтверждения загрузки нового делителя от Core 1 (до 2 мс)
+    uint32_t t_sync = time_us_32();
+    while (dds_tone_changed && (uint32_t)(time_us_32() - t_sync) < 2000u) {
+        tight_loop_contents();
+    }
+
     Serial.printf("[1T] pin=%u pll_out=%lu div_q8=%lu (%lu.%03lu) step=%lu %s\n",  
                 (unsigned)pin, (unsigned long)out_hz,  
                 (unsigned long)pll->gpout_div_q8,  
@@ -515,9 +526,7 @@ bool vfo_dds_tune_raw(uint8_t pin, const DdsPllConfig* pll) {
                 (unsigned long)pll->dither_step,  
                 (pll->dither_step == 0) ? "STATIC" : "DITHER");  
     
-    gpio_set_function(pin, GPIO_FUNC_GPCK);    
-    dds_running = true;  
-    vfo_dds_key(true);  
+    vfo_dds_key(false);
     return true;  
 }  
   
@@ -596,17 +605,19 @@ void __not_in_flash_func(vfo_dds_poll)(void) {
 void vfo_dds_key(bool on) {    
     if (!dds_running) return;    
     if (on) {    
+        hw_set_bits(&clocks_hw->clk[dds_clk_idx].ctrl, CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS);    
+        busy_wait_us(150);                              // прогрев делителя и MASH до подключения пина    
         gpio_disable_pulls(dds_pin);                    // снять pull-down на время TX    
-        gpio_set_function(dds_pin, GPIO_FUNC_GPCK);     // пин обратно на clk_gpout    
-        clocks_hw->clk[dds_clk_idx].ctrl |=  CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS;    
+        gpio_set_function(dds_pin, GPIO_FUNC_GPCK);     // подключаем пин к уже стабильному такту    
     } else {    
-        clocks_hw->clk[dds_clk_idx].ctrl &= ~CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS;    
-        gpio_set_function(dds_pin, GPIO_FUNC_SIO);      // отсоединить от gpout    
-        gpio_set_dir(dds_pin, GPIO_IN);                 // Hi-Z    
-        gpio_pull_down(dds_pin);                        // высокоомный ноль в паузе    
+        gpio_set_function(dds_pin, GPIO_FUNC_SIO);      // сначала отключаем пин от такта    
+        gpio_set_dir(dds_pin, GPIO_OUT);    
+        gpio_put(dds_pin, 0);    
+        hw_clear_bits(&clocks_hw->clk[dds_clk_idx].ctrl, CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS);    
     }    
     dds_key_on = on;    
 }
+
   
 // ----------------------------------------------------------------------------  
 // DDSOFF — полный выход: gpout off, домены на pll_usb 48 МГц,  
@@ -614,12 +625,12 @@ void vfo_dds_key(bool on) {
 // ----------------------------------------------------------------------------  
   
 void vfo_dds_exit(void) {    
-    // Гасим несущую и отпускаем пин    
+    // Гасим несущую и прижимаем пин к жёсткому нулю    
     if (dds_running) {      
         vfo_dds_key(false);      
         gpio_set_function(dds_pin, GPIO_FUNC_SIO);      
-        gpio_set_dir(dds_pin, GPIO_IN);      
-        gpio_pull_down(dds_pin);                        // Hi-Z + ноль после TX    
+        gpio_set_dir(dds_pin, GPIO_OUT);      
+        gpio_put(dds_pin, 0);                           // жёсткий ноль после TX    
         dds_running = false;      
     }
     if (!dds_inited) return;    
@@ -638,8 +649,8 @@ void vfo_dds_release(void) {
     if (!dds_running) return;      
     hw_clear_bits(&clocks_hw->clk[dds_clk_idx].ctrl, CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS);      
     gpio_set_function(dds_pin, GPIO_FUNC_SIO);    
-    gpio_set_dir(dds_pin, GPIO_IN);    
-    gpio_pull_down(dds_pin);                            // Hi-Z + ноль    
+    gpio_set_dir(dds_pin, GPIO_OUT);    
+    gpio_put(dds_pin, 0);                               // жёсткий ноль    
     dds_running = false;      
 }
 

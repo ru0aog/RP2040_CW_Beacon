@@ -200,6 +200,9 @@ static void cw_start(uint64_t t0_us) {
     s_pos         = 0;    
     s_finished    = (s_total == 0);    
     s_printed_chr = -1;    
+    if (s_total > 0 && s_key[0] == 0) {
+        vfo_key(false);   // сразу гасим стартовую несущую из st_tx_prepare() до первого знака
+    }
 }
   
 // ----------------------------------------------------------------------------  

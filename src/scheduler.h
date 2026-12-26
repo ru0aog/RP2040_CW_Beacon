@@ -70,5 +70,9 @@ int32_t scheduler_last_tx_end_sec();
 // 0 = слот активен сейчас; -1 = нет задач / RTC невалиден.  
 int32_t scheduler_next_due_sec();
 
+// Частота (Гц) ближайшей по времени активной задачи из расписания (0 = активных задач нет).
+uint32_t scheduler_next_task_freq_hz();
+
 // Отладочная печать расписания.  
 void scheduler_print();  
+

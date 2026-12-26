@@ -311,8 +311,91 @@ int32_t scheduler_next_due_sec() {
   return best;    
 }    
 
+uint32_t scheduler_next_task_freq_hz() {
+  // 1. Если сейчас взведено следующее звено цепочки NEXT — показываем его частоту
+  if (s_chain_next_idx >= 0 && s_chain_next_idx < MAX_SCHEDULE_TASKS) {
+    TaskItem* nt = &s_tasks[s_chain_next_idx];
+    if (nt->active && nt->freq_hz > 0) return nt->freq_hz;
+  }
+
+  // 2. Если RTC валиден — ищем активную задачу с минимальным временем до старта
+  if (rt.rtc_time_valid) {
+    uint16_t y; uint8_t mo, d, h, mi, sec, wd;
+    if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {
+      uint16_t now_min   = (uint16_t)h * 60 + mi;
+      uint32_t now_sec_d = (uint32_t)h * 3600UL + (uint32_t)mi * 60UL + sec;
+      int32_t  best_sec  = -1;
+      uint32_t best_freq = 0;
+
+      for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {
+        TaskItem* t = &s_tasks[i];
+        if (!t->active || t->is_next || t->freq_hz == 0) continue;
+        if (t->days && !(t->days & (1u << wd))) continue;
+
+        uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;
+        uint16_t e = (uint16_t)t->end_hour   * 60 + t->end_min;
+        int32_t cand = -1;
+
+        if (t->interval_sec) {
+          if (s_last_tx_end_s < 0) {
+            cand = in_window(t, now_min) ? 0
+                 : (int32_t)(((s * 60UL) > now_sec_d) ? (s * 60UL - now_sec_d)
+                                                      : (s * 60UL + 86400UL - now_sec_d));
+          } else {
+            uint32_t due = ((uint32_t)s_last_tx_end_s + t->interval_sec) % 86400UL;
+            uint32_t elapsed = (now_sec_d >= (uint32_t)s_last_tx_end_s)
+                             ? (now_sec_d - (uint32_t)s_last_tx_end_s)
+                             : (now_sec_d + 86400UL - (uint32_t)s_last_tx_end_s);
+            if (elapsed >= t->interval_sec) {
+              cand = in_window(t, now_min) ? 0
+                   : (int32_t)(((s * 60UL) > now_sec_d) ? (s * 60UL - now_sec_d)
+                                                        : (s * 60UL + 86400UL - now_sec_d));
+            } else {
+              uint32_t delta = t->interval_sec - elapsed;
+              uint16_t due_min = (uint16_t)((due / 60UL) % 1440UL);
+              cand = in_window(t, due_min) ? (int32_t)delta
+                   : (int32_t)(((s * 60UL) > now_sec_d) ? (s * 60UL - now_sec_d)
+                                                        : (s * 60UL + 86400UL - now_sec_d));
+            }
+          }
+        } else {
+          if (in_window(t, now_min)) {
+            uint16_t off = (now_min >= s) ? (uint16_t)(now_min - s)
+                                        : (uint16_t)(now_min + 1440 - s);
+            if (t->interval_min == 0) {
+              cand = (off == 0) ? 0 : -1;
+            } else {
+              uint32_t next = (uint32_t)s + (uint32_t)(off / t->interval_min + 1) * t->interval_min;
+              uint16_t e2 = (e > s) ? e : (uint16_t)(e + 1440);
+              if (next - s <= (uint32_t)(e2 - s))
+                cand = (int32_t)(next * 60UL - now_sec_d);
+            }
+          }
+          if (cand < 0) {
+            uint32_t open_s = (uint32_t)s * 60UL;
+            cand = (open_s > now_sec_d) ? (int32_t)(open_s - now_sec_d)
+                                        : (int32_t)(open_s + 86400UL - now_sec_d);
+          }
+        }
+        if (best_sec < 0 || cand < best_sec) {
+          best_sec  = cand;
+          best_freq = t->freq_hz;
+        }
+      }
+      if (best_freq > 0) return best_freq;
+    }
+  }
+
+  // 3. Резерв (если RTC не установлен или нет задач на сегодня): первая активная задача в таблице
+  for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {
+    if (s_tasks[i].active && s_tasks[i].freq_hz > 0) return s_tasks[i].freq_hz;
+  }
+  return 0;
+}
+
 // ----------------------------------------------------------------------------  
 void scheduler_print() {  
+
   Serial.println(F("=== Расписание передач ==="));  
   for (uint8_t i = 0; i < MAX_SCHEDULE_TASKS; i++) {  
     TaskItem* t = &s_tasks[i];  

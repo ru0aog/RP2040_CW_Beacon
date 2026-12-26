@@ -272,6 +272,7 @@ static void tx_begin(void) {
       s_st = KS_IDLE;  
       return;  
     }  
+    vfo_key(false);
     s_grid_freq = f;  
   }
   s_prep_due_ms = 0;
@@ -479,6 +480,7 @@ void keyer_poll(void) {
     if (f && s_grid_freq != f && !s_key_down && !rt.is_transmitting) {
       if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
       if (vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {
+        vfo_key(false);   // не допускаем выход несущей в эфир после прогрева сетки!
         s_grid_freq = f;
         Serial.printf("[KEY] сетка %lu Hz рассчитана и прогрета\n", (unsigned long)f);
       }
