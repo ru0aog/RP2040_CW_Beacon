@@ -64,12 +64,17 @@ CW_WPM_PRESETS = ("12", "15", "18", "20", "25", "30", "35", "40")
 # Подрежимы для многорежимных мод: имя -> (числовой_param_GTX, код_RSID_по_rsid_defs.cxx)
 SUBMODE_MAP = {
     "SSTV": {
-        "Robot 36 (36 с)": (36, 0),
-        "Robot 72 (72 с)": (72, 0),
-        "Martin M1 (114 с)": (1, 0),
-        "Martin M2 (58 с)": (2, 0),
-        "Scottie S1 (110 с)": (11, 0),
-        "Scottie S2 (71 с)": (12, 0),
+        "Robot 24 B/W (24с)": (24, 0),
+        "Robot 36 (36с)": (36, 0),
+        "Robot 72 (72с)": (72, 0),
+        "PD 50 (50с)": (50, 0),
+        "PD 90 (90с)": (90, 0),
+        "Martin M1 (114с)": (1, 0),
+        "Martin M2 (58с)": (2, 0),
+        "Scottie S1 (110с)": (11, 0),
+        "Scottie S2 (71с)": (12, 0),
+        "Scottie DX (269с)": (76, 0),
+        "Wraase SC2-180 (182с)": (180, 0),
     },
     "WSPR": {
         "0 дБм (1 мВт)": (0, 0), "3 дБм (2 мВт)": (3, 0),
@@ -141,7 +146,7 @@ SUBMODE_MAP = {
     },
 }
 SUBMODE_DEFAULTS = {
-    "SSTV": "Robot 36 (36 с)",
+    "SSTV": "Robot 36 (36с)",
     "WSPR": "20 дБм (100 мВт)",
     "FT8": "FT8 (8-FSK, 15с)",
     "PSK31": "BPSK31 (31.25 бод)",
@@ -558,10 +563,10 @@ class BeaconPanel(tk.Tk):
 
         # выбор слота картинки для SSTV (вместо надписи "выбор подрежима")
         self.sstv_slot_lbl = ttk.Label(tx, text="Картинка:")
-        self.sstv_slot_var = tk.StringVar(value="Слот #1 (PIC_01.BMP)")
+        self.sstv_slot_var = tk.StringVar(value="Слот #1")
         self.sstv_slot_cb  = ttk.Combobox(
-            tx, textvariable=self.sstv_slot_var, width=20, state="readonly",
-            values=("Слот #1 (PIC_01.BMP)", "Слот #2 (PIC_02.BMP)", "Слот #3 (PIC_03.BMP)"),
+            tx, textvariable=self.sstv_slot_var, width=10, state="readonly",
+            values=("Слот #1", "Слот #2", "Слот #3"),
         )
 
         # параметры WHELL (шрифт, шаг пикселей по частоте, длительность пикселя)
@@ -799,7 +804,7 @@ class BeaconPanel(tk.Tk):
             self.param_lbl.config(text=hint + ":")
             self.param_ent.grid(row=1, column=1, padx=(2, 10), pady=(2, 4), sticky="w")
             opts = tuple(SUBMODE_MAP[mode].keys())
-            self.param_ent.config(width=17, state="readonly", values=opts)
+            self.param_ent.config(width=22, state="readonly", values=opts)
             self.param_var.set(SUBMODE_DEFAULTS[mode])
             if mode == "SSTV":
                 self.param_tip_lbl.grid_remove()
@@ -2249,7 +2254,7 @@ class SstvPictureEditor(tk.Toplevel):
         if self.panel.mode_var.get() != "SSTV":
             self.panel.mode_var.set("SSTV")
             self.panel._on_mode()
-        self.panel.sstv_slot_var.set(f"Слот #{slot_id} (PIC_{slot_id:02d}.BMP)")
+        self.panel.sstv_slot_var.set(f"Слот #{slot_id}")
         self._load_from_beacon_drive(silent=True)
         self._render_preview()
 

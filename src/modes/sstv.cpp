@@ -30,12 +30,17 @@ extern const uint8_t FONT5x7[95][5];
 #define TONE_WHITE        176         // 2300 Гц (100%, 128 градаций)
 
 enum SstvSub : uint8_t {
-  SSTV_R36 = 0,
-  SSTV_R72 = 1,
-  SSTV_M1  = 2,
-  SSTV_M2  = 3,
-  SSTV_S1  = 4,
-  SSTV_S2  = 5,
+  SSTV_R36   = 0,
+  SSTV_R72   = 1,
+  SSTV_R24BW = 2,
+  SSTV_M1    = 3,
+  SSTV_M2    = 4,
+  SSTV_S1    = 5,
+  SSTV_S2    = 6,
+  SSTV_SDX   = 7,
+  SSTV_PD50  = 8,
+  SSTV_PD90  = 9,
+  SSTV_SC180 = 10,
 };
 
 struct SstvSpec {
@@ -48,13 +53,18 @@ struct SstvSpec {
   uint32_t chroma_us;  // для Robot: длительность канала цветности
 };
 
-static const SstvSpec kSpecs[6] = {
-  { 8,  240, 9000,  3000, 4500,  88000,  44000 }, // Robot 36
-  { 12, 240, 9000,  3000, 4500, 138000,  69000 }, // Robot 72
-  { 44, 256, 4862,   572,  572, 146432,      0 }, // Martin M1
-  { 40, 256, 4862,   572,  572,  73216,      0 }, // Martin M2
-  { 60, 256, 9000,  1500, 1500, 138240,      0 }, // Scottie S1
-  { 56, 256, 9000,  1500, 1500,  88064,      0 }, // Scottie S2
+static const SstvSpec kSpecs[11] = {
+  { 8,  240,  9000, 3000, 4500,  88000, 44000 }, // Robot 36
+  { 12, 240,  9000, 3000, 4500, 138000, 69000 }, // Robot 72
+  { 10, 240,  7000, 3000,    0,  93000,     0 }, // Robot 24 B/W (ч/б)
+  { 44, 256,  4862,  572,  572, 146432,     0 }, // Martin M1
+  { 40, 256,  4862,  572,  572,  73216,     0 }, // Martin M2
+  { 60, 256,  9000, 1500, 1500, 138240,     0 }, // Scottie S1
+  { 56, 256,  9000, 1500, 1500,  88064,     0 }, // Scottie S2
+  { 76, 256,  9000, 1500, 1500, 345600,     0 }, // Scottie DX
+  { 93, 256, 20000, 2080,    0,  91520,     0 }, // PD 50 (пары строк)
+  { 99, 256, 20000, 2080,    0, 170240,     0 }, // PD 90 (пары строк)
+  { 55, 256,  5522,  500,    0, 235000,     0 }, // Wraase SC2-180 (R -> G -> B)
 };
 
 static ModeDesc s_desc = {
@@ -88,12 +98,17 @@ static uint8_t  s_pic_id     = 0; // 0=авто (PIC.BMP или #1), 1=Вышк�
 
 void sstv_set_submode(uint32_t submode) {
   switch (submode) {
-    case 72u: s_sub = SSTV_R72; break;
-    case 1u:  s_sub = SSTV_M1;  break;
-    case 2u:  s_sub = SSTV_M2;  break;
-    case 11u: s_sub = SSTV_S1;  break;
-    case 12u: s_sub = SSTV_S2;  break;
-    default:  s_sub = SSTV_R36; break;
+    case 72u:  s_sub = SSTV_R72;   break;
+    case 24u:  s_sub = SSTV_R24BW; break;
+    case 1u:   s_sub = SSTV_M1;    break;
+    case 2u:   s_sub = SSTV_M2;    break;
+    case 11u:  s_sub = SSTV_S1;    break;
+    case 12u:  s_sub = SSTV_S2;    break;
+    case 76u:  s_sub = SSTV_SDX;   break;
+    case 50u:  s_sub = SSTV_PD50;  break;
+    case 90u:  s_sub = SSTV_PD90;  break;
+    case 180u: s_sub = SSTV_SC180; break;
+    default:   s_sub = SSTV_R36;   break;
   }
 }
 
@@ -235,7 +250,9 @@ static bool sstv_service(void) {
       s_substep = 0;
       s_pix     = 0;
       sstv_render_row(0, s_line_rgb);
-      if (s_sub == SSTV_R36) sstv_render_row(1, s_line_next);
+      if (s_sub == SSTV_R36 || s_sub == SSTV_PD50 || s_sub == SSTV_PD90) {
+        sstv_render_row(1, s_line_next);
+      }
       return true;
     }
     s_vis_step++;
@@ -257,6 +274,102 @@ static bool sstv_service(void) {
 
       while (time_us_64() < s_t0 + s_elapsed_us) {
         tight_loop_contents();
+      }
+
+      // Режимы PD 50 / PD 90 (Sync -> Porch -> Y0 -> Cr -> Cb -> Y1 — пара строк за цикл)
+      if (s_sub == SSTV_PD50 || s_sub == SSTV_PD90) {
+        if (s_substep == 0)      { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 1; }
+        else if (s_substep == 1) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 2; s_pix = 0; }
+        else if (s_substep == 2 || s_substep == 5) {
+          const uint8_t* rowp = (s_substep == 2) ? s_line_rgb : s_line_next;
+          uint8_t r = rowp[s_pix * 3 + 0];
+          uint8_t g = rowp[s_pix * 3 + 1];
+          uint8_t b = rowp[s_pix * 3 + 2];
+          uint8_t yv = (uint8_t)(16 + ((66 * r + 129 * g + 25 * b + 128) >> 8));
+          set_tone_fast(val_to_tone(yv));
+          s_elapsed_us += sp.chan_us / 320u;
+          if (++s_pix >= 320u) {
+            s_pix = 0;
+            if (s_substep == 2) { s_substep = 3; }
+            else {
+              s_row += 2u;
+              s_substep = 0;
+              wd_report(WD_CH_MAIN_LOOP);
+              if (s_row < sp.height) {
+                sstv_render_row(s_row, s_line_rgb);
+                if ((uint16_t)(s_row + 1u) < sp.height) sstv_render_row((uint16_t)(s_row + 1u), s_line_next);
+                if ((s_row & 7u) == 0) gui_status_set_char(0, s_row, sp.height);
+              }
+              return true;
+            }
+          }
+        } else {
+          // Усреднённая цветность Cr (s_substep==3) или Cb (s_substep==4) по паре строк
+          uint16_t r = ((uint16_t)s_line_rgb[s_pix * 3 + 0] + s_line_next[s_pix * 3 + 0]) >> 1;
+          uint16_t g = ((uint16_t)s_line_rgb[s_pix * 3 + 1] + s_line_next[s_pix * 3 + 1]) >> 1;
+          uint16_t b = ((uint16_t)s_line_rgb[s_pix * 3 + 2] + s_line_next[s_pix * 3 + 2]) >> 1;
+          int cv = (s_substep == 3)
+                   ? (128 + ((112 * (int)r - 94 * (int)g - 18 * (int)b + 128) >> 8))
+                   : (128 + ((-38 * (int)r - 74 * (int)g + 112 * (int)b + 128) >> 8));
+          if (cv < 0) cv = 0;
+          if (cv > 255) cv = 255;
+          set_tone_fast(val_to_tone((uint8_t)cv));
+          s_elapsed_us += sp.chan_us / 320u;
+          if (++s_pix >= 320u) { s_pix = 0; s_substep++; }
+        }
+        continue;
+      }
+
+      // Режим Wraase SC2-180 (Sync -> Porch -> R -> G -> B без разделителей)
+      if (s_sub == SSTV_SC180) {
+        if (s_substep == 0)      { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 1; }
+        else if (s_substep == 1) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 2; s_pix = 0; }
+        else {
+          uint8_t ch = (uint8_t)(s_substep - 2u); // 0=R, 1=G, 2=B
+          set_tone_fast(val_to_tone(s_line_rgb[s_pix * 3 + ch]));
+          s_elapsed_us += sp.chan_us / 320u;
+          if (++s_pix >= 320u) {
+            s_pix = 0;
+            if (s_substep < 4) { s_substep++; }
+            else {
+              s_row++;
+              s_substep = 0;
+              wd_report(WD_CH_MAIN_LOOP);
+              if (s_row < sp.height) {
+                sstv_render_row(s_row, s_line_rgb);
+                if ((s_row & 7u) == 0) gui_status_set_char(0, s_row, sp.height);
+              }
+              return true;
+            }
+          }
+        }
+        continue;
+      }
+
+      // Режим Robot 24 B/W (Sync -> Porch -> Y, ч/б 240 строк)
+      if (s_sub == SSTV_R24BW) {
+        if (s_substep == 0)      { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 1; }
+        else if (s_substep == 1) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 2; s_pix = 0; }
+        else {
+          uint8_t r = s_line_rgb[s_pix * 3 + 0];
+          uint8_t g = s_line_rgb[s_pix * 3 + 1];
+          uint8_t b = s_line_rgb[s_pix * 3 + 2];
+          uint8_t yv = (uint8_t)(16 + ((66 * r + 129 * g + 25 * b + 128) >> 8));
+          set_tone_fast(val_to_tone(yv));
+          s_elapsed_us += sp.chan_us / 320u;
+          if (++s_pix >= 320u) {
+            s_pix = 0;
+            s_row++;
+            s_substep = 0;
+            wd_report(WD_CH_MAIN_LOOP);
+            if (s_row < sp.height) {
+              sstv_render_row(s_row, s_line_rgb);
+              if ((s_row & 7u) == 0) gui_status_set_char(0, s_row, sp.height);
+            }
+            return true;
+          }
+        }
+        continue;
       }
 
       // Режимы Martin M1/M2 (Sync -> Porch -> G -> Sep -> B -> Sep -> R -> Sep)
@@ -286,8 +399,8 @@ static bool sstv_service(void) {
         continue;
       }
 
-      // Режимы Scottie S1/S2 (Sep -> G -> Sep -> B -> Sync -> Porch -> R)
-      if (s_sub == SSTV_S1 || s_sub == SSTV_S2) {
+      // Режимы Scottie S1/S2/DX (Sep -> G -> Sep -> B -> Sync -> Porch -> R)
+      if (s_sub == SSTV_S1 || s_sub == SSTV_S2 || s_sub == SSTV_SDX) {
         if (s_substep == 0)      { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.sep_us;   s_substep = 1; s_pix = 0; }
         else if (s_substep == 1) {
           set_tone_fast(val_to_tone(s_line_rgb[s_pix * 3 + 1]));
