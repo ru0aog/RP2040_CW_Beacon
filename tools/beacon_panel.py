@@ -548,6 +548,26 @@ class BeaconPanel(tk.Tk):
             values=("Слот #1 (PIC_01.BMP)", "Слот #2 (PIC_02.BMP)", "Слот #3 (PIC_03.BMP)"),
         )
 
+        # параметры WHELL (шрифт, шаг пикселей по частоте, длительность пикселя)
+        self.whell_font_lbl = ttk.Label(tx, text="Шрифт:")
+        self.whell_font_var = tk.StringVar(value="7×14 (тонкий)")
+        self.whell_font_cb  = ttk.Combobox(
+            tx, textvariable=self.whell_font_var, width=14, state="readonly",
+            values=("7×14 (тонкий)", "16×24 (жирный)"),
+        )
+        self.whell_step_lbl = ttk.Label(tx, text="Шаг, Гц:")
+        self.whell_step_var = tk.StringVar(value="50")
+        self.whell_step_cb  = ttk.Combobox(
+            tx, textvariable=self.whell_step_var, width=5, state="normal",
+            values=("15", "20", "25", "35", "50", "75", "100"),
+        )
+        self.whell_ms_lbl = ttk.Label(tx, text="Пикс, мс:")
+        self.whell_ms_var = tk.StringVar(value="50")
+        self.whell_ms_cb  = ttk.Combobox(
+            tx, textvariable=self.whell_ms_var, width=5, state="normal",
+            values=("15", "20", "25", "35", "50", "75"),
+        )
+
         # --- Строка 2: Текст и кнопки ---
         ttk.Label(tx, text="Текст:").grid(row=2, column=0, sticky="w", padx=(4, 2), pady=(2, 2))    
         self.text_var = tk.StringVar(value="--- TEST RU0AOG/B ---")  
@@ -736,6 +756,10 @@ class BeaconPanel(tk.Tk):
 
         self.sstv_slot_lbl.grid_remove()
         self.sstv_slot_cb.grid_remove()
+        for w in (self.whell_font_lbl, self.whell_font_cb,
+                  self.whell_step_lbl, self.whell_step_cb,
+                  self.whell_ms_lbl, self.whell_ms_cb):
+            w.grid_remove()
 
         if mode == "RTTY":          
             self.param_lbl.grid(row=1, column=0, sticky="w", padx=(4, 2), pady=(2, 4))
@@ -786,6 +810,19 @@ class BeaconPanel(tk.Tk):
             else:    
                 self.param_tip_lbl.config(text="скорость (5..40 WPM)")
                 self.param_tip_lbl.grid(row=1, column=2, columnspan=4, sticky="w", pady=(2, 4))
+        elif mode == "WHELL":
+            self.rtty_shift_lbl.grid_remove()
+            self.rtty_shift_ent.grid_remove()
+            self.rtty_inv_chk.grid_remove()
+            self.param_lbl.grid_remove()
+            self.param_ent.grid_remove()
+            self.param_tip_lbl.grid_remove()
+            self.whell_font_lbl.grid(row=1, column=0, sticky="w", padx=(4, 2), pady=(2, 4))
+            self.whell_font_cb.grid(row=1, column=1, padx=(2, 8), pady=(2, 4), sticky="w")
+            self.whell_step_lbl.grid(row=1, column=2, sticky="w", pady=(2, 4))
+            self.whell_step_cb.grid(row=1, column=3, padx=(2, 8), pady=(2, 4), sticky="w")
+            self.whell_ms_lbl.grid(row=1, column=4, sticky="w", pady=(2, 4))
+            self.whell_ms_cb.grid(row=1, column=5, padx=(2, 4), pady=(2, 4), sticky="w")
         else:
             # безпараметровая мода: оставляем строку 1 видимой с подписью-заглушкой
             self.rtty_shift_lbl.grid_remove()  
@@ -890,6 +927,17 @@ class BeaconPanel(tk.Tk):
                 sub_entry = SUBMODE_MAP[mode].get(param)
                 if sub_entry:
                     parts.append(str(sub_entry[0]))
+            elif mode == "WHELL":
+                fid = 1 if self.whell_font_var.get().startswith("16") else 0
+                try:
+                    st_hz = max(5, min(500, int(float(self.whell_step_var.get()))))
+                except ValueError:
+                    st_hz = 50
+                try:
+                    px_ms = max(5, min(250, int(float(self.whell_ms_var.get()))))
+                except ValueError:
+                    px_ms = 50
+                parts.append(str(fid * 100000 + st_hz * 100 + px_ms))
             elif PARAM_HINT.get(mode) and param:
                 try:
                     param = str(int(float(param)))

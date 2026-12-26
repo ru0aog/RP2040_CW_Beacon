@@ -1,4 +1,5 @@
 // ---------------------------------------------------------------------------
+// src/fonts/big_font_extended.cpp 
 // Шрифт 16x24: сгенерировано из PxPlus_IBM_VGA8.ttf
 // size=21px  baseline=15px  threshold=60  matrix=16x24
 // Формат GDDRAM: page0 = верхние 8 px, бит0 = верхний пиксель. Страниц: 3.

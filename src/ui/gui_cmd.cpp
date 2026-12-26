@@ -252,6 +252,7 @@ void gui_cmd_gtx(char* arg) {
     case MODE_QRSS:
     case MODE_FT8:
     case MODE_PSK31:
+    case MODE_WHELL:
         g_tx_submode = (param > 0) ? (uint32_t)param : 0;
         break;
     case MODE_SSTV:
@@ -261,7 +262,7 @@ void gui_cmd_gtx(char* arg) {
         g_tx_submode = (param >= 0) ? (uint32_t)param : 20;
         break;
     default:  
-        break;   // HELL/WHELL/JTTY/AX25 — без параметров  
+        break;   // HELL/JTTY — без параметров  
     }  
   
     strncpy(g_tx_text, arg, sizeof(g_tx_text) - 1);  

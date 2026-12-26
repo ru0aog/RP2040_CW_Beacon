@@ -338,21 +338,21 @@ void scheduler_print() {
                      (t->mode == MODE_PSK31)     ? "PSK"  :
                      (t->mode == MODE_SSTV)      ? "SSTV" : "?";
     if (t->is_next)
-      Serial.printf("[TASK_%02d] mode=%-4s trigger=NEXT delay=S%lus freq=%lu Hz param=%u custom_msg=%uB\n",
+      Serial.printf("[TASK_%02d] mode=%-4s trigger=NEXT delay=S%lus freq=%lu Hz param=%lu custom_msg=%uB\n",
                     i, mn, (unsigned long)t->interval_sec, (unsigned long)t->freq_hz,
-                    t->param, (unsigned)t->msg_len);
+                    (unsigned long)t->param, (unsigned)t->msg_len);
     else if (t->interval_sec)    
       Serial.printf("[TASK_%02d] mode=%-4s days=0x%02X %02u:%02u-%02u:%02u "      
-                    "int=S%lus freq=%lu Hz param=%u custom_msg=%uB\n",      
+                    "int=S%lus freq=%lu Hz param=%lu custom_msg=%uB\n",      
                     i, mn, t->days,      
                     t->start_hour, t->start_min, t->end_hour, t->end_min,      
-                    (unsigned long)t->interval_sec, (unsigned long)t->freq_hz, t->param, (unsigned)t->msg_len);      
+                    (unsigned long)t->interval_sec, (unsigned long)t->freq_hz, (unsigned long)t->param, (unsigned)t->msg_len);      
     else    
       Serial.printf("[TASK_%02d] mode=%-4s days=0x%02X %02u:%02u-%02u:%02u "      
-                    "int=%umin freq=%lu Hz param=%u custom_msg=%uB\n",      
+                    "int=%umin freq=%lu Hz param=%lu custom_msg=%uB\n",      
                     i, mn, t->days,      
                     t->start_hour, t->start_min, t->end_hour, t->end_min,      
-                    t->interval_min, (unsigned long)t->freq_hz, t->param, (unsigned)t->msg_len);  
+                    t->interval_min, (unsigned long)t->freq_hz, (unsigned long)t->param, (unsigned)t->msg_len);  
   }  
 }  
 

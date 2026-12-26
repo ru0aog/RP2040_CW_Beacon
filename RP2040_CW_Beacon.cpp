@@ -263,6 +263,7 @@ static void st_tx_prepare() {
     else if (mode_id == MODE_FT8)       ft8_set_submode(sub);
     else if (mode_id == MODE_PSK31)     psk31_set_submode(sub);
     else if (mode_id == MODE_SSTV)      sstv_set_submode(sub);
+    else if (mode_id == MODE_WHELL)     whell_set_submode(sub);
   }
 
   // Сетка тонов: база = freq_hz + смещение мода        

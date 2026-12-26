@@ -177,7 +177,7 @@ static void cmd_status() {
 
 static void cmd_fmtable() {
 static const char* names[FM_COUNT] =
-  {"SET.TXT","TX.TXT","README.TXT","SHEM.GIF","DEVICES.TBL","LOG.TXT","PIC.BMP"};
+  {"SET.TXT","TX.TXT","README.TXT","SHEM.GIF","DEVICES.TBL","LOG.TXT","PIC_01.BMP","PIC_02.BMP","PIC_03.BMP"};
   for (uint8_t i = 0; i < FM_COUNT; i++) {
     Serial.printf("%-12s size=%lu max=%lu\r\n", names[i],
       (unsigned long)fm_file_size((FmFileId)i),
@@ -306,13 +306,13 @@ static void cmd_sched() {
       snprintf(ivl, sizeof(ivl), "S%u", (unsigned)t[i].interval_sec);  // пауза от конца TX, сек    
     else      
       snprintf(ivl, sizeof(ivl), "%u", (unsigned)t[i].interval_min);   // сетка, мин    
-    Serial.printf("| %3u | %-4s | %-9s | %02u:%02u-%02u:%02u | %3s | %9lu | %5u |\r\n",      
+    Serial.printf("| %3u | %-4s | %-9s | %02u:%02u-%02u:%02u | %3s | %9lu | %5lu |\r\n",      
       i, sched_mode_name(t[i].mode), days,      
       t[i].start_hour, t[i].start_min,      
       t[i].end_hour,   t[i].end_min,      
       ivl,      
       (unsigned long)t[i].freq_hz,      
-      (unsigned)t[i].param);      
+      (unsigned long)t[i].param);      
   }      
  
 

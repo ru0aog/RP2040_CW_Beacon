@@ -8,9 +8,11 @@
   
 // Таблица бэкенда мода WHELL  
 const Mode* mode_whell(void);  
+
+// Установка параметров: submode = font_id * 100000 + step_hz * 100 + pixel_ms (0 = дефолт 7x14, 50 Гц, 50 мс)
+void whell_set_submode(uint32_t submode);
   
 // Загрузка текста и кодирование (до start()).  
-// Только латиница/цифры/знаки из таблицы Feld Hell; прочие пропускаются.  
-// false — сообщение пустое или длиннее WHELL_MAX_MSG.  
 bool whell_load_message(const char* msg);
+
 

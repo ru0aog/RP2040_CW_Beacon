@@ -201,9 +201,15 @@ void tx_seq_status_lines(bool active_tx, char* line0, size_t len0, char* line1, 
     case MODE_HELL:
       snprintf(line1, len1, "Feld Hell 122.5 bd");
       break;
-    case MODE_WHELL:
-      snprintf(line1, len1, "Waterfall 14 tones");
+    case MODE_WHELL: {
+      uint8_t  fid  = (uint8_t)(s_submode / 100000UL);
+      uint16_t step = (uint16_t)((s_submode / 100UL) % 1000UL);
+      uint16_t pms  = (uint16_t)(s_submode % 100UL);
+      if (!step) step = 50;
+      if (!pms)  pms  = 50;
+      snprintf(line1, len1, "WHELL %s %uHz %ums", fid ? "16x24" : "7x14", (unsigned)step, (unsigned)pms);
       break;
+    }
     case MODE_NAVTEX:
       snprintf(line1, len1, "NAVTEX 100bd FEC");
       break;
@@ -439,7 +445,10 @@ static bool seg_begin(uint8_t i) {
           break;    
         case MODE_JTTY: ok = jtty_load_message(buf);        break;
         case MODE_HELL: ok = hell_load_message(buf);        break;
-        case MODE_WHELL: ok = whell_load_message(buf);      break;
+        case MODE_WHELL:
+          whell_set_submode(s_submode);
+          ok = whell_load_message(buf);
+          break;
         case MODE_AX25: ok = ax25_load_message(buf);        break;
         case MODE_OLIVIA:   ok = olivia_load_message(buf);   break;
         case MODE_CONTESTIA:ok = contestia_load_message(buf);break;

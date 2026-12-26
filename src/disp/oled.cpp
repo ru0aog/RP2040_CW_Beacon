@@ -15,12 +15,9 @@
 #include "../ui/enc_ui.h"
 #include "../ui/gui_status.h"
 #include "../keyer.h"
-#include "big_font.h"
+#include "../fonts/font5x7.h"
+#include "../fonts/big_font.h"
 #include <Wire.h>
-  
-// Шрифты во Flash: 5x7 определены в src/disp/font5x7.cpp
-extern const uint8_t FONT5x7[95][5];
-extern const uint8_t FONT5x7_RU[66][5];
 
 static char    s_big_prev[36];
 static int8_t  s_ul_prev     = -2;
