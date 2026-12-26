@@ -131,14 +131,12 @@ static void ax25_push_bit(uint8_t bit) {
   uint8_t b = bit & 1u;
 
   if (s_ax25_line_code == AX25_LC_MANCHESTER) {
-    // Manchester G.E. Thomas (UZ7HO): 1 -> переход 0->1, 0 -> переход 1->0
-    if (b == 1u) {
-      ax25_emit_chip(0);
-      ax25_emit_chip(1);
-    } else {
-      ax25_emit_chip(1);
-      ax25_emit_chip(0);
-    }
+    // Differential Manchester (UZ7HO): 0 -> переход на границе бита, 1 -> без перехода,
+    // и обязательный переход в середине каждого бита
+    if (b == 0u) s_nrzi_mark = !s_nrzi_mark;
+    uint8_t first = s_nrzi_mark ? 1u : 0u;
+    ax25_emit_chip(first);
+    ax25_emit_chip(first ^ 1u);
     return;
   }
 
