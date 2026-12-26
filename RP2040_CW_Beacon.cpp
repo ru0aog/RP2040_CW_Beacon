@@ -707,11 +707,18 @@ void loop() {
   beacon_process_requests();    // отложенные стоп/ошибки — первым делом      
   fm_update();      
   serial_cmd_poll();  
-  gui_status_poll();            // репортер [ST] — Core 0, рядом с serial_cmd  
-  vfo_poll();
-  keyer_poll();   // опрос педалей 1 мс; внутри — конфликт с расписанием и сторож
+  
 
   bool fast_tx = (rt.state == ST_TX_ACTIVE && (s_mode == mode_sstv() || s_mode == mode_psk31() || s_mode == mode_mfsk16() || s_mode == mode_thor() || s_mode == mode_ax25())) || fm_pic_busy();
+
+
+  // gui_status_poll() — только для медленных мод и не во время TX
+  if (rt.state != ST_TX_ACTIVE || !fast_tx) {
+    gui_status_poll();
+  }
+
+  vfo_poll();
+  keyer_poll();   // опрос педалей 1 мс; внутри — конфликт с расписанием и сторож
 
   enc_ui_poll();    // быстрый опрос кнопки и валкодера (< 2 мкс) — СТОП работает в любой моде!
   if (!fast_tx) {

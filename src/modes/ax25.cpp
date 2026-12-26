@@ -14,6 +14,7 @@
 #include "../led.h"
 #include "../ui/gui_status.h"
 #include "../storage/config_parser.h"   // hw_cfg, tx_cfg
+#include "pico/time.h"
 
 // ----------------------------------------------------------------------------
 // Параметры AX.25
@@ -52,16 +53,16 @@ void ax25_set_submode(uint32_t submode) {
     case 2400u:
       s_ax25_baud = 2400;  s_ax25_shift_hz = 1600;  break;
 
-    // Спутниковый FSK G3RUH (4800 / 9600 / 19200 бод)
+    // Спутниковый FSK G3RUH (4800 / 9600 / 19200 бод, стандарт G3RUH/AMSAT h = 0.625)
     case 94800u:
       s_ax25_line_code = AX25_LC_G3RUH;
-      s_ax25_baud = 4800;  s_ax25_shift_hz = 6000;  break;
+      s_ax25_baud = 4800;  s_ax25_shift_hz = 3000;  break; // ±1.5 кГц
     case 99600u:
       s_ax25_line_code = AX25_LC_G3RUH;
-      s_ax25_baud = 9600;  s_ax25_shift_hz = 6000;  break;
+      s_ax25_baud = 9600;  s_ax25_shift_hz = 6000;  break; // ±3.0 кГц (стандарт G3RUH)
     case 919200u:
       s_ax25_line_code = AX25_LC_G3RUH;
-      s_ax25_baud = 19200; s_ax25_shift_hz = 10000; break;
+      s_ax25_baud = 19200; s_ax25_shift_hz = 12000; break; // ±6.0 кГц
 
     // Manchester FSK (чиповая скорость = 2 * битрейт)
     case 81200u:
@@ -91,12 +92,15 @@ static const ModeDesc* ax25_desc(void) { return &s_desc; }
 
 #define s_bits   ((uint8_t*)(g_mode_scratch + 0))
 #define s_bit_ci ((uint16_t*)(g_mode_scratch + AX25_MAX_BITS))
-static uint16_t s_total;
-static uint16_t s_pos;
-static uint64_t s_t0;
-static bool     s_finished = true;
-static bool     s_tone_state;
-static bool     s_inverted;
+static uint16_t          s_total;
+static volatile uint16_t s_pos;
+static uint64_t          s_t0;
+static volatile bool     s_finished = true;
+static volatile bool     s_tone_state;
+static volatile bool     s_vfo_err = false;
+static bool              s_inverted;
+static repeating_timer_t s_hw_timer;
+static bool              s_hw_timer_active = false;
 static uint16_t s_msg_cp[AX25_MAX_PAYLOAD + 1];
 static uint16_t s_cur_ci;
 static uint16_t s_printed_ci;
@@ -191,14 +195,15 @@ static uint16_t ax25_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   s_n = 0;
   s_ones = 0;
   s_nrzi_mark = true;
-  s_g3ruh_sr = 0;
+  s_g3ruh_sr = 0x1FFFFUL;
   s_msg_cp[0] = 0;
   s_cur_ci = 0;
 
   // Преамбула по стандарту AX.25 (TXDELAY ~300 мс: 45 флагов на 1200 бод, 12 на 300 бод)
-  int nflags = (s_ax25_line_code == AX25_LC_MANCHESTER) ? 20 :
-               (s_ax25_baud >= 9600u) ? 60 :
-               (s_ax25_baud >= 1200u) ? 45 : 12;
+int nflags = (s_ax25_line_code == AX25_LC_MANCHESTER) ? 20 :
+             (s_ax25_baud >= 19200u) ? 100 :
+             (s_ax25_baud >= 9600u)  ? 80 :
+             (s_ax25_baud >= 1200u)  ? 45 : 12;
   for (int i = 0; i < nflags; ++i) ax25_put_byte_raw(0x7E);
 
   // Адреса: dest (APRS, SSID из hw_cfg), src (tx_cfg.callsign, SSID 0)
@@ -248,52 +253,120 @@ static uint16_t ax25_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
 }
 
 // ----------------------------------------------------------------------------
-// Сервис: выдать бит по абсолютному расписанию
+// Сервис: выдать бит по аппаратному таймеру (>= 2400 бод) или расписанию
 // ----------------------------------------------------------------------------
-static bool ax25_service(void) {
-  if (s_finished) return true;
-
-  uint64_t now = time_us_64();
-  uint64_t t_slot = s_t0 + ((uint64_t)s_pos * 1000000ULL) / (uint64_t)s_ax25_baud;
-  if (now < t_slot) return true;  // слот ещё не наступил
-  if (s_pos >= s_total) {
-    s_finished = true;
-    vfo_key(false);
-    led_tx(false);
-    if (Serial) Serial.println('"');
-    return true;
+static void ax25_stop_hw_timer(void) {
+  if (s_hw_timer_active) {
+    cancel_repeating_timer(&s_hw_timer);
+    s_hw_timer_active = false;
   }
+}
 
-  bool mark = s_bits[s_pos] != 0;
+static inline bool ax25_emit_bit(uint16_t idx) {
+  bool mark = s_bits[idx] != 0;
   if (mark != s_tone_state) {
     // Переключение тона: 0 = mark, 1 = space (или инверсно)
     uint8_t tone = mark ? (s_inverted ? 1 : 0) : (s_inverted ? 0 : 1);
     if (!vfo_tone(tone)) {
+      s_vfo_err = true;
+      return false;
+    }
+    s_tone_state = mark;
+  }
+  return true;
+}
+
+static bool ax25_timer_cb(repeating_timer_t* rt) {
+  uint16_t pos = s_pos;
+  if (s_finished || pos >= s_total) {
+    s_finished = true;
+    return false;
+  }
+  if (!ax25_emit_bit(pos)) {
+    s_finished = true;
+    return false;
+  }
+  uint16_t next_pos = (uint16_t)(pos + 1u);
+  s_pos = next_pos;
+  // Корректируем следующий интервал таймера по точному времени (next_pos + 1) * 1e6 / baud
+  uint64_t t_cur  = ((uint64_t)next_pos * 1000000ULL) / (uint64_t)s_ax25_baud;
+  uint64_t t_next = ((uint64_t)(next_pos + 1u) * 1000000ULL) / (uint64_t)s_ax25_baud;
+  rt->delay_us = -(int64_t)(t_next - t_cur);
+  return true;
+}
+
+static bool ax25_service(void) {
+  if (s_vfo_err) {
+    ax25_stop_hw_timer();
+    s_vfo_err = false;
+    s_finished = true;
+    diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+    led_tx(false);
+    return false;
+  }
+
+  uint16_t cur_pos = s_pos;
+  if (!s_hw_timer_active) {
+    if (s_finished) return true;
+    uint64_t now = time_us_64();
+    uint64_t t_slot = s_t0 + ((uint64_t)cur_pos * 1000000ULL) / (uint64_t)s_ax25_baud;
+    if (now < t_slot) return true;  // слот ещё не наступил
+    if (cur_pos >= s_total) {
+      s_finished = true;
+      vfo_key(false);
+      led_tx(false);
+      if (Serial) Serial.println('"');
+      return true;
+    }
+    if (!ax25_emit_bit(cur_pos)) {
+      s_vfo_err = false;
+      s_finished = true;
       diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
       led_tx(false);
       return false;
     }
-    s_tone_state = mark;
-    led_tx(mark);
+    led_tx(s_tone_state);
+    cur_pos++;
+    s_pos = cur_pos;
   }
-  uint16_t ci = s_bit_ci[s_pos];
-  if (ci > s_printed_ci) {
-    uint16_t cp = s_msg_cp[ci];
-    s_printed_ci = ci;
-    if (cp) {
-      disp_put_cp(cp);
-      disp_tx_slot_us(25000UL);
+
+  // Для быстрых мод (s_hw_timer_active) НЕ трогаем OLED и gui_status:
+  // disp_put_cp() и gui_status_set_char() вызывают I2C/Serial.printf,
+  // которые блокируют loop() на миллисекунды. На 9600 бод (104 мкс)
+  // это 34 символа пропущено — декодер не может восстановить кадр.
+  // Статусная строка обновляется в st_tx_prepare() и st_tx_stop().
+  if (!s_hw_timer_active) {
+    if (cur_pos > 0 && cur_pos <= s_total) {
+      uint16_t disp_idx = (uint16_t)(cur_pos - 1u);
+      uint16_t ci = s_bit_ci[disp_idx];
+      if (ci > s_printed_ci) {
+        uint16_t cp = s_msg_cp[ci];
+        s_printed_ci = ci;
+        if (cp) {
+          disp_put_cp(cp);
+          disp_tx_slot_us(25000UL);
+        }
+        gui_status_set_char(cp, disp_idx, s_total);
+      }
     }
-    gui_status_set_char(cp, s_pos, s_total);
   }
-  s_pos++;
+
+  // Завершение передачи, отработанной аппаратным таймером (после полного последнего бита)
+  if (s_hw_timer_active && s_finished) {
+    ax25_stop_hw_timer();
+    vfo_key(false);
+    led_tx(false);
+    if (Serial) Serial.println('"');
+  }
   return true;
 }
 
 static void ax25_start(uint64_t t0_us) {
+  ax25_stop_hw_timer();
   s_t0 = t0_us;
   s_pos = 0;
   s_printed_ci = 0;
+  s_vfo_err = false;
   s_finished = (s_total == 0);
   s_tone_state = true;  // стартуем с mark
   if (!s_finished) {
@@ -302,10 +375,24 @@ static void ax25_start(uint64_t t0_us) {
   }
   vfo_key(true);
   led_tx(true);
+
+  // Для скоростных и спутниковых режимов (>= 2400 бод) и прямых DDS-движков
+  // запускаем аппаратный таймер прерываний RP2040 с точным периодом 1e6/baud мкс
+  if (!s_finished && s_ax25_baud >= 2400u && vfo_active_backend() != VFO_BACKEND_SI5351) {
+    ax25_emit_bit(0);
+    s_pos = 1;
+    if (s_total <= 1) {
+      s_finished = true;
+    } else {
+      int64_t period_us = -(int64_t)(1000000ULL / (uint64_t)s_ax25_baud);
+      s_hw_timer_active = add_repeating_timer_us(period_us, ax25_timer_cb, nullptr, &s_hw_timer);
+    }
+  }
 }
 
 static void ax25_abort(void) {
   s_finished = true;
+  ax25_stop_hw_timer();
   vfo_key(false);
   led_tx(false);
   if (Serial) Serial.println(F("\" (abort)"));

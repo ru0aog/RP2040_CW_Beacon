@@ -36,7 +36,7 @@
 // Обходочка: 0 = дизер выключен, частота притягивается к ближайшему    
 // узлу div_q8 (округление ideal до целого, step=0).    
 // 1 = MASH-1-1 активен.    
-#define DDS_DITHER_EN  1
+#define DDS_DITHER_EN  0
 
 #define DDS_GRID_TIMING 0
 
@@ -76,7 +76,8 @@ static double   dds_carrier_hz = 0.0;
 // Атомарный снимок делителя несущей (Core0 пишет, Core1 читает)
 static volatile uint32_t dds_target_div_q8 = 256;
 static volatile uint32_t dds_target_step   = 0;    // шаг MASH-1-1, 32 бит
-static volatile bool     dds_tone_changed  = false;
+static volatile uint32_t dds_tone_seq      = 0;    // монотонный счётчик смены тона (Core0++ -> Core1)
+static volatile uint32_t dds_tone_ack      = 0;    // подтверждение загрузки Core1
 static volatile bool     dds_dither_reset  = false;  // только при tune_raw
 static volatile bool     dds_narrowband_mode = false;
 volatile bool            dds_cw_mode       = false;
@@ -509,12 +510,13 @@ bool vfo_dds_tune_raw(uint8_t pin, const DdsPllConfig* pll) {
 #endif    
     dds_dither_reset  = true;               // накопитель с нуля на новой раскладке      
     __dmb();
-    dds_tone_changed  = true;      
+    uint32_t req_seq = dds_tone_seq + 1u;
+    dds_tone_seq     = req_seq;
 
     dds_running = true;  
     // Ждём подтверждения загрузки нового делителя от Core 1 (до 2 мс)
     uint32_t t_sync = time_us_32();
-    while (dds_tone_changed && (uint32_t)(time_us_32() - t_sync) < 2000u) {
+    while (dds_tone_ack != req_seq && (uint32_t)(time_us_32() - t_sync) < 2000u) {
         tight_loop_contents();
     }
 
@@ -551,19 +553,28 @@ void __not_in_flash_func(vfo_dds_poll)(void) {
     static uint32_t l_acc1       = 0;    
     static uint32_t l_acc2       = 0;    
     static uint32_t l_carry2_prv = 0;    
+    static uint32_t l_seq        = 0;    
+    static uint32_t last_us      = 0;    
     static volatile uint32_t* div_reg = nullptr;    
     
-    if (__builtin_expect(div_reg == nullptr || dds_tone_changed, 0)) {      
-        __dmb();
-        div_reg  = &clocks_hw->clk[dds_clk_idx].div;      
-        l_div_q8 = dds_target_div_q8;      
-        l_step   = dds_target_step;      
-        if (dds_dither_reset) {          // только tune_raw    
-            l_acc1 = 0; l_acc2 = 0; l_carry2_prv = 0;    
-            dds_dither_reset = false;    
-        }    
-        __dmb();
-        dds_tone_changed = false;    
+    uint32_t cur_seq = dds_tone_seq;
+    bool switched = false;
+    if (__builtin_expect(div_reg == nullptr || cur_seq != l_seq, 0)) {      
+        do {
+            cur_seq  = dds_tone_seq;
+            __dmb();
+            div_reg  = &clocks_hw->clk[dds_clk_idx].div;      
+            l_div_q8 = dds_target_div_q8;      
+            l_step   = dds_target_step;      
+            if (dds_dither_reset) {
+                l_acc1 = 0; l_acc2 = 0; l_carry2_prv = 0;    
+                dds_dither_reset = false;    
+            }    
+            __dmb();
+        } while (dds_tone_seq != cur_seq); // перечитываем, если Core 0 обновил тон в середине чтения
+        l_seq = cur_seq;
+        dds_tone_ack = cur_seq;
+        switched = true;
     }    
     
     volatile uint32_t* reg = div_reg;
@@ -574,16 +585,6 @@ void __not_in_flash_func(vfo_dds_poll)(void) {
         *reg = base_div;    
         return;    
     }    
-    
-    // Выдерживаем интервал не короче периода выходного такта CLK_GPOUT0,
-    // чтобы не перезаписывать теневой регистр div до его загрузки счётчиком.
-    static uint32_t last_us = 0;
-    uint32_t min_us = (base_div >> 11); // ~1 мкс на каждые 8 ед. int (на 14 МГц = 6 мкс, на 3.5 МГц = 26 мкс)
-    if (min_us > 0u) {
-        uint32_t now_us = time_us_32();
-        if ((uint32_t)(now_us - last_us) < min_us) return;
-        last_us = now_us;
-    }
 
     // 1 шаг MASH-1-1 2-го порядка за период обновления (без потери переносов)
     uint32_t c1 = __builtin_add_overflow(l_acc1, step, &l_acc1) ? 1u : 0u;
@@ -969,12 +970,10 @@ static bool dds_eng_set_tone(uint8_t idx) {
     if (!vfo_dds_running() || idx >= dds_ntones) return false;  
     dds_target_div_q8 = dds_tone_div_q8[idx];  
     dds_target_step   = dds_tone_step[idx];  
-    // dds_dither_reset НЕ трогаем: накопители живут между тонами —  
-    // фазово-непрерывный FSK, без щелчка на фронте.  
     __dmb();
-    dds_tone_changed  = true;  
+    dds_tone_seq = dds_tone_seq + 1u;
     return true;  
-}  
+}
   
 static void dds_eng_poll(void) { /* дизер крутится в vfo_dds_poll() на Core 1 */ }  
   
