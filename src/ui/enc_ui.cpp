@@ -790,10 +790,10 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big_txt, size_t big_
                      (rt.active_backend == VFO_BACKEND_DDS)    ?
                        ((active_topology == DDS_TOPO_PIO) ? "PDDS" : "DDS") : "--";
     if (due != 0xFFFFFFFFUL) {
-      snprintf(line0, len0, "IDLE %02lu:%02lu      %4s",
+      snprintf(line0, len0, "МАЯК %02lu:%02lu      %4s",
                (unsigned long)(due / 60UL), (unsigned long)(due % 60UL), be);
     } else {
-      snprintf(line0, len0, "IDLE НЕТ ЗАДАЧ  %4s", be);
+      snprintf(line0, len0, "МАЯК НЕТ ЗАДАЧ  %4s", be);
     }
     snprintf(big_txt, big_len, "%8lu", (unsigned long)(f_next / 10UL));
     return;
@@ -805,8 +805,8 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big_txt, size_t big_
   if (s_screen == UI_BCN_TASK_FREQ) {
     snprintf(line0, len0, "TASK_%02u FREQ (Hz)", (unsigned)s_task_idx);
   } else {
-    snprintf(line0, len0, "%s KEY %2uWPM %4uHz",
-             keyer_tx() ? " TX" : "OFF",
+    snprintf(line0, len0, "ТЛГ %s %2uWPM %4uHz",
+             keyer_tx() ? "ВКЛ" : "OFF",
              (unsigned)keyer_wpm(), (unsigned)keyer_tone_hz());
   }
   *underline_col = s_cursor_mode ? (int8_t)s_digit_idx : -1;
