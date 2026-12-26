@@ -14,12 +14,13 @@
 #include "../disp/disp.h"
 #include "../led.h"
 #include "../ui/gui_status.h"
+#include "../watchdog.h"
 
 // ----------------------------------------------------------------------------
 // Параметры семейства MFSK (MFSK-4 / 8 / 11 / 16 / 22 / 31 / 32 / 64 / 128)
 // ----------------------------------------------------------------------------
-#define MFSK16_MAX_MSG       128          // 128 × ~20 тонов (FEC+перемежитель) ~ 2560
-#define MFSK16_MAX_TONES_BUF (MFSK16_MAX_MSG * 26)
+#define MFSK16_MAX_MSG       96
+#define MFSK16_MAX_TONES_BUF 2048         // 2048 * 2 = 4096 Б = g_mode_scratch
 
 #define MFSK16_K             7
 #define MFSK16_POLY1         0x6d
@@ -268,6 +269,33 @@ static uint16_t mfsk16_encode(const char* msg, uint8_t* tones, uint16_t buf_size
 // ----------------------------------------------------------------------------
 static bool mfsk16_service(void) {
   if (s_finished) return true;
+
+  // На быстрых подрежимах MFSK-22/31/32/64/128 (symbol_us < 64 мс) удерживаем
+  // жёсткую сетку тонов без вмешательства I2C OLED и задержек loop()
+  if (s_symbol_us < 64000UL) {
+    while (s_pos < s_total) {
+      uint64_t t_slot = s_t0 + (uint64_t)s_pos * s_symbol_us;
+      while (time_us_64() < t_slot) {
+        tight_loop_contents();
+      }
+      if (!vfo_tone(s_tones[s_pos])) {
+        diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+        led_tx(false);
+        return false;
+      }
+      s_pos++;
+      if ((s_pos & 15u) == 0) wd_report(WD_CH_MAIN_LOOP);
+    }
+    uint64_t t_end = s_t0 + (uint64_t)s_total * s_symbol_us;
+    while (time_us_64() < t_end) {
+      tight_loop_contents();
+    }
+    s_finished = true;
+    vfo_key(false);
+    led_tx(false);
+    return true;
+  }
+
   uint64_t now = time_us_64();
   uint64_t t_slot = s_t0 + (uint64_t)s_pos * s_symbol_us;
 
