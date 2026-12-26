@@ -1379,6 +1379,15 @@ class ScheduleEditor(tk.Toplevel):
         "{CALL}", "{LOC}", "{GPS}", "{GLOC}", "{FREQ}", "{MODE}", "{WPM}",
         "{TIME}", "{DATE}", "{TEMP}", "{RSID}", "{CAR=3}", "{PAUSE=2}", "{REP=2}",
     ]
+    WHELL_PRESETS = {
+        "7×14: 50 Гц, 50 мс (стандарт)": 5050,
+        "7×14: 25 Гц, 30 мс (быстрый)": 2530,
+        "7×14: 20 Гц, 25 мс (узкий)": 2025,
+        "7×14: 35 Гц, 40 мс (средний)": 3540,
+        "16×24: 30 Гц, 30 мс (жирный)": 103030,
+        "16×24: 20 Гц, 25 мс (жирн. узкий)": 102025,
+        "16×24: 50 Гц, 40 мс (крупный)": 105040,
+    }
 
     def __init__(self, master: BeaconPanel):
         super().__init__(master)
@@ -1559,6 +1568,10 @@ class ScheduleEditor(tk.Toplevel):
             self.t_param_cb.config(values=CW_WPM_PRESETS)
             if not self.t_param_var.get().isdigit():
                 self.t_param_var.set("20")
+        elif m == "WHELL":
+            opts = [f"{k} ({v})" for k, v in self.WHELL_PRESETS.items()]
+            self.t_param_cb.config(values=opts)
+            self.t_param_var.set(opts[0])
         elif m == "RSID":
             self.t_param_cb.config(values=[f"{k} ({v})" for k, v in RSID_NAMES.items()])
         else:
@@ -1583,6 +1596,17 @@ class ScheduleEditor(tk.Toplevel):
             for k, v in SUBMODE_MAP[m].items():
                 if str(v[0]) == str(p):
                     return f"{k} ({p})"
+        if m == "WHELL":
+            try:
+                val = int(p or "0")
+            except ValueError:
+                val = 0
+            if val <= 0:
+                return "7×14 50Hz 50ms"
+            fid = val // 100000
+            st  = (val // 100) % 1000 or 50
+            ms  = val % 100 or 50
+            return f"{'16×24' if fid else '7×14'} {st}Hz {ms}ms"
         if m == "CW":
             return f"{p or '20'} WPM"
         return p if p and p != "0" else "-"
@@ -1627,6 +1651,16 @@ class ScheduleEditor(tk.Toplevel):
                     break
             if not found:
                 self.t_param_var.set(t["param"])
+        elif t["mode"] == "WHELL":
+            found = False
+            p_str = "5050" if str(t["param"]) in ("", "0") else str(t["param"])
+            for k, v in self.WHELL_PRESETS.items():
+                if str(v) == p_str:
+                    self.t_param_var.set(f"{k} ({v})")
+                    found = True
+                    break
+            if not found:
+                self.t_param_var.set(p_str)
         else:
             self.t_param_var.set(t["param"])
         self.t_days_var.set(t["days"])
