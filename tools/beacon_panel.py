@@ -368,6 +368,7 @@ class BeaconPanel(tk.Tk):
         self._set_read_lines = []          # накопленные строки SET.TXT
         self._set_win = None               # ссылка на окно настроек пинов SET.TXT
         self._read_deadline = 0.0          # скользящий дедлайн получения данных
+        self._pending_key_freq = None      # отложенная запись [KEY_FREQ] в SET.TXT
         self._cmd_history = []             # история введённых вручную команд (стрелки Вверх/Вниз)
         self._cmd_hist_idx = 0             # текущий индекс в истории
         self._install_global_clipboard()
@@ -536,10 +537,13 @@ class BeaconPanel(tk.Tk):
         self.mode_box.bind("<<ComboboxSelected>>", self._on_mode)    
     
         ttk.Label(tx, text="Частота, Гц:").grid(row=0, column=2, sticky="w", pady=(2, 2))    
+        freq_fr = ttk.Frame(tx)
+        freq_fr.grid(row=0, column=3, padx=(2, 8), pady=(2, 2), sticky="w")
         self.freq_var = tk.StringVar(value="14065000")    
-        self.freq_ent = ttk.Entry(tx, textvariable=self.freq_var, width=11)    
-        self.freq_ent.grid(row=0, column=3, padx=(2, 8), pady=(2, 2), sticky="w")    
+        self.freq_ent = ttk.Entry(freq_fr, textvariable=self.freq_var, width=11)    
+        self.freq_ent.pack(side="left")    
         self._entry_menu(self.freq_ent)    
+        ttk.Button(freq_fr, text="→ Ключ", width=9, command=self._set_key_freq_from_main).pack(side="left", padx=(4, 0))
 
         self.use_rsid_var = tk.BooleanVar(value=False)
         self.use_rsid_chk = ttk.Checkbutton(tx, text="RSID", variable=self.use_rsid_var)
@@ -925,6 +929,43 @@ class BeaconPanel(tk.Tk):
         self._cancel_pending_gtx()
         self._send("TXSTOP")
 
+    def _set_key_freq_from_main(self):
+        freq = self.freq_var.get().strip()
+        if not freq.isdigit() or not (8000 <= int(freq) <= 256000000):
+            self._log("!! Частота ключа должна быть от 8000 до 256000000 Гц", "sys")
+            return
+        if self.conn_btn["text"] != "Отключить":
+            self._log("!! Маяк не подключён", "sys")
+            return
+        if self._set_win and self._set_win.winfo_exists() and "KEY_FREQ" in self._set_win.vars:
+            self._set_win.vars["KEY_FREQ"].set(freq)
+            self._set_win._write_to_beacon()
+            self._log(f"Частота ключа [KEY_FREQ]={freq} Гц записана", "sys")
+            return
+        self._pending_key_freq = freq
+        self._request_set_read()
+
+    def _apply_key_freq_to_lines(self, lines, freq_str):
+        out = []
+        found = False
+        for line in lines:
+            s = line.strip()
+            if s.startswith(";SYS_USED="):
+                continue
+            if re.match(r"^\[KEY_FREQ\]\s*=", s, re.I):
+                out.append(f"[KEY_FREQ]={freq_str}")
+                found = True
+            else:
+                out.append(line)
+        if not found:
+            out.append(f"[KEY_FREQ]={freq_str}")
+        self.tx_q.put("GSETWRITE")
+        self.tx_q.put("<<SET_BEGIN>>")
+        for ln in out:
+            self.tx_q.put(ln)
+        self.tx_q.put("<<SET_END>>")
+        self._log(f">> GSETWRITE: [KEY_FREQ]={freq_str} Гц", "tx")
+
     def _send_gtx(self):  
         self._cancel_pending_gtx()
         mode = self.mode_var.get()  
@@ -1069,6 +1110,10 @@ class BeaconPanel(tk.Tk):
                         self._log(f"SET.TXT принят ({len(self._set_read_lines)} строк)", "sys")
                         if self._set_win and self._set_win.winfo_exists():
                             self._set_win.load_raw_text("\n".join(self._set_read_lines))
+                        if self._pending_key_freq is not None:
+                            kf = self._pending_key_freq
+                            self._pending_key_freq = None
+                            self._apply_key_freq_to_lines(self._set_read_lines, kf)
                         continue
                     if self._set_reading:
                         self._set_read_lines.append(text)
@@ -1943,6 +1988,7 @@ class PinSettingsEditor(tk.Toplevel):
             ("KEY_WPM_MIN",   "Мин. скорость потенциометра (WPM)", "10", None),
             ("KEY_WPM_MAX",   "Макс. скорость потенциометра (WPM)", "40", None),
             ("KEY_TONE_HZ",   "Тон самоконтроля (200..2000 Гц)", "700", None),
+            ("KEY_FREQ",      "Частота ключа, Гц (0 = последняя CW-частота)", "0", None),
         ]),
         ("Коммутация поддиапазонов ФНЧ / ДПФ (в IDLE обесточены)", [
             ("PIN_SUBBAND_1", "Пин поддиапазона 1 (f <= F1)", "-1", PIN_CHOICES),
