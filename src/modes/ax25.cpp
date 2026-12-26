@@ -228,7 +228,10 @@ static void ax25_start(uint64_t t0_us) {
   s_printed_ci = 0;
   s_finished = (s_total == 0);
   s_tone_state = true;  // стартуем с mark
-  if (!s_finished) gui_status_set_char(0, 0, s_total);
+  if (!s_finished) {
+    vfo_tone(s_inverted ? 1 : 0);
+    gui_status_set_char(0, 0, s_total);
+  }
   vfo_key(true);
   led_tx(true);
 }

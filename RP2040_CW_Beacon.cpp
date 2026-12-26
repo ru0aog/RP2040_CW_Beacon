@@ -705,7 +705,7 @@ void loop() {
   vfo_poll();
   keyer_poll();   // опрос педалей 1 мс; внутри — конфликт с расписанием и сторож
 
-  bool fast_tx = (rt.state == ST_TX_ACTIVE && (s_mode == mode_sstv() || s_mode == mode_psk31() || s_mode == mode_mfsk16() || s_mode == mode_thor())) || fm_pic_busy();
+  bool fast_tx = (rt.state == ST_TX_ACTIVE && (s_mode == mode_sstv() || s_mode == mode_psk31() || s_mode == mode_mfsk16() || s_mode == mode_thor() || s_mode == mode_ax25())) || fm_pic_busy();
 
   enc_ui_poll();    // быстрый опрос кнопки и валкодера (< 2 мкс) — СТОП работает в любой моде!
   if (!fast_tx) {
