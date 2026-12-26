@@ -697,7 +697,8 @@ void loop() {
   gui_status_poll();            // репортер [ST] — Core 0, рядом с serial_cmd  
   vfo_poll();
   keyer_poll();   // опрос педалей 1 мс; внутри — конфликт с расписанием и сторож
-  bool fast_tx = (rt.state == ST_TX_ACTIVE && s_mode == mode_sstv());
+  bool fast_tx = (rt.state == ST_TX_ACTIVE && (s_mode == mode_sstv() || s_mode == mode_psk31()));
+
   if (!fast_tx) {
     enc_ui_poll();  // опрос энкодера, жестов кнопки и таймера автосохранения 10 с
     disp_poll();    // мгновенное обновление экрана (400 кГц I2C, 1 страница ~3.5 мс)

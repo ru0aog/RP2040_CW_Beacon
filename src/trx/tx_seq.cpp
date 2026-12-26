@@ -226,7 +226,7 @@ void tx_seq_status_lines(bool active_tx, char* line0, size_t len0, char* line1, 
                (s_submode == 4UL) ? "FT4 (4-FSK)" : (s_submode == 10UL) ? "JS8" : "FT8 (8-FSK)");
       break;
     case MODE_PSK31:
-      snprintf(line1, len1, "BPSK%lu Varicode", (unsigned long)(s_submode == 63UL ? 63UL : 31UL));
+      snprintf(line1, len1, "BPSK%lu Varicode", (unsigned long)(s_submode ? s_submode : 31UL));
       break;
     case MODE_SSTV:
       snprintf(line1, len1, "SSTV mode #%lu", (unsigned long)(s_submode ? s_submode : 36UL));

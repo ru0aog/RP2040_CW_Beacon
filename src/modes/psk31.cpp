@@ -15,9 +15,12 @@
 #include "../ui/gui_status.h"
 #include "../storage/config_parser.h"
 #include "../board_init.h"
+#include "../watchdog.h"
 #include <Wire.h>
 #include <string.h>
 #include <hardware/gpio.h>
+#include <hardware/clocks.h>
+#include <hardware/structs/clocks.h>
 
 #define PSK31_MAX_MSG   128
 #define PSK31_MAX_BITS  2048
@@ -78,6 +81,13 @@ static uint64_t s_t_next    = 0;
 static bool     s_finished  = true;
 static bool     s_phase_inv = false;
 
+static void psk31_set_i2c_fast(bool fast) {
+  if (vfo_active_backend() == VFO_BACKEND_SI5351 && device_SI[0] == 1) {
+    TwoWire* w = (device_SI[1] == 0) ? &Wire : &Wire1;
+    w->setClock(fast ? 400000UL : 100000UL);
+  }
+}
+
 static void psk31_apply_phase(bool inv) {
   s_phase_inv = inv;
   uint8_t be = vfo_active_backend();
@@ -91,7 +101,6 @@ static void psk31_apply_phase(bool inv) {
     w->write(val);
     w->endTransmission();
   } else if (be == VFO_BACKEND_DDS && hw_cfg.pin_freq_out >= 0) {
-    // На GPOUT-DDS (RP2040) переворот фазы на 180° выполняется аппаратным инвертором выхода GPIO
     gpio_set_outover((uint)hw_cfg.pin_freq_out, s_phase_inv ? GPIO_OVERRIDE_INVERT : GPIO_OVERRIDE_NORMAL);
   }
 }
@@ -128,18 +137,45 @@ static uint16_t psk31_encode(const char* msg, uint8_t* tones, uint16_t buf_size)
 static void psk31_start(uint64_t t0_us) {
   s_t_next = t0_us;
   s_pos = 0;
+  psk31_set_i2c_fast(true);
   psk31_apply_phase(false);
   s_finished = (s_total == 0);
 }
 
 static bool psk31_service(void) {
   if (s_finished) return true;
+
+  // На скоростях >= 125 бод (s_bit_us < 16000 мкс) удерживаем жёсткий микросекундный
+  // цикл без выхода в loop(), чтобы USB/CDC и периферия не вносили джиттер
+  if (s_bit_us < 16000UL) {
+    while (s_pos < s_total) {
+      while (time_us_64() < s_t_next) {
+        tight_loop_contents();
+      }
+      if (s_bits[s_pos] == 0) psk31_flip_phase();
+      led_tx(!s_phase_inv);
+      s_t_next += s_bit_us;
+      s_pos++;
+      if ((s_pos & 31u) == 0) wd_report(WD_CH_MAIN_LOOP);
+    }
+    while (time_us_64() < s_t_next) {
+      tight_loop_contents();
+    }
+    s_finished = true;
+    psk31_apply_phase(false);
+    psk31_set_i2c_fast(false);
+    vfo_key(false);
+    led_tx(false);
+    return true;
+  }
+
   uint64_t now = time_us_64();
   if (now < s_t_next) return true;
 
   if (s_pos >= s_total) {
     s_finished = true;
     psk31_apply_phase(false);
+    psk31_set_i2c_fast(false);
     vfo_key(false);
     led_tx(false);
     return true;
@@ -150,8 +186,6 @@ static bool psk31_service(void) {
     disp_putc(ec);
     gui_status_set_char((uint8_t)ec, s_pos, s_total);
   }
-
-  // В BPSK31 бит '0' переворачивает фазу на 180°, бит '1' сохраняет фазу
   if (s_bits[s_pos] == 0) psk31_flip_phase();
   led_tx(!s_phase_inv);
   s_t_next += s_bit_us;
@@ -162,6 +196,7 @@ static bool psk31_service(void) {
 static void psk31_abort(void) {
   s_finished = true;
   psk31_apply_phase(false);
+  psk31_set_i2c_fast(false);
   vfo_key(false);
   led_tx(false);
 }
