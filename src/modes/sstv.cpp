@@ -12,6 +12,8 @@
 #include "../led.h"
 #include "../ui/gui_status.h"
 #include "../storage/flash_store.h"
+#include "../vfo/si5351_driver.h"
+#include "../watchdog.h"
 #include "sstv_pics.h"
 #include <string.h>
 #include <ctype.h>
@@ -193,6 +195,7 @@ static void sstv_start(uint64_t t0_us) {
   s_pix        = 0;
   s_last_tone  = -1;
   s_finished   = false;
+  if (vfo_active_backend() == VFO_BACKEND_SI5351) si5351_set_fast_i2c(true);
   if (s_overlay[0]) {
     for (const char* p = s_overlay; *p; p++) disp_putc(*p);
   }
@@ -213,20 +216,19 @@ static bool sstv_service(void) {
   // Фаза 0: заголовок калибровки + 10-битный VIS-код (13 шагов)
   if (s_phase == 0) {
     uint8_t vis = sp.vis;
-    // Вычисляем чётный бит паритета для 7-битного VIS
     uint8_t par = (uint8_t)(__builtin_parity((unsigned)(vis & 0x7Fu)) & 1u);
     uint8_t vis8 = (uint8_t)((vis & 0x7Fu) | (par << 7));
 
-    if (s_vis_step == 0)      { set_tone_fast(TONE_BLACK + 64);  s_elapsed_us += 300000ULL; } // 1900 Гц 300 мс
-    else if (s_vis_step == 1) { set_tone_fast(TONE_SYNC);        s_elapsed_us += 10000ULL;  } // 1200 Гц 10 мс
-    else if (s_vis_step == 2) { set_tone_fast(TONE_BLACK + 64);  s_elapsed_us += 300000ULL; } // 1900 Гц 300 мс
-    else if (s_vis_step == 3) { set_tone_fast(TONE_SYNC);        s_elapsed_us += 30000ULL;  } // start 1200 Гц 30 мс
+    if (s_vis_step == 0)      { set_tone_fast(TONE_BLACK + 64);  s_elapsed_us += 300000ULL; }
+    else if (s_vis_step == 1) { set_tone_fast(TONE_SYNC);        s_elapsed_us += 10000ULL;  }
+    else if (s_vis_step == 2) { set_tone_fast(TONE_BLACK + 64);  s_elapsed_us += 300000ULL; }
+    else if (s_vis_step == 3) { set_tone_fast(TONE_SYNC);        s_elapsed_us += 30000ULL;  }
     else if (s_vis_step >= 4 && s_vis_step <= 11) {
       uint8_t bit = (vis8 >> (s_vis_step - 4u)) & 1u;
-      set_tone_fast(bit ? TONE_SYNC : TONE_VIS0); // 1 = 1100/1200 Гц, 0 = 1300 Гц
+      set_tone_fast(bit ? TONE_SYNC : TONE_VIS0);
       s_elapsed_us += 30000ULL;
     } else {
-      set_tone_fast(TONE_SYNC); // stop 1200 Гц 30 мс
+      set_tone_fast(TONE_SYNC);
       s_elapsed_us += 30000ULL;
       s_phase   = 1;
       s_row     = 0;
@@ -241,125 +243,135 @@ static bool sstv_service(void) {
     return true;
   }
 
-  // Фаза 1: передача строк изображения
+  // Фаза 1: передача строк изображения (вся строка идёт без прерывания на USB CDC)
   if (s_phase == 1) {
-    if (s_row >= sp.height) {
-      s_finished = true;
-      vfo_key(false);
-      led_tx(false);
-      if (Serial) Serial.println(F("[SSTV] TX complete"));
-      return true;
-    }
+    while (!s_finished) {
+      if (s_row >= sp.height) {
+        s_finished = true;
+        if (vfo_active_backend() == VFO_BACKEND_SI5351) si5351_set_fast_i2c(false);
+        vfo_key(false);
+        led_tx(false);
+        if (Serial) Serial.println(F("[SSTV] TX complete"));
+        return true;
+      }
 
-    // Режимы Martin M1/M2 (Sync -> Porch -> G -> Sep -> B -> Sep -> R -> Sep)
-    if (s_sub == SSTV_M1 || s_sub == SSTV_M2) {
+      while (time_us_64() < s_t0 + s_elapsed_us) {
+        tight_loop_contents();
+      }
+
+      // Режимы Martin M1/M2 (Sync -> Porch -> G -> Sep -> B -> Sep -> R -> Sep)
+      if (s_sub == SSTV_M1 || s_sub == SSTV_M2) {
+        if (s_substep == 0)      { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 1; }
+        else if (s_substep == 1) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 2; s_pix = 0; }
+        else if (s_substep == 2 || s_substep == 4 || s_substep == 6) {
+          uint8_t ch = (s_substep == 2) ? 1u : (s_substep == 4) ? 2u : 0u;
+          set_tone_fast(val_to_tone(s_line_rgb[s_pix * 3 + ch]));
+          s_elapsed_us += sp.chan_us / 320u;
+          if (++s_pix >= 320u) { s_pix = 0; s_substep++; }
+        } else {
+          set_tone_fast(TONE_BLACK);
+          s_elapsed_us += sp.sep_us;
+          if (s_substep < 7) s_substep++;
+          else {
+            s_row++;
+            s_substep = 0;
+            wd_report(WD_CH_MAIN_LOOP);
+            if (s_row < sp.height) {
+              sstv_render_row(s_row, s_line_rgb);
+              if ((s_row & 7u) == 0) gui_status_set_char(0, s_row, sp.height);
+            }
+            return true;
+          }
+        }
+        continue;
+      }
+
+      // Режимы Scottie S1/S2 (Sep -> G -> Sep -> B -> Sync -> Porch -> R)
+      if (s_sub == SSTV_S1 || s_sub == SSTV_S2) {
+        if (s_substep == 0)      { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.sep_us;   s_substep = 1; s_pix = 0; }
+        else if (s_substep == 1) {
+          set_tone_fast(val_to_tone(s_line_rgb[s_pix * 3 + 1]));
+          s_elapsed_us += sp.chan_us / 320u;
+          if (++s_pix >= 320u) { s_pix = 0; s_substep = 2; }
+        } else if (s_substep == 2) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.sep_us;   s_substep = 3; s_pix = 0; }
+        else if (s_substep == 3) {
+          set_tone_fast(val_to_tone(s_line_rgb[s_pix * 3 + 2]));
+          s_elapsed_us += sp.chan_us / 320u;
+          if (++s_pix >= 320u) { s_pix = 0; s_substep = 4; }
+        } else if (s_substep == 4) { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 5; }
+        else if (s_substep == 5) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 6; s_pix = 0; }
+        else {
+          set_tone_fast(val_to_tone(s_line_rgb[s_pix * 3 + 0]));
+          s_elapsed_us += sp.chan_us / 320u;
+          if (++s_pix >= 320u) {
+            s_pix = 0;
+            s_row++;
+            s_substep = 0;
+            wd_report(WD_CH_MAIN_LOOP);
+            if (s_row < sp.height) {
+              sstv_render_row(s_row, s_line_rgb);
+              if ((s_row & 7u) == 0) gui_status_set_char(0, s_row, sp.height);
+            }
+            return true;
+          }
+        }
+        continue;
+      }
+
+      // Режимы Robot 36 и Robot 72 (Sync -> Porch -> Y -> Sep -> Chroma)
       if (s_substep == 0)      { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 1; }
       else if (s_substep == 1) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 2; s_pix = 0; }
-      else if (s_substep == 2 || s_substep == 4 || s_substep == 6) {
-        uint8_t ch = (s_substep == 2) ? 1u : (s_substep == 4) ? 2u : 0u; // G, B, R
-        set_tone_fast(val_to_tone(s_line_rgb[s_pix * 3 + ch]));
+      else if (s_substep == 2) {
+        uint8_t r = s_line_rgb[s_pix * 3 + 0];
+        uint8_t g = s_line_rgb[s_pix * 3 + 1];
+        uint8_t b = s_line_rgb[s_pix * 3 + 2];
+        uint8_t yv = (uint8_t)(16 + ((66 * r + 129 * g + 25 * b + 128) >> 8));
+        set_tone_fast(val_to_tone(yv));
         s_elapsed_us += sp.chan_us / 320u;
-        if (++s_pix >= 320u) { s_pix = 0; s_substep++; }
-      } else {
-        set_tone_fast(TONE_BLACK);
+        if (++s_pix >= 320u) { s_pix = 0; s_substep = 3; }
+      } else if (s_substep == 3) {
+        bool even = ((s_row & 1u) == 0);
+        set_tone_fast((s_sub == SSTV_R72 || even) ? TONE_BLACK : TONE_WHITE);
         s_elapsed_us += sp.sep_us;
-        if (s_substep < 7) s_substep++;
-        else {
-          s_row++;
-          s_substep = 0;
-          if (s_row < sp.height) {
-            sstv_render_row(s_row, s_line_rgb);
-            gui_status_set_char(0, s_row, sp.height);
-          }
-        }
-      }
-      return true;
-    }
-
-    // Режимы Scottie S1/S2 (Sep -> G -> Sep -> B -> Sync -> Porch -> R)
-    if (s_sub == SSTV_S1 || s_sub == SSTV_S2) {
-      if (s_substep == 0)      { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.sep_us;   s_substep = 1; s_pix = 0; }
-      else if (s_substep == 1) {
-        set_tone_fast(val_to_tone(s_line_rgb[s_pix * 3 + 1])); // G
-        s_elapsed_us += sp.chan_us / 320u;
-        if (++s_pix >= 320u) { s_pix = 0; s_substep = 2; }
-      } else if (s_substep == 2) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.sep_us;   s_substep = 3; s_pix = 0; }
-      else if (s_substep == 3) {
-        set_tone_fast(val_to_tone(s_line_rgb[s_pix * 3 + 2])); // B
-        s_elapsed_us += sp.chan_us / 320u;
-        if (++s_pix >= 320u) { s_pix = 0; s_substep = 4; }
-      } else if (s_substep == 4) { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 5; }
-      else if (s_substep == 5) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 6; s_pix = 0; }
-      else {
-        set_tone_fast(val_to_tone(s_line_rgb[s_pix * 3 + 0])); // R
-        s_elapsed_us += sp.chan_us / 320u;
+        s_substep = 4;
+      } else if (s_substep == 4) {
+        set_tone_fast(TONE_BLACK + 64);
+        s_elapsed_us += 1500ULL;
+        s_substep = 5;
+        s_pix = 0;
+      } else if (s_sub == SSTV_R72 && s_substep == 6) {
+        set_tone_fast(TONE_WHITE);
+        s_elapsed_us += sp.sep_us;
+        s_substep = 7;
+      } else if (s_sub == SSTV_R72 && s_substep == 7) {
+        set_tone_fast(TONE_BLACK + 64);
+        s_elapsed_us += 1500ULL;
+        s_substep = 8;
+        s_pix = 0;
+      } else {
+        uint8_t r = s_line_rgb[s_pix * 3 + 0];
+        uint8_t g = s_line_rgb[s_pix * 3 + 1];
+        uint8_t b = s_line_rgb[s_pix * 3 + 2];
+        bool send_cr = (s_sub == SSTV_R72) ? (s_substep == 5) : ((s_row & 1u) == 0);
+        int cv = send_cr ? (128 + ((112 * r - 94 * g - 18 * b + 128) >> 8))
+                         : (128 + ((-38 * r - 74 * g + 112 * b + 128) >> 8));
+        if (cv < 0) cv = 0;
+        if (cv > 255) cv = 255;
+        set_tone_fast(val_to_tone((uint8_t)cv));
+        s_elapsed_us += sp.chroma_us / 320u;
         if (++s_pix >= 320u) {
           s_pix = 0;
-          s_row++;
-          s_substep = 0;
-          if (s_row < sp.height) {
-            sstv_render_row(s_row, s_line_rgb);
-            gui_status_set_char(0, s_row, sp.height);
-          }
-        }
-      }
-      return true;
-    }
-
-    // Режимы Robot 36 и Robot 72 (Sync -> Porch -> Y -> Sep -> Chroma)
-    if (s_substep == 0)      { set_tone_fast(TONE_SYNC);  s_elapsed_us += sp.sync_us;  s_substep = 1; }
-    else if (s_substep == 1) { set_tone_fast(TONE_BLACK); s_elapsed_us += sp.porch_us; s_substep = 2; s_pix = 0; }
-    else if (s_substep == 2) {
-      // Канал яркости Y = 16 + 0.257*R + 0.504*G + 0.098*B
-      uint8_t r = s_line_rgb[s_pix * 3 + 0];
-      uint8_t g = s_line_rgb[s_pix * 3 + 1];
-      uint8_t b = s_line_rgb[s_pix * 3 + 2];
-      uint8_t yv = (uint8_t)(16 + ((66 * r + 129 * g + 25 * b + 128) >> 8));
-      set_tone_fast(val_to_tone(yv));
-      s_elapsed_us += sp.chan_us / 320u;
-      if (++s_pix >= 320u) { s_pix = 0; s_substep = 3; }
-    } else if (s_substep == 3) {
-      // В Robot 36: чётная строка — разделитель 1500 Гц (R-Y), нечётная — 2300 Гц (B-Y)
-      bool even = ((s_row & 1u) == 0);
-      set_tone_fast((s_sub == SSTV_R72 || even) ? TONE_BLACK : TONE_WHITE);
-      s_elapsed_us += sp.sep_us;
-      s_substep = 4;
-    } else if (s_substep == 4) {
-      set_tone_fast(TONE_BLACK + 64); // 1900 Гц porch цветности 1.5 мс
-      s_elapsed_us += 1500ULL;
-      s_substep = 5;
-      s_pix = 0;
-    } else if (s_sub == SSTV_R72 && s_substep == 6) {
-      set_tone_fast(TONE_WHITE);      // 2300 Гц разделитель перед Cb в Robot 72 (4.5 мс)
-      s_elapsed_us += sp.sep_us;
-      s_substep = 7;
-    } else if (s_sub == SSTV_R72 && s_substep == 7) {
-      set_tone_fast(TONE_BLACK + 64); // 1900 Гц porch перед Cb в Robot 72 (1.5 мс)
-      s_elapsed_us += 1500ULL;
-      s_substep = 8;
-      s_pix = 0;
-    } else {
-      // Канал цветности Cr (R-Y) или Cb (B-Y)
-      uint8_t r = s_line_rgb[s_pix * 3 + 0];
-      uint8_t g = s_line_rgb[s_pix * 3 + 1];
-      uint8_t b = s_line_rgb[s_pix * 3 + 2];
-      bool send_cr = (s_sub == SSTV_R72) ? (s_substep == 5) : ((s_row & 1u) == 0);
-      int cv = send_cr ? (128 + ((112 * r - 94 * g - 18 * b + 128) >> 8))
-                       : (128 + ((-38 * r - 74 * g + 112 * b + 128) >> 8));
-      if (cv < 0) cv = 0;
-      if (cv > 255) cv = 255;
-      set_tone_fast(val_to_tone((uint8_t)cv));
-      s_elapsed_us += sp.chroma_us / 320u;
-      if (++s_pix >= 320u) {
-        s_pix = 0;
-        if (s_sub == SSTV_R72 && s_substep == 5) {
-          s_substep = 6; // разделитель 2300 Гц + porch 1900 Гц перед вторым каналом Cb
-        } else {
-          s_row++;
-          s_substep = 0;
-          if (s_row < sp.height) {
-            sstv_render_row(s_row, s_line_rgb);
-            gui_status_set_char(0, s_row, sp.height);
+          if (s_sub == SSTV_R72 && s_substep == 5) {
+            s_substep = 6;
+          } else {
+            s_row++;
+            s_substep = 0;
+            wd_report(WD_CH_MAIN_LOOP);
+            if (s_row < sp.height) {
+              sstv_render_row(s_row, s_line_rgb);
+              if ((s_row & 7u) == 0) gui_status_set_char(0, s_row, sp.height);
+            }
+            return true;
           }
         }
       }
@@ -368,7 +380,13 @@ static bool sstv_service(void) {
   return true;
 }
 
-static void sstv_abort(void) { s_finished = true; vfo_key(false); led_tx(false); }
+static void sstv_abort(void) {
+  s_finished = true;
+  if (vfo_active_backend() == VFO_BACKEND_SI5351) si5351_set_fast_i2c(false);
+  vfo_key(false);
+  led_tx(false);
+}
+
 static bool sstv_is_finished(void) { return s_finished; }
 
 static const Mode s_sstv = {

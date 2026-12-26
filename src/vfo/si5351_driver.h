@@ -48,4 +48,8 @@ TwoWire* si5351_wire();
 // Вызывается из vfo_si5351::prepare_grid.  
 bool si5351_prepare_grid(const uint64_t* freqs_mHz, uint8_t n);   
 
+// Ускорение шины I2C на время SSTV (1 МГц Fast-Mode Plus / 400 кГц штатный)
+void si5351_set_fast_i2c(bool fast);
+
 uint64_t si5351_vco_hz();    
+

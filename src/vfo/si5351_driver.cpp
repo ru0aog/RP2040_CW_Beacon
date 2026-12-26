@@ -679,10 +679,10 @@ bool si5351_prepare_grid(const uint64_t* freqs_mHz, uint8_t n) {
                   // возьмёт тоны, рассчитанные под прежний VCO      
   s_grid_pll = false;    
   s_grid_rdiv = 0;    
-  // КВ (<=30 МГц): предпочтителен integer-MS режим (refs/UR5FFR) —    
-  // целый делитель MS0 без спуров, тоны через PLLA. Не вышло —    
-  // классический путь tune_pll с дробным MS (a>=8).    
-  if (freqs_mHz[n - 1] <= 30000000000ULL) {          // 30 МГц в мГц    
+  // КВ (<=30 МГц): integer-MS (тоны через PLLA) используем только для узких/медленных
+  // сеток (n <= 32). Для SSTV (n = 177 тонов, пиксели 0.27..0.45 мс) нужен статичный
+  // PLL и мгновенная перестройка делителя MS0 за 1 I2C-пакет без задержки PLL lock.
+  if (n <= 32 && freqs_mHz[n - 1] <= 30000000000ULL) {
     if (si5351_prepare_grid_pll(freqs_mHz, n)) return true;    
     Serial.println("[PLL-T] integer-MS failed, fallback to tune_pll");    
     s_grid_pll = false;    
@@ -738,19 +738,36 @@ bool si5351_prepare_grid(const uint64_t* freqs_mHz, uint8_t n) {
 // ----------------------------------------------------------------------------  
 // Установка частоты: кэш сетки → быстрый пакет; иначе расчёт на месте  
 // ----------------------------------------------------------------------------  
+static uint8_t s_last_ms0_regs[8] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+
+void si5351_set_fast_i2c(bool fast) {
+  if (s_wire && s_present) {
+    s_wire->setClock(fast ? 1000000UL : 400000UL);
+    memset(s_last_ms0_regs, 0xFF, sizeof(s_last_ms0_regs));
+  }
+}
+
 bool si5351_set_freq_mHz(uint64_t freq_mHz) {      
   if (!s_present) return false;      
-  // si_bus_claim() здесь НЕ вызываем: end()+begin() ~мс на каждый тон    
-  // ломает тайминг JTTY (слот 32 мс) — рваный сигнал. Шина привязана    
-  // один раз в prepare_grid перед посылкой; если RTC перепривяжет    
-  // её посреди TX — транзакция вернёт false → TX_ABORT (редкий случай).    
       
   const uint8_t* regs = nullptr;          
   uint8_t tmp[8];      
   uint8_t idx = 0;  
-  for (uint8_t i = 0; i < s_grid_n; i++) {      
-    if (s_grid_mHz[i] == freq_mHz) { regs = s_grid_regs[i]; idx = i; break; }      
-  }      
+  if (s_grid_n >= 2 && freq_mHz >= s_grid_mHz[0] && freq_mHz <= s_grid_mHz[s_grid_n - 1]) {
+    uint64_t step = s_grid_mHz[1] - s_grid_mHz[0];
+    if (step > 0) {
+      uint64_t guess = (freq_mHz - s_grid_mHz[0] + step / 2) / step;
+      if (guess < s_grid_n && s_grid_mHz[guess] == freq_mHz) {
+        regs = s_grid_regs[guess];
+        idx = (uint8_t)guess;
+      }
+    }
+  }
+  if (!regs) {
+    for (uint8_t i = 0; i < s_grid_n; i++) {      
+      if (s_grid_mHz[i] == freq_mHz) { regs = s_grid_regs[i]; idx = i; break; }      
+    }
+  }
   // PLL-per-tone: regs = коэффициенты PLLA, а не MS0. Переключение =  
   // запись PLLA без reset и без глушения выхода: b меняется на ~0.002%,  
   // PLL плавно дотягивает VCO — узкий чирп ~200 мкс вместо широкого  
@@ -806,7 +823,12 @@ bool si5351_set_freq_mHz(uint64_t freq_mHz) {
     s_divby4[0] = false;  
     return true;  
   }  
-  // 8-байтный пакет на MS0 — одна I2C-транзакция на смену тона  
+  // Если P3 (regs[0..1]) не изменился — пишем только 6 байт P1/P2 (reg 44..49)
+  if (regs[0] == s_last_ms0_regs[0] && regs[1] == s_last_ms0_regs[1]) {
+    memcpy(s_last_ms0_regs, regs, 8);
+    return si_write_burst(SI_REG_MS0_P1 + 2, regs + 2, 6);
+  }
+  memcpy(s_last_ms0_regs, regs, 8);
   return si_write_burst(SI_REG_MS0_P1, regs, 8);  
 }
   
