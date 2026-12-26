@@ -20,10 +20,10 @@
 #include <hardware/gpio.h>
 
 #define PSK31_MAX_MSG   128
-#define PSK31_MAX_BITS  (PSK31_MAX_MSG * 14 + 160)
+#define PSK31_MAX_BITS  2048
 
-static uint32_t s_bit_us   = 32000UL; // 31.25 бод = 32000 мкс (BPSK63 = 16000 мкс)
-static uint8_t  s_dcd_bits = 32u;     // 32 бита преамбулы/постоамбулы для PSK31, 64 для PSK63
+static uint32_t s_bit_us   = 32000UL; // 31.25 бод = 32000 мкс
+static uint16_t s_dcd_bits = 32u;     // преамбула/постоамбула по стандарту Fldigi psk.cxx
 
 static ModeDesc s_desc = {
   .id              = MODE_PSK31,
@@ -38,15 +38,15 @@ static ModeDesc s_desc = {
 static const ModeDesc* psk31_desc(void) { return &s_desc; }
 
 void psk31_set_submode(uint32_t submode) {
-  if (submode == 63u) {
-    s_bit_us = 16000UL;
-    s_dcd_bits = 64u;
-    s_desc.symbol_us = 16000UL;
-  } else {
-    s_bit_us = 32000UL;
-    s_dcd_bits = 32u;
-    s_desc.symbol_us = 32000UL;
+  switch (submode) {
+    case 63u:   s_bit_us = 16000UL; s_dcd_bits = 64u;  break;
+    case 125u:  s_bit_us = 8000UL;  s_dcd_bits = 128u; break;
+    case 250u:  s_bit_us = 4000UL;  s_dcd_bits = 256u; break;
+    case 500u:  s_bit_us = 2000UL;  s_dcd_bits = 512u; break;
+    case 1000u: s_bit_us = 1000UL;  s_dcd_bits = 128u; break;
+    default:    s_bit_us = 32000UL; s_dcd_bits = 32u;  break;
   }
+  s_desc.symbol_us = s_bit_us;
 }
 
 // Эталонная таблица PSK31 Varicode из Fldigi (varicode.cxx, ASCII 0..127, разделитель '00')
@@ -105,8 +105,8 @@ static uint16_t psk31_encode(const char* msg, uint8_t* tones, uint16_t buf_size)
   uint16_t n = 0;
   for (uint16_t i = 0; i < PSK31_MAX_BITS; i++) s_bit_echo[i] = 0;
 
-  // Преамбула: 32 нуля для BPSK31 / 64 нуля для BPSK63 (реверсы фазы 180° для захвата АПЧ)
-  for (uint8_t i = 0; i < s_dcd_bits && n < PSK31_MAX_BITS; i++) s_bits[n++] = 0;
+  // Преамбула: реверсы фазы 180° для захвата АПЧ (32..512 бит по стандарту Fldigi)
+  for (uint16_t i = 0; i < s_dcd_bits && n < PSK31_MAX_BITS; i++) s_bits[n++] = 0;
 
   for (const char* p = msg; *p; p++) {
     uint8_t c = (uint8_t)*p;
@@ -120,8 +120,8 @@ static uint16_t psk31_encode(const char* msg, uint8_t* tones, uint16_t buf_size)
     if (n + 2 <= PSK31_MAX_BITS) { s_bits[n++] = 0; s_bits[n++] = 0; }
   }
 
-  // Постамбула: 32 единицы для BPSK31 / 64 единицы для BPSK63 (чистая несущая без переворотов фазы)
-  for (uint8_t i = 0; i < s_dcd_bits && n < PSK31_MAX_BITS; i++) s_bits[n++] = 1;
+  // Постамбула: чистая несущая без переворотов фазы (32..512 бит по стандарту Fldigi)
+  for (uint16_t i = 0; i < s_dcd_bits && n < PSK31_MAX_BITS; i++) s_bits[n++] = 1;
   return n;
 }
 
