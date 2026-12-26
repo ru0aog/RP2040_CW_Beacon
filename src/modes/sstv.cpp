@@ -14,11 +14,10 @@
 #include "../storage/flash_store.h"
 #include "../vfo/si5351_driver.h"
 #include "../watchdog.h"
+#include "../fonts/font5x7.h"
 #include "sstv_pics.h"
 #include <string.h>
 #include <ctype.h>
-
-extern const uint8_t FONT5x7[95][5];
 
 // Сетка 177 тонов (uint8_t!) с шагом 6.25 Гц от 1200 Гц (тон 0) до 2300 Гц (тон 176)
 #define SSTV_NTONES       177
@@ -244,8 +243,14 @@ static void sstv_render_row(uint16_t y, uint8_t* out_rgb) {
       uint16_t start_x = (uint16_t)((W - slen * char_step) / 2u);
       for (size_t ci = 0; ci < slen; ci++) {
         uint8_t ch = (uint8_t)s_overlay[ci];
-        if (ch < 0x20u || ch > 0x7Eu) ch = '?';
-        const uint8_t* glyph = FONT5x7[ch - 0x20u];
+        const uint8_t* glyph;
+        if (ch >= 0x80u && ch < (uint8_t)(0x80u + 66u)) {
+          glyph = FONT5x7_RU[ch - 0x80u];
+        } else if (ch >= 0x20u && ch <= 0x7Eu) {
+          glyph = FONT5x7[ch - 0x20u];
+        } else {
+          glyph = FONT5x7['?' - 0x20u];
+        }
         for (uint8_t col = 0; col < 5u; col++) {
           if ((glyph[col] >> font_row) & 1u) {
             uint16_t px = (uint16_t)(start_x + ci * char_step + col * scale);
@@ -273,11 +278,29 @@ bool sstv_load_message(const char* msg) {
     while (*msg == ' ') msg++;
   }
   if (*msg && strcasecmp(msg, "RAW") != 0 && strcasecmp(msg, "NONE") != 0) {
-    strncpy(s_overlay, msg, sizeof(s_overlay) - 1);
-    s_overlay[sizeof(s_overlay) - 1] = 0;
+    // Декодируем UTF-8 кириллицу в индексы шрифта FONT5x7_RU (0x80 + idx)
+    size_t out = 0;
+    const uint8_t* p = (const uint8_t*)msg;
+    while (*p && out + 1 < sizeof(s_overlay)) {
+      uint8_t b = *p++;
+      if (b < 0x80u) {
+        s_overlay[out++] = (char)b;
+      } else if ((b == 0xD0u || b == 0xD1u) && *p) {
+        uint8_t b2 = *p++;
+        if (b == 0xD0u && b2 >= 0x90u && b2 <= 0xBFu)      s_overlay[out++] = (char)(0x80u + (b2 - 0x90u));
+        else if (b == 0xD1u && b2 >= 0x80u && b2 <= 0x8Fu) s_overlay[out++] = (char)(0x80u + 16u + (b2 - 0x80u));
+        else if (b == 0xD0u && b2 == 0x81u)                s_overlay[out++] = (char)(0x80u + 64u);
+        else if (b == 0xD1u && b2 == 0x91u)                s_overlay[out++] = (char)(0x80u + 65u);
+        else s_overlay[out++] = '?';
+      } else if ((b & 0xC0u) != 0x80u) {
+        s_overlay[out++] = '?';
+      }
+    }
+    s_overlay[out] = 0;
   }
   return true;
 }
+
 
 static uint16_t sstv_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
   (void)tones; (void)buf_size;
