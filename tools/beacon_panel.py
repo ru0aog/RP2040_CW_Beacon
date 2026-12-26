@@ -45,11 +45,11 @@ APP_DIR       = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "
 LOG_TXT_FILE  = os.path.join(APP_DIR, "LOGGING.TXT")
   
 MODES = [
-    "CW", "RTTY", "WSPR", "FT8", "SSTV", "PSK31", "NAVTEX", "QRSS",
-    "AX25", "CONTESTIA", "DOMINOEX", "FSQ", "HELL",
-    "IFKP", "JTTY", "MFSK", "OLIVIA", "THOR", "WHELL",
-    "RSID",
+    "CW", "RTTY", "HELL", "JTTY", "FT8", "WSPR", "AX25", "PSK31", "QRSS",
+    "MFSK", "FSQ", "IFKP", "NAVTEX", "CONTESTIA", "DOMINOEX", "OLIVIA",
+    "THOR", "SSTV", "WHELL", "RSID",
 ]
+
 PARAM_HINT = {
     "CW": "WPM", "RTTY": "Бод", "RSID": "Код RSID",
     "WSPR": "Мощность", "FT8": "Режим FT", "SSTV": "Стандарт",
@@ -1387,9 +1387,9 @@ class ScheduleEditor(tk.Toplevel):
     """Интерактивный редактор расписания TX.TXT (цепочки NEXT + свой текст |)."""
 
     SCHED_MODES = [
-        "CW", "RTTY", "WSPR", "FT8", "SSTV", "PSK31", "NAVTEX", "QRSS",
-        "JTTY", "HELL", "WHELL", "AX25",
-        "OLIVIA", "CONTESTIA", "MFSK", "THOR", "DOMINOEX", "FSQ", "IFKP", "OFF",
+        "CW", "RTTY", "HELL", "JTTY", "FT8", "WSPR", "AX25", "PSK31", "QRSS",
+        "MFSK", "FSQ", "IFKP", "NAVTEX", "CONTESTIA", "DOMINOEX", "OLIVIA",
+        "THOR", "SSTV", "WHELL", "OFF",
     ]
     MACROS = [
         "{CALL}", "{LOC}", "{GPS}", "{GLOC}", "{FREQ}", "{MODE}", "{WPM}",
