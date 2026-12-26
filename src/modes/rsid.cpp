@@ -25,7 +25,9 @@ extern void vfo_si5351_set_deadline(uint64_t t_boundary_us);
 #define RSID_SYMBOL_US    92880UL
 #define RSID_NSYMS        15
 #define RSID_TONE_MUTE    0xFF      // маркер паузы (тишина)
+//#define RSID_BASE_OFFSET_MHZ (-75366LL)
 #define RSID_BASE_OFFSET_MHZ (-75366LL)
+///#define RSID_BASE_OFFSET_MHZ (-80750LL)
 
 // ----------------------------------------------------------------------------
 #define RSID_ESCAPE_CODE  6          // ESCAPE-бёрст для второго набора (RSID2)
@@ -119,7 +121,9 @@ static bool rsid_service(void) {
   const uint64_t elapsed = now - s_t0;
   const uint16_t slot = elapsed / RSID_SYMBOL_US;
 
+  // Удерживаем последний символ (slot == s_total - 1) полные 92.88 мс до завершения!
   if (slot >= s_total) {
+    vfo_key(false);
     s_finished = true;
     return true;
   }

@@ -33,7 +33,7 @@ static ModeDesc s_desc = {
   .ntones          = 1,
   .step_mHz        = 0,
   .symbol_us       = 32000UL,
-  .narrowband      = true,
+  .narrowband      = false,
   .max_msg_len     = PSK31_MAX_MSG,
   .base_offset_mHz = 0,
 };

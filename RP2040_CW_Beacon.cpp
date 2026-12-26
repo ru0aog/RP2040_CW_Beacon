@@ -281,11 +281,13 @@ static void st_tx_prepare() {
   dds_cw_mode  = pdds_cw_mode;
 
   bool grid_ok;
+  bool allow_snap = (mode_id != MODE_RSID && mode_id != MODE_FT8 &&
+                     mode_id != MODE_WSPR && mode_id != MODE_PSK31);
   if (mode_id == MODE_AX25) {
     ax25_prepare_frequencies(freq_hz, hw_cfg.ax25_invert);
     grid_ok = true;   // ax25_prepare_frequencies возвращает void
   } else {
-    grid_ok = vfo_prepare_grid(base_mHz, md->step_mHz, md->ntones);
+    grid_ok = vfo_prepare_grid(base_mHz, md->step_mHz, md->ntones, allow_snap);
   }
   if (!grid_ok) {
     pdds_cw_mode = false;

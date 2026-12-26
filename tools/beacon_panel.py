@@ -96,12 +96,12 @@ SUBMODE_MAP = {
         "JS8 (FreeText)": (10, 0),
     },
     "PSK31": {
-        "BPSK31 (31.25 бод)": (31, 3),
-        "BPSK63 (62.5 бод)": (63, 4),
-        "BPSK125 (125 бод)": (125, 125),
+        "BPSK31 (31.25 бод)": (31, 1),
+        "BPSK63 (62.5 бод)": (63, 2),
+        "BPSK125 (125 бод)": (125, 4),
         "BPSK250 (250 бод)": (250, 126),
-        "BPSK500 (500 бод)": (500, 172),
-        "BPSK1000 (1000 бод)": (1000, 182),
+        "BPSK500 (500 бод)": (500, 173),
+        "BPSK1000 (1000 бод)": (1000, 570),
     },
     "QRSS": {
         "QRSS3 (OOK, 3с)": (3, 0), "QRSS6 (OOK, 6с)": (6, 0), "QRSS10 (OOK, 10с)": (10, 0),
@@ -109,8 +109,8 @@ SUBMODE_MAP = {
         "FSKCW3 (FSK, 3с)": (203, 0), "FSKCW6 (FSK, 6с)": (206, 0), "FSKCW10 (FSK, 10с)": (210, 0),
     },
     "AX25": {
-        "300 бод (КВ 200 Гц)": (300, 0),
-        "1200 бод (Bell202)": (1200, 0),
+        "300 бод (КВ 200 Гц)": (300, 35),
+        "1200 бод (Bell202)": (1200, 36),
     },
     "FSQ": {
         "FSQ-1.5": (15, 0), "FSQ-2": (20, 0), "FSQ-3": (30, 0),
@@ -159,16 +159,17 @@ SUBMODE_DEFAULTS = {
     "PSK31": "BPSK31 (31.25 бод)",
     "QRSS": "QRSS3 (OOK, 3с)",
     "AX25": "300 бод (КВ 200 Гц)",
-    "FSQ": "FSQ-4.5", "IFKP": "IFKP 1.0", "THOR": "THOR 11",
+    "FSQ": "FSQ-4.5", "IFKP": "IFKP 1.0", "THOR": "THOR 11 (10.8 бод)",
     "DOMINOEX": "EX 8", "MFSK": "MFSK-16",
     "OLIVIA": "8/250", "CONTESTIA": "8/250",
 }
 
 RSID_NAMES = {
-    "3": "BPSK31", "4": "BPSK63", "125": "BPSK125",
-    "126": "BPSK250", "172": "BPSK500", "182": "BPSK1000",
-    "26": "CW", "39": "RTTY45", "40": "RTTY50", "41": "RTTY75",
-    "104": "FELD_HELL", "106": "HELL_80",
+    "1": "BPSK31", "2": "BPSK63", "4": "BPSK125",
+    "126": "BPSK250", "173": "BPSK500", "570": "BPSK1000",
+    "26": "CW", "35": "PACKET 300", "36": "PACKET 1200",
+    "39": "RTTY45", "40": "RTTY50", "41": "RTTY75",
+    "81": "SSTV", "104": "FELD_HELL", "106": "HELL_80",
     "203": "OLIVIA 4/125", "75": "OLIVIA 4/250", "69": "OLIVIA 8/250",
     "72": "OLIVIA 8/500", "70": "OLIVIA 16/500", "73": "OLIVIA 16/1000", "71": "OLIVIA 32/1000",
     "204": "CONTESTIA 4/125", "55": "CONTESTIA 4/250", "49": "CONTESTIA 8/250",
@@ -179,13 +180,13 @@ RSID_NAMES = {
     "143": "THOR 11", "138": "THOR 16", "145": "THOR 22",
     "639": "THOR 25x4", "649": "THOR 50x1", "653": "THOR 50x2", "658": "THOR 100",
     "84": "DOMINOEX 4", "85": "DOMINOEX 5", "86": "DOMINOEX 8", "87": "DOMINOEX 11", "88": "DOMINOEX 16", "90": "DOMINOEX 22",
-    "1171": "IFKP",
+    "1171": "IFKP", "263": "EOT",
 }
 
 RSID_PRESETS = tuple(RSID_NAMES.keys())
 
 MODE_TO_RSID = {
-    "PSK31": 3, "CW": 26, "RTTY": 39, "HELL": 104,
+    "PSK31": 1, "CW": 26, "AX25": 35, "RTTY": 39, "SSTV": 81, "HELL": 104,
     "OLIVIA": 69, "CONTESTIA": 49, "MFSK": 57,
     "THOR": 143, "DOMINOEX": 86,
     "IFKP": 1171,

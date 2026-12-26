@@ -249,7 +249,12 @@ static uint16_t rsid_code_for_mode(uint8_t mode_id) {
              (s_rtty_baud_x100 == 7500u) ? 41 : RSID_RTTY_45; // 39
     case MODE_CW:   return RSID_CW;        // 26
     case MODE_HELL: return RSID_FELD_HELL; // 104
-    case MODE_AX25: return 70;              // RSID_AX25
+    case MODE_SSTV: return 81;              // RSID_SSTV
+    case MODE_AX25: return (s_submode == 1200UL) ? 36 : 35; // PACKET_300=35, PACKET_1200=36
+    case MODE_PSK31:
+      return (s_submode == 63UL)   ? 2   : (s_submode == 125UL)  ? 4   :
+             (s_submode == 250UL)  ? 126 : (s_submode == 500UL)  ? 173 :
+             (s_submode == 1000UL) ? 570 : 1; // BPSK31=1 по умолч.
     case MODE_OLIVIA:
       return (s_submode == 40125UL)  ? 203 : (s_submode == 40250UL)  ? 75 :
              (s_submode == 80500UL)  ? 72  : (s_submode == 160500UL) ? 70 :
@@ -264,9 +269,11 @@ static uint16_t rsid_code_for_mode(uint8_t mode_id) {
              (s_submode == 31UL) ? 687 : (s_submode == 32UL)  ? 147 :
              (s_submode == 64UL) ? 620 : (s_submode == 128UL) ? 625 : 57; // MFSK-16 по умолч.
     case MODE_THOR:
-      return (s_submode == 4UL)  ? 136 : (s_submode == 5UL)  ? 139 :
-             (s_submode == 8UL)  ? 137 : (s_submode == 16UL) ? 138 :
-             (s_submode == 22UL) ? 145 : 143; // THOR 11 по умолч.
+      return (s_submode == 2UL)   ? 693 : (s_submode == 4UL)   ? 136 :
+             (s_submode == 5UL)   ? 139 : (s_submode == 8UL)   ? 137 :
+             (s_submode == 16UL)  ? 138 : (s_submode == 22UL)  ? 145 :
+             (s_submode == 25UL)  ? 639 : (s_submode == 50UL)  ? 649 :
+             (s_submode == 52UL)  ? 653 : (s_submode == 100UL) ? 658 : 143; // THOR 11 по умолч.
     case MODE_DOMINOEX:
       return (s_submode == 4UL)  ? 84 : (s_submode == 5UL)  ? 85 :
              (s_submode == 11UL) ? 87 : (s_submode == 16UL) ? 88 :
