@@ -682,11 +682,13 @@ bool si5351_prepare_grid(const uint64_t* freqs_mHz, uint8_t n) {
   // КВ (<=30 МГц): integer-MS (тоны через PLLA) используем только для узких/медленных
   // сеток (n <= 32). Для SSTV (n = 177 тонов, пиксели 0.27..0.45 мс) нужен статичный
   // PLL и мгновенная перестройка делителя MS0 за 1 I2C-пакет без задержки PLL lock.
-  if (n <= 32 && freqs_mHz[n - 1] <= 30000000000ULL) {
+  bool fast_fsk2 = (n == 2 && (freqs_mHz[1] - freqs_mHz[0]) >= 1000000ULL);
+  if (n <= 32 && !fast_fsk2 && freqs_mHz[n - 1] <= 30000000000ULL) {
     if (si5351_prepare_grid_pll(freqs_mHz, n)) return true;    
     Serial.println("[PLL-T] integer-MS failed, fallback to tune_pll");    
     s_grid_pll = false;    
   }    
+
   // Проход 1: допуск 0.5 Гц. Проход 2: 5 Гц — на УКВ ошибка округления            
   // PLLA (~±0.6 Гц на тон) не давала ни одному кандидату пройти.          
   if (!si5351_tune_pll(freqs_mHz, n, 500)) {          

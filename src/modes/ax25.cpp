@@ -18,11 +18,18 @@
 // ----------------------------------------------------------------------------
 // Параметры AX.25
 // ----------------------------------------------------------------------------
-#define AX25_MAX_PAYLOAD    256
-#define AX25_MAX_BITS       3072
+#define AX25_MAX_PAYLOAD    100
+#define AX25_MAX_BITS       1360
 
-static uint16_t s_ax25_baud     = 300;
-static uint16_t s_ax25_shift_hz = 200;
+enum Ax25LineCode : uint8_t {
+  AX25_LC_NRZI       = 0,  // классический AFSK + NRZI
+  AX25_LC_G3RUH      = 1,  // спутниковый скремблер G3RUH (1 + X^12 + X^17) + NRZI
+  AX25_LC_MANCHESTER = 2,  // манчестерское кодирование (2 чипа на бит)
+};
+
+static uint32_t     s_ax25_baud      = 300;   // скорость чипов/с (для Manchester = 2 * битрейт)
+static uint16_t     s_ax25_shift_hz  = 200;
+static Ax25LineCode s_ax25_line_code = AX25_LC_NRZI;
 
 static ModeDesc s_desc = {
   .id              = MODE_AX25,
@@ -35,17 +42,49 @@ static ModeDesc s_desc = {
 };
 
 void ax25_set_submode(uint32_t submode) {
-  if (submode == 1200u) {
-    s_ax25_baud     = 1200;
-    s_ax25_shift_hz = 1000; // 1200 / 2200 Гц Bell 202 УКВ
-    s_desc.step_mHz  = 1000000ULL;
-    s_desc.symbol_us = 833;
-  } else {
-    s_ax25_baud     = 300;
-    s_ax25_shift_hz = 200;  // 200 Гц КВ
-    s_desc.step_mHz  = 200000ULL;
-    s_desc.symbol_us = 3333;
+  s_ax25_line_code = AX25_LC_NRZI;
+  switch (submode) {
+    // Классический AFSK + NRZI
+    case 600u:
+      s_ax25_baud = 600;   s_ax25_shift_hz = 400;   break;
+    case 1200u:
+      s_ax25_baud = 1200;  s_ax25_shift_hz = 1000;  break;
+    case 2400u:
+      s_ax25_baud = 2400;  s_ax25_shift_hz = 1600;  break;
+
+    // Спутниковый FSK G3RUH (4800 / 9600 / 19200 бод)
+    case 94800u:
+      s_ax25_line_code = AX25_LC_G3RUH;
+      s_ax25_baud = 4800;  s_ax25_shift_hz = 6000;  break;
+    case 99600u:
+      s_ax25_line_code = AX25_LC_G3RUH;
+      s_ax25_baud = 9600;  s_ax25_shift_hz = 6000;  break;
+    case 919200u:
+      s_ax25_line_code = AX25_LC_G3RUH;
+      s_ax25_baud = 19200; s_ax25_shift_hz = 10000; break;
+
+    // Manchester FSK (чиповая скорость = 2 * битрейт)
+    case 81200u:
+      s_ax25_line_code = AX25_LC_MANCHESTER;
+      s_ax25_baud = 2400;  s_ax25_shift_hz = 2400;  break;
+    case 82400u:
+      s_ax25_line_code = AX25_LC_MANCHESTER;
+      s_ax25_baud = 4800;  s_ax25_shift_hz = 4800;  break;
+    case 83600u:
+      s_ax25_line_code = AX25_LC_MANCHESTER;
+      s_ax25_baud = 7200;  s_ax25_shift_hz = 6000;  break;
+    case 84800u:
+      s_ax25_line_code = AX25_LC_MANCHESTER;
+      s_ax25_baud = 9600;  s_ax25_shift_hz = 8000;  break;
+    case 87200u:
+      s_ax25_line_code = AX25_LC_MANCHESTER;
+      s_ax25_baud = 14400; s_ax25_shift_hz = 10000; break;
+
+    default: // 300 бод КВ
+      s_ax25_baud = 300;   s_ax25_shift_hz = 200;   break;
   }
+  s_desc.step_mHz  = (uint64_t)s_ax25_shift_hz * 1000ULL;
+  s_desc.symbol_us = (uint32_t)(1000000UL / s_ax25_baud);
 }
 
 static const ModeDesc* ax25_desc(void) { return &s_desc; }
@@ -80,13 +119,41 @@ static uint16_t ax25_fcs_update(uint16_t fcs, uint8_t b) {
 static uint16_t s_n;         // текущий индекс в s_bits
 static uint8_t  s_ones;      // счётчик последовательных единиц
 static bool     s_nrzi_mark; // текущее состояние NRZI (true = mark)
+static uint32_t s_g3ruh_sr;  // 17-битный сдвиговый регистр скремблера G3RUH (1 + X^12 + X^17)
+
+static inline void ax25_emit_chip(uint8_t chip_mark) {
+  if (s_n >= AX25_MAX_BITS) return;
+  s_bit_ci[s_n] = s_cur_ci;
+  s_bits[s_n++] = chip_mark;
+}
 
 static void ax25_push_bit(uint8_t bit) {
-  if (s_n >= AX25_MAX_BITS) return;
-  // NRZI: 1 — тон не меняется, 0 — переключается
-  if (bit == 0) s_nrzi_mark = !s_nrzi_mark;
-  s_bit_ci[s_n] = s_cur_ci;
-  s_bits[s_n++] = s_nrzi_mark ? 1 : 0;
+  uint8_t b = bit & 1u;
+
+  if (s_ax25_line_code == AX25_LC_MANCHESTER) {
+    // Manchester G.E. Thomas (UZ7HO): 1 -> переход 0->1, 0 -> переход 1->0
+    if (b == 1u) {
+      ax25_emit_chip(0);
+      ax25_emit_chip(1);
+    } else {
+      ax25_emit_chip(1);
+      ax25_emit_chip(0);
+    }
+    return;
+  }
+
+  if (s_ax25_line_code == AX25_LC_G3RUH) {
+    // Спутниковый стандарт G3RUH: СНАЧАЛА скремблер (1 + X^12 + X^17), ЗАТЕМ NRZI!
+    uint8_t scr = (uint8_t)((b ^ (s_g3ruh_sr >> 11) ^ (s_g3ruh_sr >> 16)) & 1u);
+    s_g3ruh_sr = ((s_g3ruh_sr << 1) | scr) & 0x1FFFFUL;
+    if (scr == 0) s_nrzi_mark = !s_nrzi_mark;
+    ax25_emit_chip(s_nrzi_mark ? 1u : 0u);
+    return;
+  }
+
+  // Классический NRZI: 1 — тон не меняется, 0 — переключается
+  if (b == 0) s_nrzi_mark = !s_nrzi_mark;
+  ax25_emit_chip(s_nrzi_mark ? 1u : 0u);
 }
 
 static void ax25_put_byte_raw(uint8_t b) {
@@ -126,11 +193,14 @@ static uint16_t ax25_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   s_n = 0;
   s_ones = 0;
   s_nrzi_mark = true;
+  s_g3ruh_sr = 0;
   s_msg_cp[0] = 0;
   s_cur_ci = 0;
 
-  // Преамбула: 30 флагов 0x7E для 300 бод, 60 флагов для 1200 бод (TXDELAY ~500 мс)
-  int nflags = (s_ax25_baud == 1200u) ? 60 : 30;
+  // Преамбула по стандарту AX.25 (TXDELAY ~300 мс: 45 флагов на 1200 бод, 12 на 300 бод)
+  int nflags = (s_ax25_line_code == AX25_LC_MANCHESTER) ? 20 :
+               (s_ax25_baud >= 9600u) ? 60 :
+               (s_ax25_baud >= 1200u) ? 45 : 12;
   for (int i = 0; i < nflags; ++i) ax25_put_byte_raw(0x7E);
 
   // Адреса: dest (APRS, SSID из hw_cfg), src (tx_cfg.callsign, SSID 0)
@@ -209,15 +279,15 @@ static bool ax25_service(void) {
     led_tx(mark);
   }
   uint16_t ci = s_bit_ci[s_pos];
-  uint16_t cp = (ci > s_printed_ci) ? s_msg_cp[ci] : 0;
   if (ci > s_printed_ci) {
+    uint16_t cp = s_msg_cp[ci];
     s_printed_ci = ci;
     if (cp) {
       disp_put_cp(cp);
       disp_tx_slot_us(25000UL);
     }
+    gui_status_set_char(cp, s_pos, s_total);
   }
-  gui_status_set_char(cp, s_pos, s_total);
   s_pos++;
   return true;
 }

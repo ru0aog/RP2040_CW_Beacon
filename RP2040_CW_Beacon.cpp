@@ -58,6 +58,7 @@
 #include "src/vfo/vfo.h"
 #include "src/vfo/vfo_dds.h"      // vfo_dds_poll — дизер clk_gpout.div, Core 1
 #include "src/vfo/vfo_pdds.h"     // vfo_pdds_poll — MASH-дизер sm.clkdiv, Core 1
+#include "src/vfo/si5351_driver.h"// si5351_set_fast_i2c — 1 МГц I2C для SSTV и скоростного AX.25
 #include "hardware/watchdog.h"    // watchdog_hw->scratch — маркер OCTEST    
 #include "tusb.h"   // tud_disconnect  
 
@@ -441,6 +442,9 @@ static void st_tx_prepare() {
     }
     led_tx(true);
   }
+  if (vfo_active_backend() == VFO_BACKEND_SI5351 && (mode_id == MODE_SSTV || mode_id == MODE_AX25)) {
+    si5351_set_fast_i2c(true);
+  }
   s_mode->start(time_us_64());
   beacon_set_state(ST_TX_ACTIVE);
 }
@@ -466,8 +470,10 @@ static void st_tx_stop() {
   // Физическая последовательность гашения — только здесь  
   power_set_amp(false);
   vfo_key(false);
+  if (vfo_active_backend() == VFO_BACKEND_SI5351) si5351_set_fast_i2c(false);
   power_subband_off();        // обесточить реле ФНЧ в режиме ожидания IDLE
   if (vfo_active_backend() == VFO_BACKEND_DDS) power_set_si(false);
+
   led_tx(false);              // TX-индикатор в тишину — единая точка гашения
   pdds_cw_mode = false;
   dds_cw_mode  = false;
