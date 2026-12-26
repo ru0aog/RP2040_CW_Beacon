@@ -16,53 +16,86 @@
 #include "../disp/disp.h"
 #include "../led.h"
 #include "../ui/gui_status.h"
+#include "../watchdog.h"
 
 // ----------------------------------------------------------------------------
-// Общие параметры THOR 8/11
+// Общие параметры семейства THOR (включая THOR 25x4, 50x1, 50x2, 100)
 // ----------------------------------------------------------------------------
-#define THOR_NUMTONES      18
+#define THOR_NUMTONES         18
 #define THOR_PREAMBLE_SYMBOLS 16
-#define THOR_FLUSH_CHARS       4
-#define THOR_MAX_MSG       128
+#define THOR_MAX_MSG          80
+#define THOR_MAX_TONES_BUF    2048  // 2048 * 2 = 4096 Б = sizeof(g_mode_scratch)
 
-#define THOR_POLY1         0x6d
-#define THOR_POLY2         0x4f
-#define THOR_IL_SIZE       4
-#define THOR_IL_DEPTH      10
+#define THOR_POLY1            0x6d
+#define THOR_POLY2            0x4f
+#define THOR_K15_POLY1        044735u
+#define THOR_K15_POLY2        063057u
+#define THOR_IL_SIZE          4
+#define THOR_MAX_IL_DEPTH     50
 
 // THOR 11: 10.7666015625 Гц, 92879 мкс, RSID 143
-#define THOR11_STEP_MHZ    10767ULL     // round(11025/1024 * 1000)
-#define THOR11_SYMBOL_US   92879UL
+#define THOR11_STEP_MHZ       10767ULL
+#define THOR11_SYMBOL_US      92879UL
+
+static uint8_t  s_il_depth     = 10;
+static uint8_t  s_flush_chars  = 4;
+static bool     s_use_k15      = false;
+static bool     s_is_micro     = false;
 
 static ModeDesc s_desc_thor11 = {
   .id              = MODE_THOR,
   .ntones          = THOR_NUMTONES,
   .step_mHz        = THOR11_STEP_MHZ,
   .symbol_us       = THOR11_SYMBOL_US,
-  .narrowband      = true,          // дизер выключен (как mfsk_tx_begin в оригинале)
+  .narrowband      = true,
   .max_msg_len     = THOR_MAX_MSG,
-  .base_offset_mHz = -91516,       // -8.5 * 10.7666 Гц — центр полосы
+  .base_offset_mHz = -91516,
 };
 
 void thor_set_submode(uint32_t submode) {
+  s_il_depth    = 10;
+  s_flush_chars = 4;
+  s_use_k15     = false;
+  s_is_micro    = false;
+
   switch (submode) {
-    case 4:  // SR=8000, symlen=2048, doublespaced=2 -> step=7.8125 Гц, 256 мс
-      s_desc_thor11.step_mHz = 7812ULL;  s_desc_thor11.symbol_us = 256000UL;
+    case 2:   // THOR Micro: SR=8000, symlen=4000, doublespaced=1 -> 2 Гц, 500 мс
+      s_desc_thor11.step_mHz = 2000ULL;   s_desc_thor11.symbol_us = 500000UL;
+      s_desc_thor11.base_offset_mHz = -17000;  s_desc_thor11.narrowband = true;
+      s_il_depth = 4; s_is_micro = true; break;
+    case 4:   // THOR 4: SR=8000, symlen=2048, doublespaced=2 -> 7.8125 Гц, 256 мс
+      s_desc_thor11.step_mHz = 7812ULL;   s_desc_thor11.symbol_us = 256000UL;
       s_desc_thor11.base_offset_mHz = -66402;  s_desc_thor11.narrowband = true;  break;
-    case 5:  // SR=11025, symlen=2048, doublespaced=2 -> step=10.7666 Гц, 185.76 мс
-      s_desc_thor11.step_mHz = 10767ULL; s_desc_thor11.symbol_us = 185760UL;
+    case 5:   // THOR 5: SR=11025, symlen=2048, doublespaced=2 -> 10.7666 Гц, 185.76 мс
+      s_desc_thor11.step_mHz = 10767ULL;  s_desc_thor11.symbol_us = 185760UL;
       s_desc_thor11.base_offset_mHz = -91516;  s_desc_thor11.narrowband = true;  break;
-    case 8:  // SR=8000, symlen=1024, doublespaced=2 -> step=15.625 Гц, 128 мс
-      s_desc_thor11.step_mHz = 15625ULL; s_desc_thor11.symbol_us = 128000UL;
+    case 8:   // THOR 8: SR=8000, symlen=1024, doublespaced=2 -> 15.625 Гц, 128 мс
+      s_desc_thor11.step_mHz = 15625ULL;  s_desc_thor11.symbol_us = 128000UL;
       s_desc_thor11.base_offset_mHz = -132812; s_desc_thor11.narrowband = false; break;
-    case 16: // SR=8000, symlen=512, doublespaced=1 -> step=15.625 Гц, 64 мс
-      s_desc_thor11.step_mHz = 15625ULL; s_desc_thor11.symbol_us = 64000UL;
+    case 16:  // THOR 16: SR=8000, symlen=512, doublespaced=1 -> 15.625 Гц, 64 мс
+      s_desc_thor11.step_mHz = 15625ULL;  s_desc_thor11.symbol_us = 64000UL;
       s_desc_thor11.base_offset_mHz = -132812; s_desc_thor11.narrowband = false; break;
-    case 22: // SR=11025, symlen=512, doublespaced=1 -> step=21.533 Гц, 46.44 мс
-      s_desc_thor11.step_mHz = 21533ULL; s_desc_thor11.symbol_us = 46440UL;
+    case 22:  // THOR 22: SR=11025, symlen=512, doublespaced=1 -> 21.533 Гц, 46.44 мс
+      s_desc_thor11.step_mHz = 21533ULL;  s_desc_thor11.symbol_us = 46440UL;
       s_desc_thor11.base_offset_mHz = -183031; s_desc_thor11.narrowband = false; break;
+    case 25:  // THOR 25x4: SR=8000, symlen=320, doublespaced=4 -> 100 Гц, 40 мс, K=15
+      s_desc_thor11.step_mHz = 100000ULL; s_desc_thor11.symbol_us = 40000UL;
+      s_desc_thor11.base_offset_mHz = -850000; s_desc_thor11.narrowband = false;
+      s_il_depth = 50; s_flush_chars = 40; s_use_k15 = true; break;
+    case 50:  // THOR 50x1: SR=8000, symlen=160, doublespaced=1 -> 50 Гц, 20 мс, K=15
+      s_desc_thor11.step_mHz = 50000ULL;  s_desc_thor11.symbol_us = 20000UL;
+      s_desc_thor11.base_offset_mHz = -425000; s_desc_thor11.narrowband = false;
+      s_il_depth = 50; s_flush_chars = 40; s_use_k15 = true; break;
+    case 52:  // THOR 50x2: SR=8000, symlen=160, doublespaced=2 -> 100 Гц, 20 мс, K=15
+      s_desc_thor11.step_mHz = 100000ULL; s_desc_thor11.symbol_us = 20000UL;
+      s_desc_thor11.base_offset_mHz = -850000; s_desc_thor11.narrowband = false;
+      s_il_depth = 50; s_flush_chars = 40; s_use_k15 = true; break;
+    case 100: // THOR 100: SR=8000, symlen=80, doublespaced=1 -> 100 Гц, 10 мс, K=15
+      s_desc_thor11.step_mHz = 100000ULL; s_desc_thor11.symbol_us = 10000UL;
+      s_desc_thor11.base_offset_mHz = -850000; s_desc_thor11.narrowband = false;
+      s_il_depth = 50; s_flush_chars = 40; s_use_k15 = true; break;
     case 11:
-    default: // SR=11025, symlen=1024, doublespaced=1 -> step=10.7666 Гц, 92.88 мс
+    default:  // THOR 11: SR=11025, symlen=1024, doublespaced=1 -> 10.7666 Гц, 92.88 мс
       s_desc_thor11.step_mHz = THOR11_STEP_MHZ; s_desc_thor11.symbol_us = THOR11_SYMBOL_US;
       s_desc_thor11.base_offset_mHz = -91516;   s_desc_thor11.narrowband = true;  break;
   }
@@ -71,10 +104,10 @@ void thor_set_submode(uint32_t submode) {
 static const ModeDesc* thor_desc(void)  { return &s_desc_thor11; }
 
 // ----------------------------------------------------------------------------
-// Состояние сеанса (в общем буфере g_mode_scratch)
+// Состояние сеанса (ровно 4096 Б в g_mode_scratch)
 // ----------------------------------------------------------------------------
 #define s_tones   ((uint8_t*)(g_mode_scratch + 0))
-#define s_tone_ci ((uint8_t*)(g_mode_scratch + (THOR_MAX_MSG * 24)))
+#define s_tone_ci ((uint8_t*)(g_mode_scratch + THOR_MAX_TONES_BUF))
 static uint16_t s_total;
 static uint16_t s_pos;
 static uint64_t s_t0;
@@ -85,10 +118,10 @@ static uint8_t  s_cur_ci;
 static uint8_t  s_printed_ci;
 
 // ----------------------------------------------------------------------------
-// FEC: свёрточный код K=7 + перемежитель 4×10
+// FEC: свёрточный код K=7 или K=15 + перемежитель 4×s_il_depth
 // ----------------------------------------------------------------------------
 static uint32_t enc_shreg = 0;
-static uint8_t  il_table[THOR_IL_DEPTH * THOR_IL_SIZE * THOR_IL_SIZE];
+static uint8_t  il_table[THOR_MAX_IL_DEPTH * THOR_IL_SIZE * THOR_IL_SIZE];
 static uint32_t fec_bitshreg = 0;
 static int      fec_bitstate = 0;
 
@@ -97,7 +130,7 @@ static inline uint8_t* il_tab(int i, int j, int k) {
 }
 
 static void il_symbols(uint8_t* psyms) {
-  for (int k = 0; k < THOR_IL_DEPTH; k++) {
+  for (int k = 0; k < s_il_depth; k++) {
     for (int i = 0; i < THOR_IL_SIZE; i++)
       for (int j = 0; j < THOR_IL_SIZE - 1; j++)
         *il_tab(k, i, j) = *il_tab(k, i, j + 1);
@@ -127,14 +160,16 @@ static void fec_reset() {
 
 static inline uint8_t thor_encode_bit(uint8_t bit) {
   enc_shreg = (enc_shreg << 1) | (bit & 1u);
-  uint8_t o0 = (uint8_t)__builtin_parity(enc_shreg & THOR_POLY1);
-  uint8_t o1 = (uint8_t)__builtin_parity(enc_shreg & THOR_POLY2);
+  uint32_t p1 = s_use_k15 ? THOR_K15_POLY1 : THOR_POLY1;
+  uint32_t p2 = s_use_k15 ? THOR_K15_POLY2 : THOR_POLY2;
+  uint8_t o0 = (uint8_t)__builtin_parity(enc_shreg & p1);
+  uint8_t o1 = (uint8_t)__builtin_parity(enc_shreg & p2);
   return (uint8_t)(o0 | (o1 << 1));
 }
 
 // Выдача 4-битного символа после перемежителя: IFK+ +2, тон → s_tones[]
 static bool thor_emit_sym(uint8_t sym, uint8_t* out, uint16_t* n) {
-  if (*n >= THOR_MAX_MSG * 24)
+  if (*n >= THOR_MAX_TONES_BUF)
     return false;
 
   uint8_t tone = (uint8_t)((s_prevtone + sym + 2) % THOR_NUMTONES);
@@ -196,33 +231,29 @@ static uint16_t thor_encode_common(const char* msg,
   s_cur_ci = 0;
 
   uint16_t n = 0;
-  uint8_t* const out = (uint8_t*)(g_mode_scratch + (THOR_MAX_MSG * 48));
+  uint8_t* const out = s_tones;
 
   // ----------------------------------------------------------
-  // PREAMBLE:
-  // 16 прямых нулевых символов IFK+.
-  // В FEC и перемежитель эти символы не поступают.
+  // PREAMBLE: 16 прямых нулевых символов IFK+ + 1 кодированный NUL
   // ----------------------------------------------------------
   for (int i = 0; i < THOR_PREAMBLE_SYMBOLS; i++) {
     if (!thor_emit_sym(0, out, &n))
       return 0;
   }
-
-  // Один кодированный NUL — sendidle().
   if (!thor_send_coded(0, 0, out, &n))
     return 0;
 
   // ----------------------------------------------------------
-  // START: CR STX CR
+  // START: CR [STX] CR
   // ----------------------------------------------------------
   if (!thor_send_coded('\r', 0, out, &n))
     return 0;
-
-  if (!thor_send_coded(2, 0, out, &n))
-    return 0;
-
-  if (!thor_send_coded('\r', 0, out, &n))
-    return 0;
+  if (!s_is_micro) {
+    if (!thor_send_coded(2, 0, out, &n))
+      return 0;
+    if (!thor_send_coded('\r', 0, out, &n))
+      return 0;
+  }
 
   // ----------------------------------------------------------
   // DATA
@@ -234,47 +265,43 @@ static uint16_t thor_encode_common(const char* msg,
     if ((b1 == 0xD0 || b1 == 0xD1) && *p) {
       uint8_t b2 = (uint8_t)*p++;
       ucp = ((uint16_t)(b1 & 0x1F) << 6) | (b2 & 0x3F);
-      s_msg_cp[cp_cnt] = ucp;
-      s_cur_ci = cp_cnt++;
+      if (cp_cnt <= THOR_MAX_MSG) {
+        s_msg_cp[cp_cnt] = ucp;
+        s_cur_ci = cp_cnt++;
+      }
       if (!thor_send_coded(b1, 0, out, &n)) return 0;
       if (!thor_send_coded(b2, 0, out, &n)) return 0;
     } else {
-      s_msg_cp[cp_cnt] = ucp;
-      s_cur_ci = cp_cnt++;
+      if (cp_cnt <= THOR_MAX_MSG) {
+        s_msg_cp[cp_cnt] = ucp;
+        s_cur_ci = cp_cnt++;
+      }
       if (!thor_send_coded(b1, 0, out, &n)) return 0;
     }
   }
   s_cur_ci = 0;
 
   // ----------------------------------------------------------
-  // END: CR EOT CR
+  // END: CR [EOT] CR
   // ----------------------------------------------------------
   if (!thor_send_coded('\r', 0, out, &n))
     return 0;
-
-  if (!thor_send_coded(4, 0, out, &n))
-    return 0;
-
-  if (!thor_send_coded('\r', 0, out, &n))
-    return 0;
-
-  // ----------------------------------------------------------
-  // FLUSH: четыре кодированных NUL
-  // ----------------------------------------------------------
-  for (int i = 0; i < THOR_FLUSH_CHARS; i++) {
-    if (!thor_send_coded(0, 0, out, &n))
+  if (!s_is_micro) {
+    if (!thor_send_coded(4, 0, out, &n))
+      return 0;
+    if (!thor_send_coded('\r', 0, out, &n))
       return 0;
   }
 
   // ----------------------------------------------------------
-  // Сохранение последовательности тонов
+  // FLUSH: 4 кодированных NUL (или 40 для THOR 25x4/50x1/50x2/100)
   // ----------------------------------------------------------
-  if (n > THOR_MAX_MSG * 24)
-    return 0;
+  for (uint8_t i = 0; i < s_flush_chars; i++) {
+    if (!thor_send_coded(0, 0, out, &n))
+      return 0;
+  }
 
-  memcpy(s_tones, out, n);
   s_total = n;
-
   return s_total;
 }
 
@@ -288,6 +315,36 @@ static uint16_t thor_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
 // Общий сервис: symbol_us передаётся из desc активной моды
 static bool thor_service_common(uint32_t symbol_us) {
   if (s_finished) return true;
+
+  // На быстрых подмодах THOR 22/25x4/50x1/50x2/100 (symbol_us < 64 мс) удерживаем
+  // жёсткую сетку тонов без вмешательства I2C OLED и задержек loop()
+  if (symbol_us < 64000UL) {
+    while (s_pos < s_total) {
+      uint64_t t_slot = s_t0 + (uint64_t)s_pos * symbol_us;
+      while (time_us_64() < t_slot) {
+        tight_loop_contents();
+      }
+      if (!vfo_tone(s_tones[s_pos])) {
+        diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
+        s_finished = true;
+        vfo_key(false);
+        led_tx(false);
+        return false;
+      }
+      s_pos++;
+      if ((s_pos & 15u) == 0) wd_report(WD_CH_MAIN_LOOP);
+    }
+    uint64_t t_end = s_t0 + (uint64_t)s_total * symbol_us;
+    while (time_us_64() < t_end) {
+      tight_loop_contents();
+    }
+    s_finished = true;
+    vfo_key(false);
+    led_tx(false);
+    if (Serial) Serial.println(F("[THOR] TX complete"));
+    return true;
+  }
+
   uint64_t now = time_us_64();
   uint64_t t_slot = s_t0 + (uint64_t)s_pos * symbol_us;
   if (now < t_slot) return true;
@@ -315,10 +372,6 @@ static bool thor_service_common(uint32_t symbol_us) {
   gui_status_set_char(cp, s_pos, s_total);
   led_tx(true);
   s_pos++;
-  // Не завершаем передачу здесь:
-  // последний тон должен прозвучать полный symbol_us.
-  // Завершение произойдёт в начале следующего вызова service(),
-  // после наступления следующего временного слота.
   return true;
 }
 
