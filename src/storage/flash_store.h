@@ -99,12 +99,7 @@ void flash_store_update_passport(const HwPassport* p); // ставит FREQ_PASS
 #define FS_SLOTS           8u             // слотов на каждый тип объекта    
 #define FS_STORE_BYTES     (FOBJ_COUNT * FS_SLOTS * FS_SECTOR_SIZE)   // 4×8×4КБ = 128 КБ    
   
-// Свободная область после прошивки: от ~1 МБ до окна лога.    
-// Раньше — окно отчётов RPT_* (удалено). Граница нужна cmd_fmap    
-// для оценки «свободно перед логом»; при росте firmware сдвинуть вверх.    
-// Окно лога: без изменений  
-#define FS_LOG_FLASH_LEN   (256u * 1024u)  
-#define FS_LOG_FLASH_OFF   (PICO_FLASH_SIZE_BYTES - FS_STORE_BYTES - FS_LOG_FLASH_LEN)  
+#define FS_LOG_FLASH_LEN   (256u * 1024u)
 
 // Автоопределение объёма Flash при старте: 2 МБ -> 1 HD-слот (до 640x496), >=4 МБ -> 3 HD-слота
 #define FS_PIC_MAX_SLOTS   3u
@@ -116,8 +111,12 @@ void flash_store_update_passport(const HwPassport* p); // ставит FREQ_PASS
 #define FS_PIC_DEF_BMP_SZ  245814u                                  // 54 + 320*256*3 (встроенные заставки)
 
 uint32_t       flash_detected_bytes(void);
+uint32_t       flash_store_region_off(void);
+uint32_t       flash_log_region_off(void);
 uint8_t        flash_pic_slot_count(void);
 uint32_t       flash_pic_region_off(void);
+#define FS_LOG_FLASH_OFF   (flash_log_region_off())
+
 const uint8_t* flash_pic_xip_ptr(uint8_t slot);
 bool           flash_pic_get_info(uint8_t slot, uint16_t* out_w, uint16_t* out_h, uint32_t* out_file_sz);
 bool           flash_pic_is_valid(uint8_t slot);

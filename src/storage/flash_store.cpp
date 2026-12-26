@@ -37,13 +37,16 @@
 #define FS_OFF_VALID       (FS_DATA_MAX + 8)
 #define FS_VALID_MARK      0xA5
 
-// Хранилище: последние FOBJ_COUNT*FS_SLOTS*4КБ Flash (4 объекта = 128 КБ)
-#define FS_STORE_XIP_BASE  (XIP_BASE + PICO_FLASH_SIZE_BYTES - FS_STORE_BYTES)    
-// FS_STORE_BYTES теперь в flash_store.h  
-  
-// Базовый XIP-адрес слота  
+static uint32_t s_flash_bytes = PICO_FLASH_SIZE_BYTES;
+static uint8_t  s_pic_slots   = 1u;
+
+uint32_t flash_detected_bytes(void) { return s_flash_bytes; }
+uint32_t flash_store_region_off(void) { return s_flash_bytes - FS_STORE_BYTES; }
+uint32_t flash_log_region_off(void)   { return flash_store_region_off() - FS_LOG_FLASH_LEN; }
+
+// Базовый XIP-адрес слота (в конце реально обнаруженного чипа Flash)
 static inline uint32_t slot_addr(FlashObjType t, uint8_t slot) {  
-  return FS_STORE_XIP_BASE  
+  return XIP_BASE + flash_store_region_off()
        + ((uint32_t)t * FS_SLOTS + slot) * FS_SECTOR_SIZE;  
 }  
   
@@ -95,34 +98,26 @@ static void scan_slots(FlashObjType t) {
   }  
 }  
   
-static uint32_t s_flash_bytes = PICO_FLASH_SIZE_BYTES;
-static uint8_t  s_pic_slots   = 1u;
-
 static uint32_t detect_jedec_flash_bytes(void) {
-  // На RP2040 XIP за пределами реального чипа либо зеркалирует base, либо читает 0xFF/0x00
-  const uint8_t* base = (const uint8_t*)XIP_BASE;
+  // Аппаратное заворачивание адреса XIP_NOCACHE_NOALLOC_BASE (0x13000000):
+  // на 2 МБ чипе base + 2МБ зеркалирует boot2; на 4 МБ — base + 4МБ и т.д.
+  const uint8_t* base = (const uint8_t*)XIP_NOCACHE_NOALLOC_BASE;
   const uint32_t sizes[] = {
     2UL * 1024UL * 1024UL,
     4UL * 1024UL * 1024UL,
     8UL * 1024UL * 1024UL
   };
   for (uint8_t i = 0; i < 3; i++) {
-    const uint8_t* p = base + sizes[i];
-    if (memcmp(base, p, 32) == 0) return sizes[i];
-    bool all_ff = true, all_00 = true;
-    for (uint8_t j = 0; j < 32; j++) {
-      if (p[j] != 0xFFu) all_ff = false;
-      if (p[j] != 0x00u) all_00 = false;
-    }
-    if (all_ff || all_00) return sizes[i];
+    if (memcmp(base, base + sizes[i], 64) == 0) return sizes[i];
   }
   return 16UL * 1024UL * 1024UL;
 }
 
 void flash_store_init() {  
   s_flash_bytes = detect_jedec_flash_bytes();
-  // Защита от переполнения: число слотов ограничено реальным FS_LOG_FLASH_OFF
-  uint32_t max_region = (FS_LOG_FLASH_OFF > 0x0B0000UL) ? (FS_LOG_FLASH_OFF - 0x0B0000UL) : 0UL;
+  // Защита от переполнения: число слотов ограничено реальным flash_log_region_off()
+  uint32_t log_off    = flash_log_region_off();
+  uint32_t max_region = (log_off > 0x0B0000UL) ? (log_off - 0x0B0000UL) : 0UL;
   uint8_t  fit_slots  = (uint8_t)(max_region / FS_PIC_SLOT_LEN);
   if (fit_slots > FS_PIC_MAX_SLOTS) fit_slots = FS_PIC_MAX_SLOTS;
   if (fit_slots < 1u) fit_slots = 1u;
@@ -275,10 +270,9 @@ void flash_store_update_passport(const HwPassport* p) {
 // ----------------------------------------------------------------------------
 // Слоты картинок SSTV (1 слот на 2 МБ Flash, 3 слота на >=4 МБ; до 640x496 24-bit)
 // ----------------------------------------------------------------------------
-uint32_t flash_detected_bytes(void) { return s_flash_bytes; }
 uint8_t  flash_pic_slot_count(void) { return s_pic_slots; }
 uint32_t flash_pic_region_off(void) {
-  return FS_LOG_FLASH_OFF - (uint32_t)s_pic_slots * FS_PIC_SLOT_LEN;
+  return flash_log_region_off() - (uint32_t)s_pic_slots * FS_PIC_SLOT_LEN;
 }
 
 const uint8_t* flash_pic_xip_ptr(uint8_t slot) {
