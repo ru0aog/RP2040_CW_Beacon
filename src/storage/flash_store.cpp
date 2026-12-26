@@ -20,6 +20,7 @@
   
 #include "flash_store.h"  
 #include "../diagnostics.h"
+#include "../watchdog.h"
 #include "../trx/core_sync.h"   // core_sync_park_core1 / core_sync_unpark_core1
 #include "file_manager.h"       // FmFileId, fm_file_data, fm_file_size
 #include <hardware/flash.h>
@@ -94,7 +95,38 @@ static void scan_slots(FlashObjType t) {
   }  
 }  
   
+static uint32_t s_flash_bytes = PICO_FLASH_SIZE_BYTES;
+static uint8_t  s_pic_slots   = 1u;
+
+static uint32_t detect_jedec_flash_bytes(void) {
+  // На RP2040 XIP за пределами реального чипа либо зеркалирует base, либо читает 0xFF/0x00
+  const uint8_t* base = (const uint8_t*)XIP_BASE;
+  const uint32_t sizes[] = {
+    2UL * 1024UL * 1024UL,
+    4UL * 1024UL * 1024UL,
+    8UL * 1024UL * 1024UL
+  };
+  for (uint8_t i = 0; i < 3; i++) {
+    const uint8_t* p = base + sizes[i];
+    if (memcmp(base, p, 32) == 0) return sizes[i];
+    bool all_ff = true, all_00 = true;
+    for (uint8_t j = 0; j < 32; j++) {
+      if (p[j] != 0xFFu) all_ff = false;
+      if (p[j] != 0x00u) all_00 = false;
+    }
+    if (all_ff || all_00) return sizes[i];
+  }
+  return 16UL * 1024UL * 1024UL;
+}
+
 void flash_store_init() {  
+  s_flash_bytes = detect_jedec_flash_bytes();
+  // Защита от переполнения: число слотов ограничено реальным FS_LOG_FLASH_OFF
+  uint32_t max_region = (FS_LOG_FLASH_OFF > 0x0B0000UL) ? (FS_LOG_FLASH_OFF - 0x0B0000UL) : 0UL;
+  uint8_t  fit_slots  = (uint8_t)(max_region / FS_PIC_SLOT_LEN);
+  if (fit_slots > FS_PIC_MAX_SLOTS) fit_slots = FS_PIC_MAX_SLOTS;
+  if (fit_slots < 1u) fit_slots = 1u;
+  s_pic_slots = (s_flash_bytes >= (4UL * 1024UL * 1024UL)) ? fit_slots : 1u;
   for (uint8_t t = 0; t < FOBJ_COUNT; t++) scan_slots((FlashObjType)t);  
   memset(&s_passport, 0, sizeof(s_passport));  
   if (flash_store_read(FOBJ_HWPASSPORT, (uint8_t*)&s_passport,  
@@ -241,36 +273,58 @@ void flash_store_update_passport(const HwPassport* p) {
 }
 
 // ----------------------------------------------------------------------------
-// 3 слота картинок SSTV (PIC_01..03.BMP, 320x256 24-bit) во Flash
+// Слоты картинок SSTV (1 слот на 2 МБ Flash, 3 слота на >=4 МБ; до 640x496 24-bit)
 // ----------------------------------------------------------------------------
-const uint8_t* flash_pic_xip_ptr(uint8_t slot) {
-  if (slot >= FS_PIC_SLOTS) slot = 0;
-  return (const uint8_t*)(XIP_BASE + FS_PIC_FLASH_OFF + (uint32_t)slot * FS_PIC_SLOT_LEN);
+uint32_t flash_detected_bytes(void) { return s_flash_bytes; }
+uint8_t  flash_pic_slot_count(void) { return s_pic_slots; }
+uint32_t flash_pic_region_off(void) {
+  return FS_LOG_FLASH_OFF - (uint32_t)s_pic_slots * FS_PIC_SLOT_LEN;
 }
 
-bool flash_pic_is_valid(uint8_t slot) {
-  if (slot >= FS_PIC_SLOTS) return false;
+const uint8_t* flash_pic_xip_ptr(uint8_t slot) {
+  if (slot >= s_pic_slots) slot = 0;
+  return (const uint8_t*)(XIP_BASE + flash_pic_region_off() + (uint32_t)slot * FS_PIC_SLOT_LEN);
+}
+
+bool flash_pic_get_info(uint8_t slot, uint16_t* out_w, uint16_t* out_h, uint32_t* out_file_sz) {
+  if (slot >= s_pic_slots) return false;
   const uint8_t* p = flash_pic_xip_ptr(slot);
   if (p[0] != 'B' || p[1] != 'M') return false;
-  uint32_t fsz = 0, off = 0, w = 0, h = 0;
+  uint32_t fsz = 0, off = 0;
+  int32_t w = 0, h = 0;
   uint16_t bpp = 0;
   memcpy(&fsz, p + 2, 4);
   memcpy(&off, p + 10, 4);
   memcpy(&w,   p + 18, 4);
   memcpy(&h,   p + 22, 4);
   memcpy(&bpp, p + 28, 2);
-  return (w == 320u && (h == 256u || h == (uint32_t)-256) && bpp == 24u &&
-          off >= 54u && off <= 256u && fsz >= off + 320u * 256u * 3u);
+  int32_t ah = (h < 0) ? -h : h;
+  if (w < 16 || w > (int32_t)FS_PIC_MAX_W || ah < 16 || ah > (int32_t)FS_PIC_MAX_H || bpp != 24u) {
+    return false;
+  }
+  uint32_t stride = (((uint32_t)w * 3u) + 3u) & ~3u;
+  uint32_t need   = off + stride * (uint32_t)ah;
+  if (off < 54u || off > 256u || fsz < need || need > FS_PIC_SLOT_LEN) return false;
+  if (out_w) *out_w = (uint16_t)w;
+  if (out_h) *out_h = (uint16_t)ah;
+  if (out_file_sz) *out_file_sz = fsz;
+  return true;
 }
 
-bool flash_pic_write_sector(uint8_t slot, uint8_t sec_idx, const uint8_t* data4k) {
-  if (slot >= FS_PIC_SLOTS || sec_idx >= FS_PIC_SECTORS || !data4k) return false;
-  uint32_t offs = FS_PIC_FLASH_OFF + (uint32_t)slot * FS_PIC_SLOT_LEN + (uint32_t)sec_idx * FS_SECTOR_SIZE;
+bool flash_pic_is_valid(uint8_t slot) {
+  return flash_pic_get_info(slot, nullptr, nullptr, nullptr);
+}
+
+bool flash_pic_write_sector(uint8_t slot, uint16_t sec_idx, const uint8_t* data4k) {
+  if (slot >= s_pic_slots || sec_idx >= FS_PIC_SECTORS || !data4k) return false;
+  uint32_t offs = flash_pic_region_off() + (uint32_t)slot * FS_PIC_SLOT_LEN + (uint32_t)sec_idx * FS_SECTOR_SIZE;
+  if (offs < 0x0A4000UL) return false; // защита области прошивки
   if (!flash_commit_sector(offs, data4k)) {
     diag_event(EV_FLASH_ERROR, 0xFD);
     diag_count_flash_error();
     return false;
   }
+  wd_report(WD_CH_MAIN_LOOP);
   return true;
 }
 

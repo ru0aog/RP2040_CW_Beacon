@@ -70,7 +70,9 @@ SUBMODE_MAP = {
         "Robot 72 (72с)": (72, 0),
         "PD 50 (50с)": (50, 0),
         "PD 90 (90с)": (90, 0),
-        "PD 120 (126с)": (120, 0),
+        "PD 120 HD (126с)": (120, 0),
+        "PD 180 HD (187с)": (181, 0),
+        "Pasokon P3 HD (203с)": (3, 0),
         "Martin M1 (114с)": (1, 0),
         "Martin M2 (58с)": (2, 0),
         "Scottie S1 (110с)": (11, 0),
@@ -2206,21 +2208,23 @@ class PinSettingsEditor(tk.Toplevel):
 
 
 class SstvPictureEditor(tk.Toplevel):
-    """Конвертер и загрузчик 3 слотов картинок PIC_01..03.BMP (320x256 24-bit) на USB-диск маяка."""
+    """Конвертер и загрузчик слотов картинок PIC_01..03.BMP (320x256 или 640x496 HD 24-bit) на USB-диск маяка."""
 
-    BMP_W = 320
-    BMP_H = 256
-    BMP_SIZE = 54 + 320 * 256 * 3  # 245814 Б
+    PREV_W = 320
+    PREV_H = 256
 
     def __init__(self, master: BeaconPanel):
         super().__init__(master)
         self.panel = master
-        self.title("Картинки SSTV (PIC_01..03.BMP 320×256)")
-        self.geometry("485x495")
+        self.title("Картинки SSTV (PIC_01..03.BMP: 320×256 / 640×496 HD)")
+        self.geometry("500x505")
         self.resizable(False, False)
         self._slot = 1
-        self._rgb_bytes = self._make_default_bars()
+        self._img_w = 320
+        self._img_h = 256
+        self._rgb_bytes = self._make_default_bars(320, 256)
         self._photo = None
+        self._slot_btns = {}
         self._build_ui()
         self._load_from_beacon_drive(silent=True)
         self._render_preview()
@@ -2228,21 +2232,33 @@ class SstvPictureEditor(tk.Toplevel):
     def _slot_filename(self):
         return f"PIC_{self._slot:02d}.BMP"
 
+    def _target_size(self):
+        return (640, 496) if self._res_var.get().startswith("640") else (320, 256)
+
     def _build_ui(self):
         top = ttk.Frame(self)
         top.pack(fill="x", padx=8, pady=(6, 2))
-        ttk.Button(top, text="📂 Выбрать фото (JPG/PNG/BMP)...", command=self._pick_image).pack(side="left", padx=(0, 4))
-        ttk.Button(top, text="🎨 Полосы EBU", command=self._reset_bars).pack(side="left", padx=4)
+        ttk.Button(top, text="📂 Выбрать фото...", command=self._pick_image).pack(side="left", padx=(0, 4))
+        ttk.Button(top, text="🎨 Полосы", command=self._reset_bars).pack(side="left", padx=4)
+        self._res_var = tk.StringVar(value="320×256 (Стандарт)")
+        res_cb = ttk.Combobox(
+            top, textvariable=self._res_var, width=19, state="readonly",
+            values=("320×256 (Стандарт)", "640×496 (HD)"),
+        )
+        res_cb.pack(side="right", padx=2)
+        res_cb.bind("<<ComboboxSelected>>", lambda _: self._on_res_change())
 
         sfr = ttk.LabelFrame(self, text="Слот картинки на USB-диске маяка (префикс #1..#3 в тексте)")
         sfr.pack(fill="x", padx=8, pady=4)
         for sid, label in ((1, "Слот #1 (PIC_01.BMP)"), (2, "Слот #2 (PIC_02.BMP)"), (3, "Слот #3 (PIC_03.BMP)")):
-            ttk.Button(sfr, text=label, command=lambda s=sid: self._select_slot(s)).pack(side="left", padx=4, pady=3)
+            b = ttk.Button(sfr, text=label, command=lambda s=sid: self._select_slot(s))
+            b.pack(side="left", padx=4, pady=3)
+            self._slot_btns[sid] = b
 
         self.drive_var = tk.StringVar(value="USB-диск маяка: поиск...")
         ttk.Label(self, textvariable=self.drive_var, foreground="#333333").pack(fill="x", padx=10, pady=(2, 2))
 
-        self.canvas = tk.Canvas(self, width=self.BMP_W, height=self.BMP_H, bg="black", relief="sunken", bd=1)
+        self.canvas = tk.Canvas(self, width=self.PREV_W, height=self.PREV_H, bg="black", relief="sunken", bd=1)
         self.canvas.pack(pady=4)
 
         bot = ttk.Frame(self)
@@ -2267,23 +2283,49 @@ class SstvPictureEditor(tk.Toplevel):
                 return root
         return None
 
-    def _make_default_bars(self):
+    def _make_default_bars(self, w=320, h=256):
         bars = [
             (235, 235, 235), (235, 235, 0), (0, 235, 235), (0, 235, 0),
             (235, 0, 235),   (235, 0, 0),   (0, 0, 235),   (16, 16, 16),
         ]
         row = bytearray()
-        for x in range(self.BMP_W):
-            r, g, b = bars[(x * 8) // self.BMP_W]
+        for x in range(w):
+            r, g, b = bars[(x * 8) // w]
             row.extend((r, g, b))
-        return bytes(row) * self.BMP_H
+        return bytes(row) * h
+
+    def _on_res_change(self):
+        tw, th = self._target_size()
+        if Image is not None and self._rgb_bytes:
+            im = Image.frombytes("RGB", (self._img_w, self._img_h), self._rgb_bytes)
+            im = im.resize((tw, th), Image.Resampling.LANCZOS)
+            self._img_w, self._img_h = tw, th
+            self._rgb_bytes = im.tobytes()
+        else:
+            self._img_w, self._img_h = tw, th
+            self._rgb_bytes = self._make_default_bars(tw, th)
+        self._render_preview()
 
     def _reset_bars(self):
-        self._rgb_bytes = self._make_default_bars()
+        tw, th = self._target_size()
+        self._img_w, self._img_h = tw, th
+        self._rgb_bytes = self._make_default_bars(tw, th)
         self._render_preview()
 
     def _render_preview(self):
-        ppm = f"P6\n{self.BMP_W} {self.BMP_H}\n255\n".encode("ascii") + self._rgb_bytes
+        if self._img_w == self.PREV_W and self._img_h == self.PREV_H:
+            prev_bytes = self._rgb_bytes
+        else:
+            prev = bytearray(self.PREV_W * self.PREV_H * 3)
+            for py in range(self.PREV_H):
+                sy = (py * self._img_h) // self.PREV_H
+                srow = sy * self._img_w * 3
+                drow = py * self.PREV_W * 3
+                for px in range(self.PREV_W):
+                    sx = (px * self._img_w) // self.PREV_W
+                    prev[drow + px * 3 : drow + px * 3 + 3] = self._rgb_bytes[srow + sx * 3 : srow + sx * 3 + 3]
+            prev_bytes = bytes(prev)
+        ppm = f"P6\n{self.PREV_W} {self.PREV_H}\n255\n".encode("ascii") + prev_bytes
         self._photo = tk.PhotoImage(data=ppm)
         self.canvas.delete("all")
         self.canvas.create_image(0, 0, anchor="nw", image=self._photo)
@@ -2295,12 +2337,14 @@ class SstvPictureEditor(tk.Toplevel):
         )
         if not path:
             return
+        tw, th = self._target_size()
         try:
             if Image is not None:
                 im = Image.open(path).convert("RGB")
-                im.thumbnail((self.BMP_W, self.BMP_H), Image.Resampling.LANCZOS)
-                bg = Image.new("RGB", (self.BMP_W, self.BMP_H), (0, 0, 0))
-                bg.paste(im, ((self.BMP_W - im.width) // 2, (self.BMP_H - im.height) // 2))
+                im.thumbnail((tw, th), Image.Resampling.LANCZOS)
+                bg = Image.new("RGB", (tw, th), (0, 0, 0))
+                bg.paste(im, ((tw - im.width) // 2, (th - im.height) // 2))
+                self._img_w, self._img_h = tw, th
                 self._rgb_bytes = bg.tobytes()
             elif path.lower().endswith(".bmp"):
                 with open(path, "rb") as f:
@@ -2310,7 +2354,7 @@ class SstvPictureEditor(tk.Toplevel):
                 messagebox.showwarning(
                     "Pillow не установлен",
                     "Для загрузки JPG/PNG установите библиотеку: pip install pillow\n"
-                    "Либо выберите готовый файл 24-bit BMP 320×256.",
+                    "Либо выберите готовый 24-bit BMP (до 640×496).",
                     parent=self,
                 )
                 return
@@ -2319,18 +2363,25 @@ class SstvPictureEditor(tk.Toplevel):
             messagebox.showerror("Ошибка загрузки", str(e), parent=self)
 
     def _build_bmp_bytes(self):
+        w, h = self._img_w, self._img_h
+        bmp_stride = ((w * 3) + 3) & ~3
+        img_bytes = bmp_stride * h
+        file_size = 54 + img_bytes
         hdr = struct.pack(
             "<2sIHHI IIIHHIIIIII",
-            b"BM", self.BMP_SIZE, 0, 0, 54,
-            40, self.BMP_W, self.BMP_H, 1, 24,
-            0, self.BMP_W * self.BMP_H * 3, 2835, 2835, 0, 0,
+            b"BM", file_size, 0, 0, 54,
+            40, w, h, 1, 24,
+            0, img_bytes, 2835, 2835, 0, 0,
         )
         out = bytearray(hdr)
-        stride = self.BMP_W * 3
-        for y in range(self.BMP_H - 1, -1, -1):
-            row = self._rgb_bytes[y * stride : (y + 1) * stride]
-            for x in range(0, stride, 3):
+        src_stride = w * 3
+        pad = b"\x00" * (bmp_stride - src_stride)
+        for y in range(h - 1, -1, -1):
+            row = self._rgb_bytes[y * src_stride : (y + 1) * src_stride]
+            for x in range(0, src_stride, 3):
                 out.extend((row[x + 2], row[x + 1], row[x]))
+            if pad:
+                out.extend(pad)
         return bytes(out)
 
     def _load_bmp_bytes(self, raw):
@@ -2339,29 +2390,40 @@ class SstvPictureEditor(tk.Toplevel):
         off = struct.unpack_from("<I", raw, 10)[0]
         w, h = struct.unpack_from("<ii", raw, 18)
         bpp = struct.unpack_from("<H", raw, 28)[0]
-        if w != self.BMP_W or abs(h) != self.BMP_H or bpp != 24:
-            raise ValueError(f"Ожидается 320×256 24-bit BMP (получено {w}×{abs(h)} {bpp}-bit)")
-        rgb = bytearray(self.BMP_W * self.BMP_H * 3)
-        stride = self.BMP_W * 3
-        for y in range(self.BMP_H):
-            bmp_y = (self.BMP_H - 1 - y) if h > 0 else y
-            src = off + bmp_y * stride
-            dst = y * stride
-            for x in range(0, stride, 3):
+        ah = abs(h)
+        if not (16 <= w <= 640 and 16 <= ah <= 496) or bpp != 24:
+            raise ValueError(f"Поддерживается 24-bit BMP от 16×16 до 640×496 (получено {w}×{ah} {bpp}-bit)")
+        bmp_stride = ((w * 3) + 3) & ~3
+        rgb = bytearray(w * ah * 3)
+        dst_stride = w * 3
+        for y in range(ah):
+            bmp_y = (ah - 1 - y) if h > 0 else y
+            src = off + bmp_y * bmp_stride
+            dst = y * dst_stride
+            for x in range(0, dst_stride, 3):
                 rgb[dst + x]     = raw[src + x + 2]
                 rgb[dst + x + 1] = raw[src + x + 1]
                 rgb[dst + x + 2] = raw[src + x]
+        self._img_w, self._img_h = w, ah
+        self._res_var.set("640×496 (HD)" if w >= 640 else "320×256 (Стандарт)")
         self._rgb_bytes = bytes(rgb)
 
     def _load_from_beacon_drive(self, silent=False):
         drv = self._find_beacon_drive()
-        fname = self._slot_filename()
         if not drv:
             self.drive_var.set("USB-диск маяка: не найден (подключите кабель USB)")
             if not silent:
                 messagebox.showwarning("Диск не найден", "USB-диск маяка (с SET.TXT и TX.TXT) не обнаружен.", parent=self)
             return
-        self.drive_var.set(f"USB-диск маяка: {drv} — активен слот #{self._slot} ({fname})")
+        has_multi = os.path.exists(os.path.join(drv, "PIC_02.BMP"))
+        for sid in (2, 3):
+            if sid in self._slot_btns:
+                self._slot_btns[sid].config(state="normal" if has_multi else "disabled")
+        if not has_multi and self._slot > 1:
+            self._slot = 1
+        fname = self._slot_filename()
+        slots_txt = "3 HD-слота (>=4 МБ)" if has_multi else "1 HD-слот (2 МБ Flash)"
+        self.drive_var.set(f"USB-диск {drv} [{slots_txt}] — слот #{self._slot} ({fname})")
         pic_path = os.path.join(drv, fname)
         if os.path.exists(pic_path):
             try:
@@ -2369,7 +2431,7 @@ class SstvPictureEditor(tk.Toplevel):
                     self._load_bmp_bytes(f.read())
                 self._render_preview()
                 if not silent:
-                    self.panel._log(f"{fname} прочитан с диска {drv}", "sys")
+                    self.panel._log(f"{fname} ({self._img_w}×{self._img_h}) прочитан с диска {drv}", "sys")
             except Exception as e:
                 if not silent:
                     messagebox.showerror(f"Ошибка чтения {fname}", str(e), parent=self)
@@ -2383,16 +2445,23 @@ class SstvPictureEditor(tk.Toplevel):
         try:
             pic_path = os.path.join(drv, fname)
             data = self._build_bmp_bytes()
+            total = len(data)
+            pad_len = (-total) & 4095
+            padded = data + (b"\x00" * pad_len)
             with open(pic_path, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            self.drive_var.set(f"USB-диск маяка: {drv} — {fname} записан ({len(data)} Б)")
-            self.panel._log(f"{fname} ({len(data)} Б) записан на {drv}", "sys")
-            if self.panel.conn_btn["text"] == "Отключить":
-                self.panel.after(1000, lambda: self.panel._send("REENUM"))
+                for off in range(0, len(padded), 4096):
+                    f.write(padded[off : off + 4096])
+                    f.flush()
+                    time.sleep(0.08)
+                    pct = min(100, int((off + 4096) * 100 / len(padded)))
+                    self.drive_var.set(f"Запись {fname} во Flash маяка: {pct}%...")
+                    self.update_idletasks()
+            time.sleep(0.4)
+            self.drive_var.set(f"USB-диск маяка: {drv} — {fname} записан ({total} Б)")
+            self.panel._log(f"{fname} ({total} Б) записан во Flash на {drv}", "sys")
         except Exception as e:
             messagebox.showerror(f"Ошибка записи {fname}", str(e), parent=self)
+
 
     def _save_local_bmp(self):
         fname = self._slot_filename()

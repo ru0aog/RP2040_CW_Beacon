@@ -106,20 +106,20 @@ void flash_store_update_passport(const HwPassport* p); // ставит FREQ_PASS
 #define FS_LOG_FLASH_LEN   (256u * 1024u)  
 #define FS_LOG_FLASH_OFF   (PICO_FLASH_SIZE_BYTES - FS_STORE_BYTES - FS_LOG_FLASH_LEN)  
 
-// 3 перезаписываемых слота картинок SSTV (PIC_01..03.BMP, каждый 320x256x24 = 245814 Б -> 62 сектора = 248 КБ)
-#define FS_PIC_SLOTS       3u
-#define FS_PIC_SECTORS     62u
-#define FS_PIC_SLOT_LEN    (FS_PIC_SECTORS * FS_SECTOR_SIZE)  // 253952 Б (248 КБ на слот)
-#define FS_PIC_FLASH_LEN   (FS_PIC_SLOTS * FS_PIC_SLOT_LEN)   // 761856 Б (744 КБ всего)
-#define FS_PIC_FLASH_OFF   (FS_LOG_FLASH_OFF - FS_PIC_FLASH_LEN)
-#define FS_PIC_BMP_SIZE    245814u                            // 54 + 320*256*3
+// Автоопределение объёма Flash при старте: 2 МБ -> 1 HD-слот (до 640x496), >=4 МБ -> 3 HD-слота
+#define FS_PIC_MAX_SLOTS   3u
+#define FS_PIC_MAX_W       640u
+#define FS_PIC_MAX_H       496u
+#define FS_PIC_MAX_BMP     (54u + FS_PIC_MAX_W * FS_PIC_MAX_H * 3u) // 952374 Б
+#define FS_PIC_SECTORS     234u                                     // 234 * 4096 = 958464 Б (936 КБ/слот)
+#define FS_PIC_SLOT_LEN    (FS_PIC_SECTORS * FS_SECTOR_SIZE)
+#define FS_PIC_DEF_BMP_SZ  245814u                                  // 54 + 320*256*3 (встроенные заставки)
 
-// Свободная область после прошивки до окна картинок PIC_01..03.BMP
-#define FS_FREE_FLASH_OFF  0x0E0000u
-#define FS_FREE_FLASH_LEN  (FS_PIC_FLASH_OFF - FS_FREE_FLASH_OFF)
-
-// Работа с 3 слотами картинок (slot = 0..2 соответствует PIC_01..03.BMP)
+uint32_t       flash_detected_bytes(void);
+uint8_t        flash_pic_slot_count(void);
+uint32_t       flash_pic_region_off(void);
 const uint8_t* flash_pic_xip_ptr(uint8_t slot);
+bool           flash_pic_get_info(uint8_t slot, uint16_t* out_w, uint16_t* out_h, uint32_t* out_file_sz);
 bool           flash_pic_is_valid(uint8_t slot);
-bool           flash_pic_write_sector(uint8_t slot, uint8_t sec_idx, const uint8_t* data4k);
+bool           flash_pic_write_sector(uint8_t slot, uint16_t sec_idx, const uint8_t* data4k);
 

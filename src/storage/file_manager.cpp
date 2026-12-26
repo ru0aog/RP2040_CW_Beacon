@@ -42,7 +42,7 @@ static void fm_load_files();
 #define FM_GIF_CLUSTERS     256u   // 128 КБ — реальная схема ~103 КБ  
 #define FM_DEVICES_CLUSTERS 4u     // 2 КБ  
 #define FM_LOG_CLUSTERS     3072u  // 1.5 МБ — вся таблица при полном кольце  
-#define FM_PIC_CLUSTERS     496u   // 248 КБ (62 сектора Flash под PIC.BMP 320x256x24)
+#define FM_PIC_CLUSTERS     1872u  // 936 КБ (234 сектора Flash под BMP до 640x496x24)
   
 #define FM_SET_LBA     FM_DATA_START                                   // 82  
 #define FM_TX_LBA      (FM_SET_LBA + FM_SET_CLUSTERS)                  // 90  
@@ -51,9 +51,9 @@ static void fm_load_files();
 #define FM_DEVICES_LBA (FM_GIF_LBA + FM_GIF_CLUSTERS)                  // 402  
 #define FM_LOG_LBA     (FM_DEVICES_LBA + FM_DEVICES_CLUSTERS)          // 406      
 #define FM_PIC1_LBA    (FM_LOG_LBA + FM_LOG_CLUSTERS)                  // 3478
-#define FM_PIC2_LBA    (FM_PIC1_LBA + FM_PIC_CLUSTERS)                 // 3974
-#define FM_PIC3_LBA    (FM_PIC2_LBA + FM_PIC_CLUSTERS)                 // 4470
-#define FM_FREE_LBA    (FM_PIC3_LBA + FM_PIC_CLUSTERS)                 // 4966
+#define FM_PIC2_LBA    (FM_PIC1_LBA + FM_PIC_CLUSTERS)                 // 5350
+#define FM_PIC3_LBA    (FM_PIC2_LBA + FM_PIC_CLUSTERS)                 // 7222
+#define FM_FREE_LBA    (FM_PIC3_LBA + FM_PIC_CLUSTERS)                 // 9094
   
 // Первые кластеры (нумерация с 2):  
 #define CL_SET     2u  
@@ -63,8 +63,8 @@ static void fm_load_files();
 #define CL_DEVICES (CL_GIF + FM_GIF_CLUSTERS)              // 322  
 #define CL_LOG     (CL_DEVICES + FM_DEVICES_CLUSTERS)      // 326
 #define CL_PIC1    (CL_LOG + FM_LOG_CLUSTERS)              // 3398
-#define CL_PIC2    (CL_PIC1 + FM_PIC_CLUSTERS)             // 3894
-#define CL_PIC3    (CL_PIC2 + FM_PIC_CLUSTERS)             // 4390
+#define CL_PIC2    (CL_PIC1 + FM_PIC_CLUSTERS)             // 5270
+#define CL_PIC3    (CL_PIC2 + FM_PIC_CLUSTERS)             // 7142
   
 // ----------------------------------------------------------------------------  
 // Таблица файлов  
@@ -82,13 +82,15 @@ static const FmFile s_files[FM_COUNT] = {
   { "PIC_03  BMP", CL_PIC3,    FM_PIC_CLUSTERS,     FM_PIC3_LBA,    FM_PIC_CLUSTERS*512u,     false },  
 };  
 
-// Состояние потоковой записи PIC_01..03.BMP по USB MSC (буфер 4 КБ = g_txt_work_buf)
-static uint8_t  s_pic_cur_slot  = 0;      // активный слот записи (0..2)
-static int8_t   s_pic_cur_sec   = -1;     // текущий 4КБ сектор Flash в g_txt_work_buf
-static uint8_t  s_pic_sub_mask  = 0;      // битовая маска принятых 512Б подсекторов (0..7)
-static uint32_t s_pic_pool_lba  = 0;      // если Windows перезаписала PIC в пул — базовый LBA
-static uint8_t  s_pic_pool_slot = 0;      // слот (0..2) для записи в пул
-static uint32_t s_pic_last_ms   = 0;      // время последнего принятого сектора PIC
+// Состояние потоковой записи PIC_01..03.BMP (выделенный буфер 4 КБ, коммит в loop)
+static uint8_t           s_pic_sec_buf[FS_SECTOR_SIZE];
+static volatile uint8_t  s_pic_cur_slot  = 0;
+static volatile int16_t  s_pic_cur_sec   = -1;
+static volatile uint8_t  s_pic_sub_mask  = 0;
+static volatile bool     s_pic_dirty     = false;
+static volatile uint32_t s_pic_pool_lba  = 0;
+static volatile uint8_t  s_pic_pool_slot = 0;
+static volatile uint32_t s_pic_last_ms   = 0;
   
 // RAM: boot + dir + SET + TX + DEVICES (~19 КБ). FAT/README/SHEM/LOG — синтез.  
 static uint8_t  s_boot[FM_SECTOR_SIZE];  
@@ -132,9 +134,9 @@ static uint16_t fat_entry(uint16_t n) {
   if (n == 0) return 0xFFF8;              // media + EOC  
   if (n == 1) return 0xFFFF;  
   for (uint8_t i = 0; i < FM_COUNT; i++) {    
-    uint16_t cl = s_files[i].first_cluster;    
+    uint16_t cl = s_files[i].first_cluster;
     if (n >= cl && n < cl + s_files[i].clusters)    
-      return (n == cl + s_files[i].clusters - 1) ? 0xFFFF : (uint16_t)(n + 1);    
+      return (n == cl + s_files[i].clusters - 1u) ? 0xFFFF : (uint16_t)(n + 1u);    
   }    
   return 0;                               // свободный пул
 }  
@@ -185,9 +187,14 @@ static void dir_entry(uint8_t* e, const char* name83, uint16_t cl, uint32_t size
   
 static void fm_build_dir() {        
   memset(s_dir, 0, sizeof(s_dir));        
-  for (uint8_t i = 0; i < FM_COUNT; i++)        
-    dir_entry(&s_dir[i * 32], s_files[i].name83, s_files[i].first_cluster, 0);        
-  // Записи 6..15 — 0xE5 (удалённые): запас каталога, 0x00 = конец каталога      
+  uint8_t max_pic = flash_pic_slot_count();
+  for (uint8_t i = 0; i < FM_COUNT; i++) {
+    if (i >= FM_PIC1 && (i - FM_PIC1) >= max_pic) {
+      s_dir[i * 32] = 0xE5;
+    } else {
+      dir_entry(&s_dir[i * 32], s_files[i].name83, s_files[i].first_cluster, 0);        
+    }
+  }
   for (uint8_t i = FM_COUNT; i < 16; i++)        
     s_dir[i * 32] = 0xE5;        
 }
@@ -224,7 +231,7 @@ static void fm_pic_synth_default(uint8_t slot, uint32_t off, uint8_t* dst, uint3
     uint32_t p = off + i;
     if (p < 54u) {
       dst[i] = kHdr[p];
-    } else if (p < FS_PIC_BMP_SIZE) {
+    } else if (p < FS_PIC_DEF_BMP_SZ) {
       uint32_t pix_off = p - 54u;
       uint16_t bmp_y   = (uint16_t)(pix_off / 960u);
       uint16_t src_y   = (uint16_t)(255u - bmp_y);
@@ -244,25 +251,28 @@ static void fm_pic_synth_default(uint8_t slot, uint32_t off, uint8_t* dst, uint3
 
 static void fm_pic_flush_sector(void) {
   if (s_pic_cur_sec >= 0 && s_pic_sub_mask != 0) {
-    flash_pic_write_sector(s_pic_cur_slot, (uint8_t)s_pic_cur_sec, (const uint8_t*)g_txt_work_buf);
+    flash_pic_write_sector(s_pic_cur_slot, (uint16_t)s_pic_cur_sec, s_pic_sec_buf);
     s_pic_cur_sec  = -1;
     s_pic_sub_mask = 0;
+    s_pic_dirty    = false;
   }
 }
 
 static void fm_pic_stage_512(uint8_t slot, uint32_t file_off, const uint8_t* sec512) {
-  if (slot >= FS_PIC_SLOTS || file_off >= FS_PIC_SLOT_LEN) return;
-  uint8_t sec4k = (uint8_t)(file_off / FS_SECTOR_SIZE);
-  uint8_t sub   = (uint8_t)((file_off % FS_SECTOR_SIZE) / FM_SECTOR_SIZE);
-  if (s_pic_cur_slot != slot || s_pic_cur_sec != (int8_t)sec4k) {
-    fm_pic_flush_sector();
-    memcpy(g_txt_work_buf, flash_pic_xip_ptr(slot) + (uint32_t)sec4k * FS_SECTOR_SIZE, FS_SECTOR_SIZE);
+  if (slot >= flash_pic_slot_count() || file_off >= FS_PIC_SLOT_LEN) return;
+  uint16_t sec4k = (uint16_t)(file_off / FS_SECTOR_SIZE);
+  uint8_t  sub   = (uint8_t)((file_off % FS_SECTOR_SIZE) / FM_SECTOR_SIZE);
+  if (s_pic_cur_slot != slot || s_pic_cur_sec != (int16_t)sec4k) {
+    if (s_pic_dirty) fm_pic_flush_sector();
+    memcpy(s_pic_sec_buf, flash_pic_xip_ptr(slot) + (uint32_t)sec4k * FS_SECTOR_SIZE, FS_SECTOR_SIZE);
     s_pic_cur_slot = slot;
-    s_pic_cur_sec  = (int8_t)sec4k;
+    s_pic_cur_sec  = (int16_t)sec4k;
     s_pic_sub_mask = 0;
+    s_pic_dirty    = false;
   }
-  memcpy((uint8_t*)g_txt_work_buf + (uint32_t)sub * FM_SECTOR_SIZE, sec512, FM_SECTOR_SIZE);
+  memcpy(s_pic_sec_buf + (uint32_t)sub * FM_SECTOR_SIZE, sec512, FM_SECTOR_SIZE);
   s_pic_sub_mask |= (uint8_t)(1u << sub);
+  s_pic_dirty     = true;
   s_pic_last_ms   = millis();
   if (s_pic_sub_mask == 0xFFu) {
     fm_pic_flush_sector();
@@ -297,9 +307,11 @@ static void fm_load_files() {
   fm_default_readme_txt(nullptr, &len);    
   fm_dir_set_size(FM_README, len);    
   fm_dir_set_size(FM_SHEM, shem_gif_len);      
-  fm_dir_set_size(FM_PIC1, FS_PIC_BMP_SIZE);
-  fm_dir_set_size(FM_PIC2, FS_PIC_BMP_SIZE);
-  fm_dir_set_size(FM_PIC3, FS_PIC_BMP_SIZE);
+  for (uint8_t s = 0; s < flash_pic_slot_count(); s++) {
+    uint32_t psz = FS_PIC_DEF_BMP_SZ;
+    flash_pic_get_info(s, nullptr, nullptr, &psz);
+    fm_dir_set_size((FmFileId)(FM_PIC1 + s), psz);
+  }
   
   // LOG: размер = длина синтезируемого CSV из кольцевого лога.    
   // log_ring_init() должен быть вызван до fm_init() (в setup()).    
@@ -350,10 +362,12 @@ static int32_t msc_read_cb(uint32_t lba, void* buffer, uint32_t bufsize) {
       } else memset(buf, 0, FM_SECTOR_SIZE);  
     } else if (f >= FM_PIC1 && f <= FM_PIC3) {
       uint8_t slot = (uint8_t)(f - FM_PIC1);
-      if (off < FS_PIC_BMP_SIZE) {
-        uint32_t n = FS_PIC_BMP_SIZE - off;
+      uint32_t psz = FS_PIC_DEF_BMP_SZ;
+      bool valid = flash_pic_get_info(slot, nullptr, nullptr, &psz);
+      if (off < psz) {
+        uint32_t n = psz - off;
         if (n > FM_SECTOR_SIZE) n = FM_SECTOR_SIZE;
-        if (flash_pic_is_valid(slot)) memcpy(buf, flash_pic_xip_ptr(slot) + off, n);
+        if (valid) memcpy(buf, flash_pic_xip_ptr(slot) + off, n);
         else fm_pic_synth_default(slot, off, buf, n);
         memset(buf + n, 0, FM_SECTOR_SIZE - n);
       } else memset(buf, 0, FM_SECTOR_SIZE);
@@ -418,8 +432,16 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
           }  
         } else if (known >= FM_PIC1 && known <= FM_PIC3) {
           uint8_t slot = (uint8_t)(known - FM_PIC1);
-          uint32_t psize = FS_PIC_BMP_SIZE;
-          memcpy(e + 28, &psize, 4);
+          if (slot >= flash_pic_slot_count()) {
+            e[0] = 0xE5;
+            continue;
+          }
+          uint32_t hsz = 0;
+          memcpy(&hsz, e + 28, 4);
+          if (hsz > FS_PIC_SLOT_LEN) {
+            hsz = FS_PIC_SLOT_LEN;
+            memcpy(e + 28, &hsz, 4);
+          }
           if (hcl >= 2u && hcl != s_files[known].first_cluster) {
             s_pic_pool_lba  = FM_DATA_START + ((uint32_t)hcl - 2u);
             s_pic_pool_slot = slot;
@@ -467,8 +489,15 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
     if (f == FM_DEVICES) flash_store_request(FREQ_DEVICES);    
     return FM_SECTOR_SIZE;    
   }  
-  // Свободный пул: перезапись PIC.BMP в пул (при замене через Проводник) или atomic-save SET/TX
+  // Свободный пул: если Windows начала писать новый BMP в пул ДО обновления каталога —
+  // сразу фиксируем базовый LBA по заголовку "BM" и пишем потоково без потери начала!
   if (lba >= FM_FREE_LBA) {  
+    if (buffer[0] == 'B' && buffer[1] == 'M' &&
+        (s_pic_pool_lba == 0 || lba < s_pic_pool_lba || lba >= s_pic_pool_lba + FM_PIC_CLUSTERS)) {
+      if (s_pic_dirty) fm_pic_flush_sector();
+      s_pic_pool_lba = lba;
+      if (s_pic_pool_slot >= flash_pic_slot_count()) s_pic_pool_slot = 0;
+    }
     if (s_pic_pool_lba != 0 && lba >= s_pic_pool_lba && lba < s_pic_pool_lba + FM_PIC_CLUSTERS) {
       fm_pic_stage_512(s_pic_pool_slot, (lba - s_pic_pool_lba) * FM_SECTOR_SIZE, buffer);
       return FM_SECTOR_SIZE;
@@ -570,7 +599,7 @@ void fm_update() {
 
   // Команда REENUM: полный detach/attach — сбрасывает кэш Windows,      
   // COM-порт падает на ~1 с. Та же защита от записи хоста.      
-  if (s_pic_cur_sec >= 0 && (uint32_t)(millis() - s_pic_last_ms) > 800) {
+  if (s_pic_cur_sec >= 0 && (uint32_t)(millis() - s_pic_last_ms) > 300) {
     fm_pic_flush_sector();
     s_pic_pool_lba = 0;
   }
