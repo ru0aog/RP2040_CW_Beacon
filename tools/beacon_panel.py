@@ -114,13 +114,9 @@ SUBMODE_MAP = {
         "AFSK AX.25 1200bd": (1200, 36),
         "AFSK AX.25 2400bd": (2400, 0),
         "FSK G3RUH 4800bd": (94800, 0),
-        "FSK G3RUH 9600bd": (99600, 0),
-        "FSK G3RUH 19200bd": (919200, 0),
         "Manchester 1200bd": (81200, 0),
         "Manchester 2400bd": (82400, 0),
         "Manchester 3600bd": (83600, 0),
-        "Manchester 4800bd": (84800, 0),
-        "Manchester 7200bd": (87200, 0),
     },
     "FSQ": {
         "FSQ-1.5": (15, 0), "FSQ-2": (20, 0), "FSQ-3": (30, 0),
