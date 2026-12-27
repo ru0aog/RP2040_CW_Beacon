@@ -45,7 +45,9 @@ fun SstvAndStatsTab(
 
     val writeSlot = 0 // пользовательский слот #0 -> PIC_00.BMP
     var readSlot by remember { mutableIntStateOf(0) }
-    var isHd by remember { mutableStateOf(false) }
+    var isHd by remember { mutableStateOf(true) }
+    var fillCrop by remember { mutableStateOf(true) }
+    var lastUri by remember { mutableStateOf<Uri?>(null) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
     var xferPct by remember { mutableIntStateOf(0) }
@@ -56,7 +58,16 @@ fun SstvAndStatsTab(
 
     LaunchedEffect(Unit) {
         if (previewBmp == null) {
-            previewBmp = makeColorBars(320, 256)
+            previewBmp = makeColorBars(targetW, targetH)
+        }
+    }
+
+    fun reloadFromLastUri(w: Int, h: Int, crop: Boolean) {
+        val u = lastUri ?: return
+        val bmp = loadAndFitBitmap(ctx, u, w, h, crop)
+        if (bmp != null) {
+            previewBmp = bmp
+            statusMsg = "Подготовлено: ${w}×${h} (${if (crop) "Заполнение" else "Вписать"})"
         }
     }
 
@@ -65,10 +76,11 @@ fun SstvAndStatsTab(
     ) { uri: Uri? ->
         if (uri != null) {
             try {
-                val bmp = loadAndFitBitmap(ctx, uri, targetW, targetH)
+                lastUri = uri
+                val bmp = loadAndFitBitmap(ctx, uri, targetW, targetH, fillCrop)
                 if (bmp != null) {
                     previewBmp = bmp
-                    statusMsg = "Подготовлено: ${targetW}×${targetH} (${if (isHd) "HD ~930 КБ" else "Стандарт ~240 КБ"})"
+                    statusMsg = "Подготовлено: ${targetW}×${targetH} (${if (isHd) "Расширенный ~930 КБ" else "Стандарт ~240 КБ"})"
                 } else {
                     statusMsg = "Ошибка: не удалось декодировать изображение"
                 }
@@ -96,20 +108,32 @@ fun SstvAndStatsTab(
                         onClick = {
                             if (!busy) {
                                 isHd = false
-                                previewBmp?.let { previewBmp = resizeExact(it, 320, 256) }
+                                if (lastUri != null) reloadFromLastUri(320, 256, fillCrop)
+                                else previewBmp?.let { previewBmp = resizeExact(it, 320, 256) }
                             }
                         },
-                        label = { Text("320×256 Стандарт") }
+                        label = { Text("320×256", fontSize = 12.sp) }
                     )
                     FilterChip(
                         selected = isHd,
                         onClick = {
                             if (!busy) {
                                 isHd = true
-                                previewBmp?.let { previewBmp = resizeExact(it, 640, 496) }
+                                if (lastUri != null) reloadFromLastUri(640, 496, fillCrop)
+                                else previewBmp?.let { previewBmp = resizeExact(it, 640, 496) }
                             }
                         },
-                        label = { Text("640×496 Расширенный") }
+                        label = { Text("640×496 HD", fontSize = 12.sp) }
+                    )
+                    FilterChip(
+                        selected = fillCrop,
+                        onClick = {
+                            if (!busy) {
+                                fillCrop = !fillCrop
+                                if (lastUri != null) reloadFromLastUri(targetW, targetH, fillCrop)
+                            }
+                        },
+                        label = { Text(if (fillCrop) "Заполнить" else "Вписать", fontSize = 12.sp) }
                     )
                 }
 
@@ -300,21 +324,43 @@ private fun resizeExact(src: Bitmap, w: Int, h: Int): Bitmap {
     return Bitmap.createScaledBitmap(src, w, h, true)
 }
 
-private fun loadAndFitBitmap(ctx: Context, uri: Uri, tw: Int, th: Int): Bitmap? {
+private fun stepDownScale(src: Bitmap, dstW: Int, dstH: Int): Bitmap {
+    var cur = src
+    while (cur.width / 2 >= dstW && cur.height / 2 >= dstH) {
+        val nextW = (cur.width / 2).coerceAtLeast(dstW)
+        val nextH = (cur.height / 2).coerceAtLeast(dstH)
+        val next = Bitmap.createScaledBitmap(cur, nextW, nextH, true)
+        if (cur !== src) cur.recycle()
+        cur = next
+    }
+    if (cur.width == dstW && cur.height == dstH) return cur
+    val finalBmp = Bitmap.createScaledBitmap(cur, dstW, dstH, true)
+    if (cur !== src) cur.recycle()
+    return finalBmp
+}
+
+private fun loadAndFitBitmap(ctx: Context, uri: Uri, tw: Int, th: Int, fillCrop: Boolean): Bitmap? {
     val raw = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
     val out = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     canvas.drawColor(AndroidColor.BLACK)
 
-    val scale = minOf(tw.toFloat() / raw.width, th.toFloat() / raw.height)
+    val scale = if (fillCrop) {
+        maxOf(tw.toFloat() / raw.width, th.toFloat() / raw.height)
+    } else {
+        minOf(tw.toFloat() / raw.width, th.toFloat() / raw.height)
+    }
     val dw = (raw.width * scale).toInt().coerceAtLeast(1)
     val dh = (raw.height * scale).toInt().coerceAtLeast(1)
     val dx = (tw - dw) / 2
     val dy = (th - dh) / 2
 
-    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-    canvas.drawBitmap(raw, null, Rect(dx, dy, dx + dw, dy + dh), paint)
-    if (raw != out) raw.recycle()
+    val scaled = stepDownScale(raw, dw, dh)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    canvas.drawBitmap(scaled, null, Rect(dx, dy, dx + dw, dy + dh), paint)
+
+    if (scaled !== raw) scaled.recycle()
+    raw.recycle()
     return out
 }
 
