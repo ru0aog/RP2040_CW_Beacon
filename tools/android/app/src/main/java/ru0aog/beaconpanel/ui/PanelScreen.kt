@@ -423,12 +423,12 @@ private fun AirTab(
             OutlinedButton(
                 onClick = { onSend(Protocol.buildSetTimeUtc()) },
                 modifier = Modifier.weight(1f)
-            ) { Text("Синхр. время UTC") }
+            ) { Text("Время UTC", maxLines = 1, softWrap = false) }
 
             OutlinedButton(
                 onClick = { onSend("SCAN") },
                 modifier = Modifier.weight(1f)
-            ) { Text("Скан I2C") }
+            ) { Text("Скан I2C", maxLines = 1, softWrap = false) }
         }
     }
 }

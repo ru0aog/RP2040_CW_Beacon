@@ -8,7 +8,6 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import android.graphics.Rect
 import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -69,16 +68,18 @@ fun SstvAndStatsTab(
         }
     }
 
-    val folderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri: Uri? ->
+    val saveBmpLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/bmp")
+    ) { docUri: Uri? ->
         val bmp = previewBmp ?: return@rememberLauncherForActivityResult
-        if (treeUri != null) {
+        if (docUri != null) {
             try {
-                val fileName = "PIC_${slot.toString().padStart(2, '0')}.BMP"
                 val bmpBytes = encodeBmp24(bmp)
-                writeToUsbTree(ctx, treeUri, fileName, bmpBytes)
-                statusMsg = "Готово! Файл $fileName (${bmpBytes.size / 1024} КБ) записан на маяк"
+                ctx.contentResolver.openOutputStream(docUri, "wt")?.use { os ->
+                    os.write(bmpBytes)
+                    os.flush()
+                } ?: throw IllegalStateException("Не удалось открыть файл для записи")
+                statusMsg = "Готово! Записано ${bmpBytes.size / 1024} КБ (перезапишите поверх PIC_0$slot.BMP)"
             } catch (e: Exception) {
                 statusMsg = "Ошибка записи на USB-диск: ${e.message}"
             }
@@ -152,10 +153,13 @@ fun SstvAndStatsTab(
                         Text("Из галереи")
                     }
                     OutlinedButton(
-                        onClick = { folderLauncher.launch(null) },
+                        onClick = {
+                            statusMsg = "В открывшемся окне нажмите ≡ -> выберите USB-диск маяка -> Сохранить"
+                            saveBmpLauncher.launch("PIC_${slot.toString().padStart(2, '0')}.BMP")
+                        },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Записать #$slot")
+                        Text("Записать #$slot", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -167,11 +171,19 @@ fun SstvAndStatsTab(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Состояние системы (STATS)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    OutlinedButton(onClick = onRefreshStats) {
-                        Text("Обновить")
+                    Text(
+                        "Состояние (STATS)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = onRefreshStats,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("Обновить", maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -291,38 +303,5 @@ private fun encodeBmp24(bmp: Bitmap): ByteArray {
     val pad = (-out.size()) and 4095
     if (pad > 0) out.write(ByteArray(pad))
     return out.toByteArray()
-}
-
-private fun writeToUsbTree(ctx: Context, treeUri: Uri, fileName: String, data: ByteArray) {
-    val resolver = ctx.contentResolver
-    val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-    val dirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
-    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
-
-    var targetUri: Uri? = null
-    resolver.query(
-        childrenUri,
-        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-        null, null, null
-    )?.use { cur ->
-        while (cur.moveToNext()) {
-            val docId = cur.getString(0)
-            val name = cur.getString(1) ?: ""
-            if (name.equals(fileName, ignoreCase = true)) {
-                targetUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                break
-            }
-        }
-    }
-
-    if (targetUri == null) {
-        targetUri = DocumentsContract.createDocument(resolver, dirUri, "image/bmp", fileName)
-            ?: throw IllegalStateException("Не удалось создать $fileName на USB-диске")
-    }
-
-    resolver.openOutputStream(targetUri!!, "wt")?.use { os ->
-        os.write(data)
-        os.flush()
-    } ?: throw IllegalStateException("Не удалось открыть поток записи для $fileName")
 }
 

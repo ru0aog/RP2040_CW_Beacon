@@ -46,11 +46,21 @@ fun ScheduleTab(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Активное расписание (SCHED)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Button(onClick = onRefreshSched) { Text("Обновить") }
+                    Text(
+                        "Расписание (SCHED)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = onRefreshSched,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text("Обновить", maxLines = 1, softWrap = false)
+                    }
                 }
 
                 val text = if (schedLines.isEmpty()) {
@@ -68,9 +78,10 @@ fun ScheduleTab(
                 ) {
                     Text(
                         text = text,
-                        fontSize = 11.sp,
+                        fontSize = 9.5.sp,
                         fontFamily = FontFamily.Monospace,
-                        lineHeight = 15.sp
+                        lineHeight = 13.sp,
+                        softWrap = false
                     )
                 }
             }

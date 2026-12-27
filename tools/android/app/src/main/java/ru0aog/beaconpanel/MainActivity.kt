@@ -277,7 +277,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val name = STATE_NAMES[st.state] ?: "ST${st.state}"
-        val newTx = st.state == 6 || (st.state == 7 && !ui.lampOn)
+        val newTx = st.state == 2 || st.state == 6 || (st.state == 7 && !ui.lampOn)
         val echoBase = if (newTx) "" else ui.txEcho
         val appendChar = st.state == 7 && st.ch != null && (newTx || (st.symIdx != null && st.symIdx != ui.txLastSymIdx))
         val newEcho = if (appendChar) echoBase + st.ch else echoBase
