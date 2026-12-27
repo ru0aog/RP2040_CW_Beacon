@@ -111,7 +111,7 @@
 
 ## 7. Автор и ссылки
 
-**Автор проекта:** ru0aog  
+**Автор проекта:** Станислав, RU0AOG  
 - GitHub: [https://github.com](https://github.com)  
 - Репозиторий: [https://github.com/ru0aog/RP2040_CW_Beacon](https://github.com/ru0aog/RP2040_CW_Beacon)
 
