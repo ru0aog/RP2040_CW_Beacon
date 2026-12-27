@@ -1,6 +1,11 @@
 package ru0aog.beaconpanel.ui
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -9,11 +14,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru0aog.beaconpanel.proto.Protocol
+
 
 data class PanelState(
     val connected: Boolean = false,
@@ -54,6 +61,7 @@ fun PanelScreen(
     onSetDataChange: (Protocol.SetFileData) -> Unit,
     onWriteSet: (Protocol.SetFileData) -> Unit
 ) {
+    val ctx = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Эфир", "Расписание", "Настройки", "SSTV / Статус")
 
@@ -77,13 +85,18 @@ fun PanelScreen(
                         else -> Color(0xFF00AA00)
                     }
                     val lampText = when {
-                        !state.connected -> "NO LINK"
+                        !state.connected -> "OTG / LINK"
                         state.lampOn || state.rawState == 7 -> "ON AIR"
                         state.rawState == 6 -> "PREPARE"
                         state.rawState == 8 -> "STOPPING"
                         else -> "READY"
                     }
-                    Box(Modifier.background(lampColor).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Box(
+                        Modifier
+                            .background(lampColor)
+                            .clickable(enabled = !state.connected) { openOtgSettings(ctx) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
                         Text(lampText, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                     Column(Modifier.weight(1f)) {
@@ -441,4 +454,21 @@ private fun AirTab(
         }
     }
 }
+
+private fun openOtgSettings(context: Context) {
+    val candidates = listOf(
+        Intent("android.settings.OTG_SETTINGS"),
+        Intent("com.oplus.settings.OTG_SETTINGS"),
+        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+        Intent(Settings.ACTION_SETTINGS)
+    )
+    for (intent in candidates) {
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            return
+        } catch (_: Exception) {}
+    }
+}
+
 
