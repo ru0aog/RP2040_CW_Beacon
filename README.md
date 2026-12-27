@@ -102,7 +102,7 @@
 Проект распространяется на условиях **GNU Affero General Public License v3.0 (AGPL-3.0)** (см. [`LICENSE`](LICENSE)).
 
 ### Благодарности
-- **Joe Taylor, K1JT, и команда WSJT-X** — за протоколы цифровой связи и открытые исходные коды WSJT/WSJT-X,
+- **Joe Taylor, K1JT, и команда WSJT-X** — за протоколы цифровой связи и открытые исходные коды WSJT/WSJT-X.
 - **Команда Fldigi (David Freese, W1HKJ и соавторы)** — за эталонные таблицы varicode, полиномы FEC и параметры модуляции PSK, RTTY, Olivia, Contestia, MFSK, THOR, DominoEX, FSQ, IFKP и коды RSID (`rsid_defs.cxx`).
 - **Команда QSSTV (Johan Maes, ON4QZ)** — за эталонные спецификации VIS-кодов и таймингов стандартов SSTV (`sstvparam.cpp`).
 - **Андрей, UZ7HO** — за пакетные модемы SoundModem / High-Speed SoundModem, использованные при проверке режимов AX.25 (AFSK 300..2400, FSK G3RUH 4800 и Differential Manchester 1200..3600).
