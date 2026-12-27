@@ -403,7 +403,7 @@ static void cmd_txloop(const char* args) {
   unsigned long f = 0;    
   sscanf(args, "%lu", &f);    
   if (f && (f < 8000UL || f > 256000000UL)) {    
-    Serial.println(F("TXLOOP: freq вне 8 кГц..146 МГц (предел JTTY-сетки)"));    
+    Serial.println(F("TXLOOP: freq вне 8 кГц..256 МГц"));    
     return;    
   }    
   g_tx_freq_override = (uint32_t)f;    
@@ -945,7 +945,7 @@ static void serial_cmd_exec(char* cmd) {
               unsigned long f = 0;    
               sscanf(a, "%lu", &f);    
               if (f && (f < 8000UL || f > 256000000UL)) {    
-                Serial.println(F("TXTEST: freq вне 8 кГц..146 МГц"));    
+                Serial.println(F("TXTEST: freq вне 8 кГц..256 МГц"));    
               } else {    
                 g_tx_freq_override = (uint32_t)f;    
                 Serial.printf("TX: -> ST_TX_PREPARE f=%lu Hz\n",    

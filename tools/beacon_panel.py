@@ -360,6 +360,9 @@ class BeaconPanel(tk.Tk):
         self._prog_sym_ms = 0.0    # длительность символа, мс (RTTY)      
         self._stmon_on = False     # STMON: телеметрия [ST] вкл/выкл
         self._rev_on = False       # GREV: глобальное зеркалирование тонов (LSB)
+        self._tx_loop_on = False   # TXLOOP: бесконечный повтор передаваемого кадра
+        self._last_loop_cmd = None # последняя команда для циклического повтора
+        self._loop_seen_tx = False # флаг: посылка уже вошла в TX_ACTIVE (state=7)
         self._beacon_freq = None   # последняя известная частота [FREQ_PANEL] маяка
         self._pending_gtx = None   # отложенная команда основной моды после RSID
         self._rsid_seen_tx = False # флаг: RSID уже вошёл в TX_ACTIVE (state=7)
@@ -501,9 +504,13 @@ class BeaconPanel(tk.Tk):
         row3 = ttk.Frame(st)  
         row3.pack(fill="x", padx=4, pady=2)  
         for label, cmd in (("SCHED", "SCHED"), ("STATS", "STATS"),        
-                           ("DIAG", "DIAG"), ("DEVICES", "SCAN")):        
+                           ("DEVICES", "SCAN")):        
             ttk.Button(row3, text=label, width=8,        
                        command=lambda c=cmd: self._send(c)).pack(side="left", padx=2)        
+        self.txloop_btn = ttk.Button(row3, text="TXLOOP", width=10,
+                                     command=self._toggle_txloop)
+        self.txloop_btn.pack(side="left", padx=2)
+     
         ttk.Button(row3, text="TX.TXT", width=7,
                    command=self._open_sched_editor).pack(side="left", padx=2)
         ttk.Button(row3, text="SET.TXT", width=8,
@@ -881,6 +888,13 @@ class BeaconPanel(tk.Tk):
         self._rev_on = not self._rev_on      
         self._send("GREV 1" if self._rev_on else "GREV 0")      
         self.rev_btn.config(text="REV*" if self._rev_on else "REV")      
+
+    def _toggle_txloop(self):
+        self._tx_loop_on = not self._tx_loop_on
+        self.txloop_btn.config(text="TXLOOP*" if self._tx_loop_on else "TXLOOP")
+        if not self._tx_loop_on:
+            self._last_loop_cmd = None
+            self._loop_seen_tx = False
   
     def _sync_time(self):  
         """TIME: записать в RTC платы время ПК.  
@@ -934,6 +948,11 @@ class BeaconPanel(tk.Tk):
 
     def _stop_tx(self):
         self._cancel_pending_gtx()
+        self._last_loop_cmd = None
+        self._loop_seen_tx = False
+        if self._tx_loop_on:
+            self._tx_loop_on = False
+            self.txloop_btn.config(text="TXLOOP")
         self._send("TXSTOP")
 
     def _set_key_freq_from_main(self):
@@ -1041,6 +1060,8 @@ class BeaconPanel(tk.Tk):
             elif mode == "RTTY":
                 rsid_code = self._rtty_rsid_code()
 
+        self._last_loop_cmd = main_cmd
+        self._loop_seen_tx = False
         if rsid_code > 0:
             self._pending_gtx = main_cmd
             self._rsid_seen_tx = False
@@ -1191,6 +1212,8 @@ class BeaconPanel(tk.Tk):
                     self._stmon_on = False   # после реконнекта STMON в прошивке выкл    
                     self._rev_on = False    
                     self.rev_btn.config(text="REV")    
+                    self._tx_loop_on = False
+                    self.txloop_btn.config(text="TXLOOP")
                     self._beacon_freq = None    
                     self._set_reading = False
                     self._set_request_pending = False
@@ -1334,6 +1357,13 @@ class BeaconPanel(tk.Tk):
                 self._cancel_pending_gtx()
                 # Пауза 1000 мс (1 сек) перед стартом основной моды
                 self._pending_job = self.after(1000, lambda c=cmd_to_send: self._send(c))
+        elif self._tx_loop_on and self._last_loop_cmd:
+            if st in (6, 7):
+                self._loop_seen_tx = True
+            elif st == 2 and self._loop_seen_tx:
+                self._loop_seen_tx = False
+                cmd_to_send = self._last_loop_cmd
+                self._pending_job = self.after(300, lambda c=cmd_to_send: self._send(c))
 
         # окно «Передаётся»: сброс на TX_PREPARE, накопление по смене idx    
         if st == 6:                              # TX_PREPARE — новая посылка    
