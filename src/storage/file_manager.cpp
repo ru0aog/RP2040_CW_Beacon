@@ -50,10 +50,11 @@ static void fm_load_files();
 #define FM_GIF_LBA     (FM_README_LBA + FM_README_CLUSTERS)            // 146  
 #define FM_DEVICES_LBA (FM_GIF_LBA + FM_GIF_CLUSTERS)                  // 402  
 #define FM_LOG_LBA     (FM_DEVICES_LBA + FM_DEVICES_CLUSTERS)          // 406      
-#define FM_PIC1_LBA    (FM_LOG_LBA + FM_LOG_CLUSTERS)                  // 3478
-#define FM_PIC2_LBA    (FM_PIC1_LBA + FM_PIC_CLUSTERS)                 // 5350
-#define FM_PIC3_LBA    (FM_PIC2_LBA + FM_PIC_CLUSTERS)                 // 7222
-#define FM_FREE_LBA    (FM_PIC3_LBA + FM_PIC_CLUSTERS)                 // 9094
+#define FM_PIC0_LBA    (FM_LOG_LBA + FM_LOG_CLUSTERS)                  // 3478
+#define FM_PIC1_LBA    (FM_PIC0_LBA + FM_PIC_CLUSTERS)                 // 5350
+#define FM_PIC2_LBA    (FM_PIC1_LBA + 482u)                            // 5832 (241 КБ = 482 кл)
+#define FM_PIC3_LBA    (FM_PIC2_LBA + 482u)                            // 6314
+#define FM_FREE_LBA    (FM_PIC3_LBA + 482u)                            // 6796
   
 // Первые кластеры (нумерация с 2):  
 #define CL_SET     2u  
@@ -62,9 +63,10 @@ static void fm_load_files();
 #define CL_GIF     (CL_README + FM_README_CLUSTERS)        // 66  
 #define CL_DEVICES (CL_GIF + FM_GIF_CLUSTERS)              // 322  
 #define CL_LOG     (CL_DEVICES + FM_DEVICES_CLUSTERS)      // 326
-#define CL_PIC1    (CL_LOG + FM_LOG_CLUSTERS)              // 3398
-#define CL_PIC2    (CL_PIC1 + FM_PIC_CLUSTERS)             // 5270
-#define CL_PIC3    (CL_PIC2 + FM_PIC_CLUSTERS)             // 7142
+#define CL_PIC0    (CL_LOG + FM_LOG_CLUSTERS)              // 3398
+#define CL_PIC1    (CL_PIC0 + FM_PIC_CLUSTERS)             // 5270
+#define CL_PIC2    (CL_PIC1 + 482u)                        // 5752
+#define CL_PIC3    (CL_PIC2 + 482u)                        // 6234
   
 // ----------------------------------------------------------------------------  
 // Таблица файлов  
@@ -77,9 +79,10 @@ static const FmFile s_files[FM_COUNT] = {
   { "SHEM    GIF", CL_GIF,     FM_GIF_CLUSTERS,     FM_GIF_LBA,     FM_GIF_CLUSTERS*512u,     true  },  
   { "DEVICES TBL", CL_DEVICES, FM_DEVICES_CLUSTERS, FM_DEVICES_LBA, FM_DEVICES_CLUSTERS*512u, false },  
   { "LOG     TXT", CL_LOG,     FM_LOG_CLUSTERS,     FM_LOG_LBA,     FM_LOG_CLUSTERS*512u,     true  },  
-  { "PIC_01  BMP", CL_PIC1,    FM_PIC_CLUSTERS,     FM_PIC1_LBA,    FM_PIC_CLUSTERS*512u,     false },  
-  { "PIC_02  BMP", CL_PIC2,    FM_PIC_CLUSTERS,     FM_PIC2_LBA,    FM_PIC_CLUSTERS*512u,     false },  
-  { "PIC_03  BMP", CL_PIC3,    FM_PIC_CLUSTERS,     FM_PIC3_LBA,    FM_PIC_CLUSTERS*512u,     false },  
+  { "PIC_00  BMP", CL_PIC0,    FM_PIC_CLUSTERS,     FM_PIC0_LBA,    FM_PIC_CLUSTERS*512u,     false },  
+  { "PIC_01  BMP", CL_PIC1,    482u,                FM_PIC1_LBA,    FS_PIC_DEF_BMP_SZ,        true  },  
+  { "PIC_02  BMP", CL_PIC2,    482u,                FM_PIC2_LBA,    FS_PIC_DEF_BMP_SZ,        true  },  
+  { "PIC_03  BMP", CL_PIC3,    482u,                FM_PIC3_LBA,    FS_PIC_DEF_BMP_SZ,        true  },  
 };  
 
 // Двухбуферный конвейер записи PIC_01..03.BMP (msc_write_cb -> SRAM -> fm_update -> Flash)
@@ -198,13 +201,8 @@ static void dir_entry(uint8_t* e, const char* name83, uint16_t cl, uint32_t size
   
 static void fm_build_dir() {        
   memset(s_dir, 0, sizeof(s_dir));        
-  uint8_t max_pic = flash_pic_slot_count();
   for (uint8_t i = 0; i < FM_COUNT; i++) {
-    if (i >= FM_PIC1 && (i - FM_PIC1) >= max_pic) {
-      s_dir[i * 32] = 0xE5;
-    } else {
-      dir_entry(&s_dir[i * 32], s_files[i].name83, s_files[i].first_cluster, 0);        
-    }
+    dir_entry(&s_dir[i * 32], s_files[i].name83, s_files[i].first_cluster, 0);        
   }
   for (uint8_t i = FM_COUNT; i < 16; i++)        
     s_dir[i * 32] = 0xE5;        
@@ -328,11 +326,10 @@ static void fm_load_files() {
   fm_default_readme_txt(nullptr, &len);    
   fm_dir_set_size(FM_README, len);    
   fm_dir_set_size(FM_SHEM, shem_gif_len);      
-  for (uint8_t s = 0; s < flash_pic_slot_count(); s++) {
-    uint32_t psz = FS_PIC_DEF_BMP_SZ;
-    flash_pic_get_info(s, nullptr, nullptr, &psz);
-    fm_dir_set_size((FmFileId)(FM_PIC1 + s), psz);
-  }
+  fm_refresh_pic_sizes();
+  fm_dir_set_size(FM_PIC1, FS_PIC_DEF_BMP_SZ);
+  fm_dir_set_size(FM_PIC2, FS_PIC_DEF_BMP_SZ);
+  fm_dir_set_size(FM_PIC3, FS_PIC_DEF_BMP_SZ);
   
   // LOG: размер = длина синтезируемого CSV из кольцевого лога.    
   // log_ring_init() должен быть вызван до fm_init() (в setup()).    
@@ -381,18 +378,26 @@ static int32_t msc_read_cb(uint32_t lba, void* buffer, uint32_t bufsize) {
         memcpy(buf, shem_gif + off, n);  
         memset(buf + n, 0, FM_SECTOR_SIZE - n);  
       } else memset(buf, 0, FM_SECTOR_SIZE);  
-    } else if (f >= FM_PIC1 && f <= FM_PIC3) {
-      uint8_t slot = (uint8_t)(f - FM_PIC1);
+    } else if (f == FM_PIC0) {
       uint32_t psz = FS_PIC_DEF_BMP_SZ;
-      bool valid = flash_pic_get_info(slot, nullptr, nullptr, &psz);
+      bool valid = flash_pic_get_info(0, nullptr, nullptr, &psz);
       if (off < psz) {
         uint32_t n = psz - off;
         if (n > FM_SECTOR_SIZE) n = FM_SECTOR_SIZE;
-        if (valid) memcpy(buf, flash_pic_xip_ptr(slot) + off, n);
-        else fm_pic_synth_default(slot, off, buf, n);
+        if (valid) memcpy(buf, flash_pic_xip_ptr(0) + off, n);
+        else fm_pic_synth_default(0, off, buf, n);
         memset(buf + n, 0, FM_SECTOR_SIZE - n);
       } else memset(buf, 0, FM_SECTOR_SIZE);
-    } else {  
+    } else if (f >= FM_PIC1 && f <= FM_PIC3) {
+      uint8_t b_slot = (uint8_t)(f - FM_PIC1);
+      if (off < FS_PIC_DEF_BMP_SZ) {
+        uint32_t n = FS_PIC_DEF_BMP_SZ - off;
+        if (n > FM_SECTOR_SIZE) n = FM_SECTOR_SIZE;
+        fm_pic_synth_default(b_slot, off, buf, n);
+        memset(buf + n, 0, FM_SECTOR_SIZE - n);
+      } else memset(buf, 0, FM_SECTOR_SIZE);
+    }
+    else {  
       memcpy(buf, file_data_ptr((FmFileId)f) + off, FM_SECTOR_SIZE);  
     }  
     return FM_SECTOR_SIZE;  
@@ -451,12 +456,7 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
             rt.last_tx_stop_reason = TX_STOP_CONFIG;  
       if (rt.state == ST_TX_ACTIVE) beacon_set_state(ST_TX_STOP);
           }  
-        } else if (known >= FM_PIC1 && known <= FM_PIC3) {
-          uint8_t slot = (uint8_t)(known - FM_PIC1);
-          if (slot >= flash_pic_slot_count()) {
-            e[0] = 0xE5;
-            continue;
-          }
+        } else if (known == FM_PIC0) {
           uint32_t hsz = 0;
           memcpy(&hsz, e + 28, 4);
           if (hsz > FS_PIC_SLOT_LEN) {
@@ -465,9 +465,10 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
           }
           if (hcl >= 2u && hcl != s_files[known].first_cluster) {
             s_pic_pool_lba  = FM_DATA_START + ((uint32_t)hcl - 2u);
-            s_pic_pool_slot = slot;
+            s_pic_pool_slot = 0;
           }
-        } else {
+        }
+        else {
           memcpy(e + 28, saved[known] + 2, 4);        // размер — наш (LOG/README/…)      
         }      
         continue;      
@@ -493,9 +494,8 @@ static int32_t msc_write_cb(uint32_t lba, uint8_t* buffer, uint32_t bufsize) {
     if (lba < s_files[f].lba || lba >= s_files[f].lba + s_files[f].clusters)  
       continue;  
     if (s_files[f].read_only) return FM_SECTOR_SIZE;  
-    if (f >= FM_PIC1 && f <= FM_PIC3) {
-      uint8_t slot = (uint8_t)(f - FM_PIC1);
-      return fm_pic_stage_512(slot, (lba - s_files[f].lba) * FM_SECTOR_SIZE, buffer)
+    if (f == FM_PIC0) {
+      return fm_pic_stage_512(0, (lba - s_files[f].lba) * FM_SECTOR_SIZE, buffer)
              ? (int32_t)FM_SECTOR_SIZE : 0;
     }
     uint8_t* d = file_data_ptr((FmFileId)f);  
@@ -663,4 +663,12 @@ void fm_update() {
 bool fm_save_inflight(void) {  
   return pc_file_written;  
 }
+
+void fm_refresh_pic_sizes(void) {
+  uint32_t psz = FS_PIC_DEF_BMP_SZ;
+  flash_pic_get_info(0, nullptr, nullptr, &psz);
+  fm_dir_set_size(FM_PIC0, psz);
+}
+
+
 

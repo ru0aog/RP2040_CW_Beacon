@@ -99,14 +99,14 @@ void flash_store_update_passport(const HwPassport* p); // ставит FREQ_PASS
 #define FS_SLOTS           8u             // слотов на каждый тип объекта    
 #define FS_STORE_BYTES     (FOBJ_COUNT * FS_SLOTS * FS_SECTOR_SIZE)   // 4×8×4КБ = 128 КБ    
   
-#define FS_LOG_FLASH_LEN   (256u * 1024u)
+#define FS_LOG_FLASH_LEN   (32u * 1024u)                            // 32 КБ (8 секторов)
 
-// Автоопределение объёма Flash при старте: 2 МБ -> 1 HD-слот (до 640x496), >=4 МБ -> 3 HD-слота
-#define FS_PIC_MAX_SLOTS   3u
+// Карта в пределах 2 МБ Flash: 1 универсальный слот PIC_01.BMP (320x256 Стандарт или 640x496 HD)
+#define FS_PIC_MAX_SLOTS   1u
 #define FS_PIC_MAX_W       640u
 #define FS_PIC_MAX_H       496u
 #define FS_PIC_MAX_BMP     (54u + FS_PIC_MAX_W * FS_PIC_MAX_H * 3u) // 952374 Б
-#define FS_PIC_SECTORS     234u                                     // 234 * 4096 = 958464 Б (936 КБ/слот)
+#define FS_PIC_SECTORS     234u                                     // 234 * 4096 = 958464 Б (936 КБ)
 #define FS_PIC_SLOT_LEN    (FS_PIC_SECTORS * FS_SECTOR_SIZE)
 #define FS_PIC_DEF_BMP_SZ  245814u                                  // 54 + 320*256*3 (встроенные заставки)
 

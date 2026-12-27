@@ -49,9 +49,10 @@ enum FmFileId : uint8_t {
   FM_SHEM,      // SHEM.GIF  — схема подключения (read-only, ≤128 КБ)    
   FM_DEVICES,   // DEVICES.TBL — таблица устройств    
   FM_LOG,       // LOG.TXT   — климат-лог, окно до 1.5 МБ (данные во Flash)
-  FM_PIC1,      // PIC_01.BMP — картинка SSTV слот 1 (248 КБ Flash)
-  FM_PIC2,      // PIC_02.BMP — картинка SSTV слот 2 (248 КБ Flash)
-  FM_PIC3,      // PIC_03.BMP — картинка SSTV слот 3 (248 КБ Flash)
+  FM_PIC0,      // PIC_00.BMP — пользовательская картинка SSTV (320x256 или 640x496 Flash)
+  FM_PIC1,      // PIC_01.BMP — штатная заставка #1 (Вышка, read-only)
+  FM_PIC2,      // PIC_02.BMP — штатная заставка #2 (Спутник, read-only)
+  FM_PIC3,      // PIC_03.BMP — штатная заставка #3 (Яги, read-only)
   FM_COUNT      
 };
   
@@ -110,4 +111,6 @@ void fm_request_reenum(void);            // ручной re-enum (команда
 bool fm_save_inflight(void);   // запись хоста принята, дебаунс/парсер ещё идёт
 
 bool fm_pic_busy(void);
+
+void fm_refresh_pic_sizes(void);
 

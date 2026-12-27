@@ -37,12 +37,21 @@
 #define FS_OFF_VALID       (FS_DATA_MAX + 8)
 #define FS_VALID_MARK      0xA5
 
+extern "C" char __flash_binary_end;
+
 static uint32_t s_flash_bytes = PICO_FLASH_SIZE_BYTES;
 static uint8_t  s_pic_slots   = 1u;
 
+static uint32_t fw_safe_end_off(void) {
+  uint32_t end_addr = (uint32_t)&__flash_binary_end;
+  uint32_t off = (end_addr > XIP_BASE) ? (end_addr - XIP_BASE) : 0x0A8000UL;
+  return (off + FS_SECTOR_SIZE - 1u) & ~(FS_SECTOR_SIZE - 1u);
+}
+
 uint32_t flash_detected_bytes(void) { return s_flash_bytes; }
-uint32_t flash_store_region_off(void) { return s_flash_bytes - FS_STORE_BYTES; }
+uint32_t flash_store_region_off(void) { return (uint32_t)PICO_FLASH_SIZE_BYTES - FS_STORE_BYTES; }
 uint32_t flash_log_region_off(void)   { return flash_store_region_off() - FS_LOG_FLASH_LEN; }
+
 
 // Базовый XIP-адрес слота (в конце реально обнаруженного чипа Flash)
 static inline uint32_t slot_addr(FlashObjType t, uint8_t slot) {  
@@ -114,14 +123,10 @@ static uint32_t detect_jedec_flash_bytes(void) {
 }
 
 void flash_store_init() {  
-  s_flash_bytes = detect_jedec_flash_bytes();
-  // Защита от переполнения: число слотов ограничено реальным flash_log_region_off()
-  uint32_t log_off    = flash_log_region_off();
-  uint32_t max_region = (log_off > 0x0B0000UL) ? (log_off - 0x0B0000UL) : 0UL;
-  uint8_t  fit_slots  = (uint8_t)(max_region / FS_PIC_SLOT_LEN);
-  if (fit_slots > FS_PIC_MAX_SLOTS) fit_slots = FS_PIC_MAX_SLOTS;
-  if (fit_slots < 1u) fit_slots = 1u;
-  s_pic_slots = (s_flash_bytes >= (4UL * 1024UL * 1024UL)) ? fit_slots : 1u;
+  s_flash_bytes = detect_jedec_flash_bytes(); // сохраняем реальный объём чипа для диагностики
+  uint32_t log_off = flash_log_region_off();
+  uint32_t fw_end  = fw_safe_end_off();
+  s_pic_slots = (log_off >= fw_end + FS_PIC_SLOT_LEN) ? 1u : 0u;
   for (uint8_t t = 0; t < FOBJ_COUNT; t++) scan_slots((FlashObjType)t);  
   memset(&s_passport, 0, sizeof(s_passport));  
   if (flash_store_read(FOBJ_HWPASSPORT, (uint8_t*)&s_passport,  
@@ -320,7 +325,7 @@ static void __not_in_flash_func(do_flash_program_only)(uint32_t offs, const uint
 bool flash_pic_erase_sectors(uint8_t slot, uint16_t sec_count) {
   if (slot >= s_pic_slots || sec_count == 0 || sec_count > FS_PIC_SECTORS) return false;
   uint32_t offs = flash_pic_region_off() + (uint32_t)slot * FS_PIC_SLOT_LEN;
-  if (offs < 0x0A4000UL) return false;
+  if (offs < fw_safe_end_off()) return false;
   if (!core_sync_park_core1(100)) return false;
   uint32_t irq = save_and_disable_interrupts();
   do_flash_erase_only(offs, (uint32_t)sec_count * FS_SECTOR_SIZE);
@@ -334,7 +339,7 @@ bool flash_pic_erase_sectors(uint8_t slot, uint16_t sec_count) {
 bool flash_pic_program_sector(uint8_t slot, uint16_t sec_idx, const uint8_t* data4k) {
   if (slot >= s_pic_slots || sec_idx >= FS_PIC_SECTORS || !data4k) return false;
   uint32_t offs = flash_pic_region_off() + (uint32_t)slot * FS_PIC_SLOT_LEN + (uint32_t)sec_idx * FS_SECTOR_SIZE;
-  if (offs < 0x0A4000UL) return false;
+  if (offs < fw_safe_end_off()) return false;
   if (!core_sync_park_core1(100)) return false;
   uint32_t irq = save_and_disable_interrupts();
   do_flash_program_only(offs, data4k);
@@ -348,7 +353,7 @@ bool flash_pic_program_sector(uint8_t slot, uint16_t sec_idx, const uint8_t* dat
 bool flash_pic_write_sector(uint8_t slot, uint16_t sec_idx, const uint8_t* data4k) {
   if (slot >= s_pic_slots || sec_idx >= FS_PIC_SECTORS || !data4k) return false;
   uint32_t offs = flash_pic_region_off() + (uint32_t)slot * FS_PIC_SLOT_LEN + (uint32_t)sec_idx * FS_SECTOR_SIZE;
-  if (offs < 0x0A4000UL) return false; // защита области прошивки
+  if (offs < fw_safe_end_off()) return false; // защита области прошивки
   if (!flash_commit_sector(offs, data4k)) {
     diag_event(EV_FLASH_ERROR, 0xFD);
     diag_count_flash_error();

@@ -184,11 +184,10 @@ static void set_tone_fast(uint16_t t) {
 static void sstv_render_row(uint16_t y, uint8_t* out_rgb) {
   uint16_t W = kSpecs[s_sub].width;
   uint16_t H = kSpecs[s_sub].height;
-  uint8_t slot = (s_pic_id >= 1u && s_pic_id <= FS_PIC_MAX_SLOTS) ? (uint8_t)(s_pic_id - 1u) : 0u;
   uint16_t bmp_w = 0, bmp_h = 0;
 
-  if (flash_pic_get_info(slot, &bmp_w, &bmp_h, nullptr)) {
-    const uint8_t* p = flash_pic_xip_ptr(slot);
+  if (s_pic_id == 0u && flash_pic_get_info(0, &bmp_w, &bmp_h, nullptr)) {
+    const uint8_t* p = flash_pic_xip_ptr(0);
     uint32_t data_off = 54u;
     int32_t h_raw = 0;
     memcpy(&data_off, p + 10, 4);
@@ -209,7 +208,8 @@ static void sstv_render_row(uint16_t y, uint8_t* out_rgb) {
     // Встроенная заставка 320x256 -> масштабируем на W x H (160x120 / 320x256 / 640x496)
     uint16_t sy = (uint16_t)(((uint32_t)y * 256u) / H);
     if (sy >= 256u) sy = 255u;
-    sstv_builtin_render_row((uint8_t)(slot + 1u), sy, out_rgb);
+    uint8_t builtin_id = (s_pic_id >= 1u && s_pic_id <= SSTV_BUILTIN_COUNT) ? s_pic_id : 1u;
+    sstv_builtin_render_row(builtin_id, sy, out_rgb);
     if (W > 320u) {
       // Растягиваем справа налево, чтобы не затирать ещё не прочитанные пиксели (320 -> 512/640/800)
       for (int16_t x = (int16_t)(W - 1u); x >= 0; x--) {

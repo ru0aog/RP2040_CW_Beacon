@@ -586,12 +586,12 @@ class BeaconPanel(tk.Tk):
         self.rtty_inv_chk = ttk.Checkbutton(tx, text="Инверсия",      
                                           variable=self.rtty_inv_var)      
 
-        # выбор слота картинки для SSTV (вместо надписи "выбор подрежима")
+        # выбор слота картинки для SSTV (#0 = своя PIC_00.BMP, #1..#3 = штатные)
         self.sstv_slot_lbl = ttk.Label(tx, text="Картинка:")
-        self.sstv_slot_var = tk.StringVar(value="Слот #1")
+        self.sstv_slot_var = tk.StringVar(value="Слот #0 (Своя)")
         self.sstv_slot_cb  = ttk.Combobox(
-            tx, textvariable=self.sstv_slot_var, width=10, state="readonly",
-            values=("Слот #1", "Слот #2", "Слот #3"),
+            tx, textvariable=self.sstv_slot_var, width=15, state="readonly",
+            values=("Слот #0 (Своя)", "Слот #1 (Вышка)", "Слот #2 (Спутник)", "Слот #3 (Яги)"),
         )
 
         # параметры WHELL (шрифт, шаг пикселей по частоте, длительность пикселя)
@@ -1041,8 +1041,8 @@ class BeaconPanel(tk.Tk):
                 if param:
                     parts.append(param)
             if mode == "SSTV":
-                m_slot = re.search(r"#([1-3])", self.sstv_slot_var.get())
-                slot_num = m_slot.group(1) if m_slot else "1"
+                m_slot = re.search(r"#([0-3])", self.sstv_slot_var.get())
+                slot_num = m_slot.group(1) if m_slot else "0"
                 clean_txt = re.sub(r"^#[0-3]\s*", "", text or "").strip()
                 parts.append(f"#{slot_num}" + (f" {clean_txt}" if clean_txt else ""))
             elif text:
@@ -2308,7 +2308,7 @@ class PinSettingsEditor(tk.Toplevel):
 
 
 class SstvPictureEditor(tk.Toplevel):
-    """Конвертер и загрузчик слотов картинок PIC_01..03.BMP (320x256 или 640x496 HD 24-bit) на USB-диск маяка."""
+    """Конвертер и загрузчик пользовательской картинки PIC_00.BMP (320x256 или 640x496 HD 24-bit) и просмотр штатных PIC_01..03.BMP."""
 
     PREV_W = 320
     PREV_H = 256
@@ -2316,10 +2316,10 @@ class SstvPictureEditor(tk.Toplevel):
     def __init__(self, master: BeaconPanel):
         super().__init__(master)
         self.panel = master
-        self.title("Картинки SSTV (PIC_01..03.BMP: 320×256 / 640×496 HD)")
-        self.geometry("500x505")
+        self.title("Картинки SSTV (PIC_00.BMP — своя, PIC_01..03.BMP — штатные)")
+        self.geometry("520x505")
         self.resizable(False, False)
-        self._slot = 1
+        self._slot = 0
         self._img_w = 320
         self._img_h = 256
         self._rgb_bytes = self._make_default_bars(320, 256)
@@ -2348,11 +2348,17 @@ class SstvPictureEditor(tk.Toplevel):
         res_cb.pack(side="right", padx=2)
         res_cb.bind("<<ComboboxSelected>>", lambda _: self._on_res_change())
 
-        sfr = ttk.LabelFrame(self, text="Слот картинки на USB-диске маяка (префикс #1..#3 в тексте)")
+        sfr = ttk.LabelFrame(self, text="Слоты на диске маяка (#0 = пользовательский, #1..#3 = штатные)")
         sfr.pack(fill="x", padx=8, pady=4)
-        for sid, label in ((1, "Слот #1 (PIC_01.BMP)"), (2, "Слот #2 (PIC_02.BMP)"), (3, "Слот #3 (PIC_03.BMP)")):
+        slot_defs = (
+            (0, "#0 PIC_00 (Своя)"),
+            (1, "#1 PIC_01"),
+            (2, "#2 PIC_02"),
+            (3, "#3 PIC_03"),
+        )
+        for sid, label in slot_defs:
             b = ttk.Button(sfr, text=label, command=lambda s=sid: self._select_slot(s))
-            b.pack(side="left", padx=4, pady=3)
+            b.pack(side="left", padx=3, pady=3)
             self._slot_btns[sid] = b
 
         self.drive_var = tk.StringVar(value="USB-диск маяка: поиск...")
@@ -2363,7 +2369,8 @@ class SstvPictureEditor(tk.Toplevel):
 
         bot = ttk.Frame(self)
         bot.pack(fill="x", padx=8, pady=6)
-        ttk.Button(bot, text="💾 Записать слот на маяк", command=self._save_to_beacon_drive).pack(side="left", padx=4)
+        self._write_btn = ttk.Button(bot, text="💾 Записать PIC_00.BMP на маяк", command=self._save_to_beacon_drive)
+        self._write_btn.pack(side="left", padx=4)
         ttk.Button(bot, text="📥 Прочитать с маяка", command=lambda: self._load_from_beacon_drive(False)).pack(side="left", padx=4)
         ttk.Button(bot, text="Сохранить BMP...", command=self._save_local_bmp).pack(side="right", padx=4)
 
@@ -2372,7 +2379,9 @@ class SstvPictureEditor(tk.Toplevel):
         if self.panel.mode_var.get() != "SSTV":
             self.panel.mode_var.set("SSTV")
             self.panel._on_mode()
-        self.panel.sstv_slot_var.set(f"Слот #{slot_id}")
+        slot_names = {0: "Слот #0 (Своя)", 1: "Слот #1 (Вышка)", 2: "Слот #2 (Спутник)", 3: "Слот #3 (Яги)"}
+        self.panel.sstv_slot_var.set(slot_names.get(slot_id, "Слот #0 (Своя)"))
+        self._write_btn.config(state="normal" if slot_id == 0 else "disabled")
         self._load_from_beacon_drive(silent=True)
         self._render_preview()
 
@@ -2515,15 +2524,9 @@ class SstvPictureEditor(tk.Toplevel):
             if not silent:
                 messagebox.showwarning("Диск не найден", "USB-диск маяка (с SET.TXT и TX.TXT) не обнаружен.", parent=self)
             return
-        has_multi = os.path.exists(os.path.join(drv, "PIC_02.BMP"))
-        for sid in (2, 3):
-            if sid in self._slot_btns:
-                self._slot_btns[sid].config(state="normal" if has_multi else "disabled")
-        if not has_multi and self._slot > 1:
-            self._slot = 1
         fname = self._slot_filename()
-        slots_txt = "3 HD-слота (>=4 МБ)" if has_multi else "1 HD-слот (2 МБ Flash)"
-        self.drive_var.set(f"USB-диск {drv} [{slots_txt}] — слот #{self._slot} ({fname})")
+        kind_txt = "пользовательский слот" if self._slot == 0 else "штатная заставка (только чтение)"
+        self.drive_var.set(f"USB-диск {drv} — #{self._slot} {fname} ({kind_txt})")
         pic_path = os.path.join(drv, fname)
         if os.path.exists(pic_path):
             try:
@@ -2537,11 +2540,15 @@ class SstvPictureEditor(tk.Toplevel):
                     messagebox.showerror(f"Ошибка чтения {fname}", str(e), parent=self)
 
     def _save_to_beacon_drive(self):
+        if self._slot != 0:
+            messagebox.showinfo("Штатный слот", "Слоты #1..#3 являются штатными. Выберите слот #0 (PIC_00.BMP) для записи.", parent=self)
+            return
         drv = self._find_beacon_drive()
-        fname = self._slot_filename()
+        fname = "PIC_00.BMP"
         if not drv:
             messagebox.showwarning("Диск не найден", "USB-диск маяка не найден в системе.", parent=self)
             return
+
         try:
             pic_path = os.path.join(drv, fname)
             data = self._build_bmp_bytes()
