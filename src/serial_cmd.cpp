@@ -898,6 +898,10 @@ static void serial_cmd_exec(char* cmd) {
   else if (!strcmp(cmd, "SENSORS")) sensors_print_stats();
   else if (!strcmp(cmd, "GPS"))    gps_print_stats();
   else if (!strcmp(cmd, "GGPS"))   gui_cmd_ggps();
+  else if (!strncmp(cmd, "GPIC", 4) && (cmd[4] == ' ' || cmd[4] == 0)) {
+            const char* a = cmd + 4;
+            while (*a == ' ') a++;
+            gui_cmd_gpic((char*)a); }
   else if (!strcmp(cmd, "DIAG"))   diag_print_log();
   else if (!strcmp(cmd, "GTXREAD")) {
             gui_cmd_gtxread(); }

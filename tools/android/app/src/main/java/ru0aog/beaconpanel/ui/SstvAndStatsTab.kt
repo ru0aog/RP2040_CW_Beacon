@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -33,13 +34,19 @@ import java.nio.ByteOrder
 @Composable
 fun SstvAndStatsTab(
     statsLines: List<String>,
-    onRefreshStats: () -> Unit
+    onRefreshStats: () -> Unit,
+    onUploadPic: suspend (slot: Int, bmpBytes: ByteArray, onProgress: (Int) -> Unit) -> Result<Int>,
+    onDownloadPic: suspend (slot: Int, onProgress: (Int) -> Unit) -> Result<ByteArray>
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var slot by remember { mutableIntStateOf(1) }
     var isHd by remember { mutableStateOf(false) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
-    var statusMsg by remember { mutableStateOf("Выберите фото из галереи и запишите в слот PIC_01..03.BMP") }
+    var busy by remember { mutableStateOf(false) }
+    var xferPct by remember { mutableIntStateOf(0) }
+    var statusMsg by remember { mutableStateOf("Выберите фото из галереи или прочитайте слот с платы") }
 
     val targetW = if (isHd) 640 else 320
     val targetH = if (isHd) 496 else 256
@@ -58,30 +65,12 @@ fun SstvAndStatsTab(
                 val bmp = loadAndFitBitmap(ctx, uri, targetW, targetH)
                 if (bmp != null) {
                     previewBmp = bmp
-                    statusMsg = "Фото подготовлено: ${targetW}×${targetH} (${if (isHd) "HD ~930 КБ" else "Стандарт ~240 КБ"})"
+                    statusMsg = "Подготовлено: ${targetW}×${targetH} (${if (isHd) "HD ~930 КБ" else "Стандарт ~240 КБ"})"
                 } else {
                     statusMsg = "Ошибка: не удалось декодировать изображение"
                 }
             } catch (e: Exception) {
                 statusMsg = "Ошибка загрузки фото: ${e.message}"
-            }
-        }
-    }
-
-    val saveBmpLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("image/bmp")
-    ) { docUri: Uri? ->
-        val bmp = previewBmp ?: return@rememberLauncherForActivityResult
-        if (docUri != null) {
-            try {
-                val bmpBytes = encodeBmp24(bmp)
-                ctx.contentResolver.openOutputStream(docUri, "wt")?.use { os ->
-                    os.write(bmpBytes)
-                    os.flush()
-                } ?: throw IllegalStateException("Не удалось открыть файл для записи")
-                statusMsg = "Готово! Записано ${bmpBytes.size / 1024} КБ (перезапишите поверх PIC_0$slot.BMP)"
-            } catch (e: Exception) {
-                statusMsg = "Ошибка записи на USB-диск: ${e.message}"
             }
         }
     }
@@ -93,16 +82,16 @@ fun SstvAndStatsTab(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // --- Блок 1: Загрузка картинки SSTV ---
+        // --- Блок 1: Загрузка и чтение картинки SSTV по USB Serial ---
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Картинка SSTV (PIC_01..03.BMP)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("Картинка SSTV (прямая загрузка по USB)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     (1..3).forEach { s ->
                         FilterChip(
                             selected = (slot == s),
-                            onClick = { slot = s },
+                            onClick = { if (!busy) slot = s },
                             label = { Text("Слот #$s") }
                         )
                     }
@@ -112,16 +101,20 @@ fun SstvAndStatsTab(
                     FilterChip(
                         selected = !isHd,
                         onClick = {
-                            isHd = false
-                            previewBmp?.let { previewBmp = resizeExact(it, 320, 256) }
+                            if (!busy) {
+                                isHd = false
+                                previewBmp?.let { previewBmp = resizeExact(it, 320, 256) }
+                            }
                         },
                         label = { Text("320×256 Стандарт") }
                     )
                     FilterChip(
                         selected = isHd,
                         onClick = {
-                            isHd = true
-                            previewBmp?.let { previewBmp = resizeExact(it, 640, 496) }
+                            if (!busy) {
+                                isHd = true
+                                previewBmp?.let { previewBmp = resizeExact(it, 640, 496) }
+                            }
                         },
                         label = { Text("640×496 HD") }
                     )
@@ -143,21 +136,80 @@ fun SstvAndStatsTab(
                     }
                 }
 
+                if (busy) {
+                    LinearProgressIndicator(
+                        progress = { xferPct / 100f },
+                        modifier = Modifier.fillMaxWidth().height(6.dp)
+                    )
+                }
+
                 Text(statusMsg, fontSize = 12.sp, color = Color(0xFF333333))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
                         onClick = { galleryLauncher.launch("image/*") },
-                        modifier = Modifier.weight(1f)
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
-                        Text("Из галереи")
+                        Text("Галерея", maxLines = 1, softWrap = false)
                     }
+
                     OutlinedButton(
                         onClick = {
-                            statusMsg = "В открывшемся окне нажмите ≡ -> выберите USB-диск маяка -> Сохранить"
-                            saveBmpLauncher.launch("PIC_${slot.toString().padStart(2, '0')}.BMP")
+                            scope.launch {
+                                busy = true
+                                xferPct = 0
+                                statusMsg = "Чтение слота #$slot с маяка..."
+                                val res = onDownloadPic(slot) { pct ->
+                                    xferPct = pct
+                                    statusMsg = "Чтение слота #$slot: $pct%"
+                                }
+                                res.onSuccess { bytes ->
+                                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                    if (decoded != null) {
+                                        previewBmp = decoded
+                                        isHd = (decoded.width >= 640)
+                                        statusMsg = "Прочитано с маяка: ${decoded.width}×${decoded.height}"
+                                    } else {
+                                        statusMsg = "Ошибка декодирования BMP из слота #$slot"
+                                    }
+                                }.onFailure { err ->
+                                    statusMsg = "Ошибка чтения: ${err.message}"
+                                }
+                                busy = false
+                            }
                         },
-                        modifier = Modifier.weight(1f)
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Text("С платы", maxLines = 1, softWrap = false)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val bmp = previewBmp ?: return@OutlinedButton
+                            scope.launch {
+                                busy = true
+                                xferPct = 0
+                                val bmpBytes = encodeBmp24(bmp)
+                                statusMsg = "Запись в слот #$slot (${bmpBytes.size / 1024} КБ)..."
+                                val res = onUploadPic(slot, bmpBytes) { pct ->
+                                    xferPct = pct
+                                    statusMsg = "Запись слота #$slot во Flash: $pct%"
+                                }
+                                res.onSuccess { sz ->
+                                    statusMsg = "Готово! Слот #$slot записан (${sz / 1024} КБ)"
+                                }.onFailure { err ->
+                                    statusMsg = "Ошибка записи: ${err.message}"
+                                }
+                                busy = false
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Text("Записать #$slot", maxLines = 1, softWrap = false)
                     }
@@ -300,8 +352,6 @@ private fun encodeBmp24(bmp: Bitmap): ByteArray {
         for (p in w * 3 until stride) rowBuf[p] = 0
         out.write(rowBuf)
     }
-    val pad = (-out.size()) and 4095
-    if (pad > 0) out.write(ByteArray(pad))
     return out.toByteArray()
 }
 

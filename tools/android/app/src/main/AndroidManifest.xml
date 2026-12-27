@@ -8,9 +8,10 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false">  
   
-        <activity  
-            android:name=".MainActivity"  
-            android:exported="true"  
+        <activity
+            android:name=".MainActivity"
+            android:launchMode="singleTop"
+            android:exported="true">
             android:launchMode="singleTask">  
             <intent-filter>  
                 <action android:name="android.intent.action.MAIN" />  

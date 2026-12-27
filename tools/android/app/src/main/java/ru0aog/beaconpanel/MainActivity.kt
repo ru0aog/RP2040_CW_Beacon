@@ -184,6 +184,12 @@ class MainActivity : ComponentActivity() {
                 PanelScreen(
                     state = ui,
                     onSend = { cmd -> worker.send(cmd) },
+                    onUploadPic = { slot, bytes, onProg ->
+                        worker.uploadPicSectors(slot, bytes, onProg)
+                    },
+                    onDownloadPic = { slot, onProg ->
+                        worker.downloadPicFromBeacon(slot, onProg)
+                    },
                     onStartTx = { rsidCmd, mainCmd, isLoop ->
                         ui = ui.copy(
                             txLoopOn = isLoop,

@@ -433,3 +433,96 @@ void gui_cmd_ggps(void) {
                   (unsigned long)gps_pps_count());
 }
 
+// --- GPIC (прямая загрузка/чтение картинок SSTV по USB CDC) -----------------
+static void b64_encode_block(const uint8_t* src, uint32_t len, char* dst) {
+    static const char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    uint32_t j = 0;
+    for (uint32_t i = 0; i < len; i += 3) {
+        uint32_t v = ((uint32_t)src[i]) << 16;
+        if (i + 1 < len) v |= ((uint32_t)src[i + 1]) << 8;
+        if (i + 2 < len) v |= ((uint32_t)src[i + 2]);
+        dst[j++] = kB64[(v >> 18) & 0x3F];
+        dst[j++] = kB64[(v >> 12) & 0x3F];
+        dst[j++] = (i + 1 < len) ? kB64[(v >> 6) & 0x3F] : '=';
+        dst[j++] = (i + 2 < len) ? kB64[v & 0x3F] : '=';
+    }
+    dst[j] = 0;
+}
+
+void gui_cmd_gpic(char* arg) {
+    if (!arg) { Serial.println(F("ERR GPIC: args")); return; }
+    while (*arg == ' ') arg++;
+    char op = (char)toupper((unsigned char)*arg++);
+    while (*arg == ' ') arg++;
+
+    if (op == 'I') {
+        uint8_t cnt = flash_pic_slot_count();
+        Serial.printf("GPIC_INFO slots=%u", (unsigned)cnt);
+        for (uint8_t s = 0; s < cnt; s++) {
+            uint16_t w = 320, h = 256;
+            uint32_t sz = FS_PIC_DEF_BMP_SZ;
+            bool ok = flash_pic_get_info(s, &w, &h, &sz);
+            Serial.printf(" #%u:%s:%ux%u:%lu", (unsigned)(s + 1), ok ? "USR" : "DEF",
+                          (unsigned)w, (unsigned)h, (unsigned long)sz);
+        }
+        Serial.println();
+        return;
+    }
+
+    int slot1 = 0, sec = 0;
+    if (sscanf(arg, "%d %d", &slot1, &sec) < 2 || slot1 < 1 || slot1 > (int)flash_pic_slot_count() ||
+        sec < 0 || sec >= (int)FS_PIC_SECTORS) {
+        Serial.println(F("ERR GPIC: slot 1..3, sec 0..233"));
+        return;
+    }
+    uint8_t slot = (uint8_t)(slot1 - 1);
+
+    if (op == 'W') {
+        if (rt.state == ST_TX_ACTIVE) {
+            rt.last_tx_stop_reason = TX_STOP_CONFIG;
+            beacon_set_state(ST_TX_STOP);
+        }
+        uint8_t* buf = (uint8_t*)g_txt_work_buf;
+        Serial.println(F("READY_SEC"));
+        Serial.flush();
+
+        uint32_t got = 0;
+        uint32_t t0 = millis();
+        while (got < FS_SECTOR_SIZE) {
+            TinyUSBDevice.task();
+            wd_report(WD_CH_MAIN_LOOP);
+            while (got < FS_SECTOR_SIZE && Serial.available() > 0) {
+                int c = Serial.read();
+                if (c < 0) break;
+                buf[got++] = (uint8_t)c;
+                t0 = millis();
+            }
+            if ((uint32_t)(millis() - t0) > 2500u) {
+                Serial.printf("ERR_SEC %d timeout (%lu/4096)\r\n", sec, (unsigned long)got);
+                return;
+            }
+        }
+        if (flash_pic_write_sector(slot, (uint16_t)sec, buf)) {
+            Serial.printf("OK_SEC %d\r\n", sec);
+        } else {
+            Serial.printf("ERR_SEC %d flash\r\n", sec);
+        }
+    } else if (op == 'R') {
+        const uint8_t* xip = flash_pic_xip_ptr(slot) + (uint32_t)sec * FS_SECTOR_SIZE;
+        char b64[132];
+        Serial.printf("<<PIC_SEC %d>>\r\n", sec);
+        for (uint32_t off = 0; off < FS_SECTOR_SIZE; off += 96u) {
+            uint32_t chunk = FS_SECTOR_SIZE - off;
+            if (chunk > 96u) chunk = 96u;
+            b64_encode_block(xip + off, chunk, b64);
+            Serial.println(b64);
+            TinyUSBDevice.task();
+            wd_report(WD_CH_MAIN_LOOP);
+        }
+        Serial.println(F("<<PIC_SEC_END>>"));
+    } else {
+        Serial.println(F("ERR GPIC: use W|R|I"));
+    }
+}
+
+

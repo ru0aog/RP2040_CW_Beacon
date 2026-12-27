@@ -9,6 +9,7 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.hoho.android.usbserial.driver.CdcAcmSerialDriver
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import ru0aog.beaconpanel.proto.Protocol
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.Executors
 
 class SerialWorker(private val context: Context) {
@@ -40,6 +43,15 @@ class SerialWorker(private val context: Context) {
     private var reconnectJob: Job? = null
     @Volatile private var running = false
     @Volatile private var wantStop = false
+    @Volatile private var rawTransferActive = false
+
+    private val rawLineQueue = kotlinx.coroutines.channels.Channel<String>(
+        kotlinx.coroutines.channels.Channel.UNLIMITED
+    )
+
+    private fun clearRawQueue() {
+        while (rawLineQueue.tryReceive().isSuccess) {}
+    }
 
     private val usbManager get() =
         context.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -61,6 +73,7 @@ class SerialWorker(private val context: Context) {
     }
 
     fun send(cmd: String) {
+        if (rawTransferActive) return
         val p = port ?: return
         scope.launch {
             try {
@@ -72,6 +85,7 @@ class SerialWorker(private val context: Context) {
     }
 
     fun sendLines(cmds: List<String>) {
+        if (rawTransferActive) return
         val p = port ?: return
         scope.launch {
             try {
@@ -82,6 +96,129 @@ class SerialWorker(private val context: Context) {
             } catch (e: Exception) {
                 Log.w(TAG, "sendLines failed: ${e.message}")
             }
+        }
+    }
+
+    /** Прямая загрузка BMP во Flash маяка по USB CDC (по 4096 Б на сектор с ACK) */
+    suspend fun uploadPicSectors(
+        slot: Int,
+        bmpBytes: ByteArray,
+        onProgress: (Int) -> Unit
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        val p = port ?: return@withContext Result.failure(IllegalStateException("Маяк не подключён"))
+        if (rawTransferActive) return@withContext Result.failure(IllegalStateException("Передача уже идёт"))
+
+        val padLen = (-bmpBytes.size) and 4095
+        val padded = if (padLen > 0) bmpBytes + ByteArray(padLen) else bmpBytes
+        val totalSecs = padded.size / 4096
+
+        clearRawQueue()
+        rawTransferActive = true
+        try {
+            p.write("STMON 0\r\n".toByteArray(Charsets.UTF_8), 1000)
+            delay(80)
+            clearRawQueue()
+
+            for (sec in 0 until totalSecs) {
+                var secOk = false
+                for (attempt in 1..3) {
+                    p.write("GPIC W $slot $sec\r\n".toByteArray(Charsets.UTF_8), 1000)
+                    val ready = waitRawLine(2500L) { it.contains("READY_SEC") }
+                    if (ready == null) continue
+
+                    val secOffset = sec * 4096
+                    var off = 0
+                    while (off < 4096) {
+                        val chunkLen = minOf(256, 4096 - off)
+                        val slice = padded.copyOfRange(secOffset + off, secOffset + off + chunkLen)
+                        p.write(slice, 1000)
+                        off += chunkLen
+                        delay(4)
+                    }
+
+                    val ack = waitRawLine(3500L) { it.contains("OK_SEC $sec") || it.contains("ERR_SEC") }
+                    if (ack != null && ack.contains("OK_SEC $sec")) {
+                        secOk = true
+                        break
+                    }
+                    delay(100)
+                }
+                if (!secOk) {
+                    return@withContext Result.failure(IllegalStateException("Сбой на секторе $sec/$totalSecs"))
+                }
+                onProgress(((sec + 1) * 100) / totalSecs)
+            }
+            Result.success(bmpBytes.size)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            rawTransferActive = false
+            try { p.write("STMON 1\r\n".toByteArray(Charsets.UTF_8), 1000) } catch (_: Exception) {}
+        }
+    }
+
+    /** Прямое чтение BMP из Flash маяка по USB CDC для предпросмотра */
+    suspend fun downloadPicFromBeacon(
+        slot: Int,
+        onProgress: (Int) -> Unit
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        val p = port ?: return@withContext Result.failure(IllegalStateException("Маяк не подключён"))
+        if (rawTransferActive) return@withContext Result.failure(IllegalStateException("Передача уже идёт"))
+
+        clearRawQueue()
+        rawTransferActive = true
+        try {
+            p.write("STMON 0\r\n".toByteArray(Charsets.UTF_8), 1000)
+            delay(80)
+            clearRawQueue()
+
+            val out = ByteArrayOutputStream()
+            var targetFileSize = 245814 // дефолт 320x256 BMP
+            var sec = 0
+            while (out.size() < targetFileSize && sec < 234) {
+                p.write("GPIC R $slot $sec\r\n".toByteArray(Charsets.UTF_8), 1000)
+                val hdr = waitRawLine(2500L) { it.contains("<<PIC_SEC $sec>>") }
+                    ?: return@withContext Result.failure(IllegalStateException("Нет ответа на сектор $sec"))
+
+                val secBuf = ByteArrayOutputStream(4096)
+                while (true) {
+                    val ln = waitRawLine(2500L) { true }
+                        ?: return@withContext Result.failure(IllegalStateException("Таймаут чтения сектора $sec"))
+                    if (ln.contains("<<PIC_SEC_END>>")) break
+                    val clean = ln.trim()
+                    if (clean.isNotEmpty() && !clean.startsWith("[")) {
+                        secBuf.write(Base64.decode(clean, Base64.DEFAULT))
+                    }
+                }
+                val secBytes = secBuf.toByteArray()
+                out.write(secBytes)
+
+                if (sec == 0 && secBytes.size >= 54 && secBytes[0] == 'B'.code.toByte() && secBytes[1] == 'M'.code.toByte()) {
+                    val fsz = ByteBuffer.wrap(secBytes, 2, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                    if (fsz in 1024..958464) targetFileSize = fsz
+                }
+                sec++
+                val totalSecs = (targetFileSize + 4095) / 4096
+                onProgress(minOf(100, (sec * 100) / totalSecs.coerceAtLeast(1)))
+            }
+            val full = out.toByteArray()
+            val trimmed = if (full.size > targetFileSize) full.copyOf(targetFileSize) else full
+            Result.success(trimmed)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            rawTransferActive = false
+            try { p.write("STMON 1\r\n".toByteArray(Charsets.UTF_8), 1000) } catch (_: Exception) {}
+        }
+    }
+
+    private suspend fun waitRawLine(timeoutMs: Long, predicate: (String) -> Boolean): String? {
+        return withTimeoutOrNull(timeoutMs) {
+            while (true) {
+                val ln = rawLineQueue.receive()
+                if (predicate(ln)) return@withTimeoutOrNull ln
+            }
+            null
         }
     }
 
@@ -115,7 +252,6 @@ class SerialWorker(private val context: Context) {
 
     private fun buildCustomProber(): UsbSerialProber {
         val table = ProbeTable()
-        // Явно регистрируем RP2040 VID 0x2E8A (все основные PID TinyUSB/Arduino-Pico)
         for (pid in intArrayOf(0x000A, 0x000B, 0x000C, 0x000F, 0x80F4, 0xC0AF, 0x0003, 0x0005)) {
             table.addProduct(0x2E8A, pid, CdcAcmSerialDriver::class.java)
         }
@@ -125,7 +261,6 @@ class SerialWorker(private val context: Context) {
     private fun probeDriver(dev: UsbDevice): UsbSerialDriver? {
         UsbSerialProber.getDefaultProber().probeDevice(dev)?.let { return it }
         buildCustomProber().probeDevice(dev)?.let { return it }
-        // Фоллбэк для составного USB CDC+MSC на Android 10..14: ищем интерфейс USB_CLASS_COMM
         for (i in 0 until dev.interfaceCount) {
             if (dev.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_COMM) {
                 return CdcAcmSerialDriver(dev)
@@ -139,7 +274,6 @@ class SerialWorker(private val context: Context) {
 
     private fun findDevice(): UsbDevice? {
         val devices = usbManager.deviceList.values
-        // Приоритет — плате RP2040 (VID 0x2E8A)
         devices.firstOrNull { it.vendorId == 0x2E8A && probeDriver(it) != null }?.let { return it }
         return devices.firstOrNull { probeDriver(it) != null }
     }
@@ -219,6 +353,10 @@ class SerialWorker(private val context: Context) {
             }
 
             override fun onRunError(e: Exception) {
+                if (rawTransferActive) {
+                    Log.w(TAG, "io warning during flash write: ${e.message}")
+                    return
+                }
                 Log.w(TAG, "io error: ${e.message}")
                 link.value = Link.DISCONNECTED
             }
@@ -230,6 +368,11 @@ class SerialWorker(private val context: Context) {
 
     private fun dispatch(line: String) {
         if (line.isEmpty()) return
+        if (rawTransferActive) {
+            rawLineQueue.trySend(line)
+            return
+        }
+
         val normalized = line.trim().uppercase()
         if (normalized == "PONG") {
             pongs.tryEmit(Unit)
@@ -245,7 +388,7 @@ class SerialWorker(private val context: Context) {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
             while (isActive && link.value == Link.CONNECTED) {
-                send(Protocol.CMD_PING)
+                if (!rawTransferActive) send(Protocol.CMD_PING)
                 delay(Protocol.HEARTBEAT_MS)
             }
         }
@@ -269,3 +412,4 @@ class SerialWorker(private val context: Context) {
         private const val ACTION_USB_PERMISSION = "ru0aog.beaconpanel.USB_PERMISSION"
     }
 }
+

@@ -43,6 +43,8 @@ data class PanelState(
 fun PanelScreen(
     state: PanelState,
     onSend: (String) -> Unit,
+    onUploadPic: suspend (slot: Int, bmpBytes: ByteArray, onProgress: (Int) -> Unit) -> Result<Int>,
+    onDownloadPic: suspend (slot: Int, onProgress: (Int) -> Unit) -> Result<ByteArray>,
     onStartTx: (rsidCmd: String?, mainCmd: String, isLoop: Boolean) -> Unit,
     onStopTx: () -> Unit,
     onToggleRev: () -> Unit,
@@ -179,13 +181,14 @@ fun PanelScreen(
                 )
                 3 -> SstvAndStatsTab(
                     statsLines = state.statsLines,
-                    onRefreshStats = { onSend("STATS") }
+                    onRefreshStats = { onSend("STATS") },
+                    onUploadPic = onUploadPic,
+                    onDownloadPic = onDownloadPic
                 )
             }
         }
     }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AirTab(
@@ -262,7 +265,7 @@ private fun AirTab(
                 onClick = { onSetKeyFreq(freq) },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
             ) {
-                Text("→ Ключ")
+                Text("→ Ключ", maxLines = 1, softWrap = false)
             }
         }
 
@@ -327,7 +330,7 @@ private fun AirTab(
                     OutlinedButton(
                         onClick = { sstvSlot = (sstvSlot % 3) + 1 },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
-                    ) { Text("Слот #$sstvSlot") }
+                    ) { Text("Слот #$sstvSlot", maxLines = 1, softWrap = false) }
                 }
             }
         } else if (mode == "RTTY") {
