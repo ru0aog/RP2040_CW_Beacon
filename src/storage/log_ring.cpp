@@ -220,6 +220,8 @@ bool log_ring_append_ev(uint8_t event, uint8_t arg, uint32_t aux) {
 }  
   
 bool log_ring_append_ev_at(uint32_t epoch, uint8_t event, uint8_t arg, uint32_t aux) {  
+  (void)epoch; (void)event; (void)arg; (void)aux;
+  return true; // запись журнала во Flash отключена
   if (!s_inited) return false;
   if (s_lr_busy) return false;              // EV_FLASH_ERROR из самого log_ring — не зацикливаемся  
   LogRec rec;  

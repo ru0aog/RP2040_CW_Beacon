@@ -435,23 +435,24 @@ bool cfg_parse_tx(const uint8_t* data, uint32_t len, TxConfig* tx) {
     }
   
     // RTTY-параметры (только для MODE_RTTY; 0 = дефолт):  
-    //   f[7] — скорость, бод (целое или дробное: 45, 45.45, 50)  
-    //   f[8] — разнос, Гц со знаком; <0 = инверсия  
+    //   Поддерживаем и 9 полей (...,0,45.45,170), и 8 полей (...,45.45,170 / ...,4545,170)
     if (it->mode == MODE_RTTY) {  
-      if (nf > 7 && f[7].length()) {  
-        // бод x100 без float: целая часть + до 2 знаков после точки  
-        int dot = f[7].indexOf('.');  
-        long whole = (dot < 0) ? f[7].toInt() : f[7].substring(0, dot).toInt();  
+      int idx_baud  = (nf == 8) ? 6 : 7;
+      int idx_shift = (nf == 8) ? 7 : 8;
+      if (nf > idx_baud && f[idx_baud].length()) {  
+        int dot = f[idx_baud].indexOf('.');  
+        long whole = (dot < 0) ? f[idx_baud].toInt() : f[idx_baud].substring(0, dot).toInt();  
         long frac100 = 0;  
         if (dot >= 0) {  
-          String fr = f[7].substring(dot + 1);  
+          String fr = f[idx_baud].substring(dot + 1);  
           while (fr.length() < 2) fr += '0';  
           frac100 = fr.substring(0, 2).toInt();  
         }  
-        it->rtty_baud_x100 = (uint16_t)constrain(whole * 100 + frac100, 1000, 30000);  
+        long bx = (dot < 0 && whole >= 1000) ? whole : (whole * 100 + frac100);
+        it->rtty_baud_x100 = (uint16_t)constrain(bx, 1000, 30000);  
       }  
-      if (nf > 8 && f[8].length()) {  
-        int sh = f[8].toInt();  
+      if (nf > idx_shift && f[idx_shift].length()) {  
+        int sh = f[idx_shift].toInt();  
         if (sh != 0)  
           it->rtty_shift_hz = (int16_t)constrain(sh, -2000, 2000);  
       }  

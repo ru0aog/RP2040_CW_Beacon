@@ -1599,9 +1599,11 @@ class ScheduleEditor(tk.Toplevel):
         rfr.grid(row=1, column=8, padx=4, pady=3, sticky="w")
         self.t_baud_var = tk.StringVar(value="45.45")
         self.t_shift_var = tk.StringVar(value="170")
-        ttk.Entry(rfr, textvariable=self.t_baud_var, width=6).pack(side="left")
+        ttk.Combobox(rfr, textvariable=self.t_baud_var, width=6,
+                     values=("45.45", "50", "75", "100", "110", "150", "300")).pack(side="left")
         ttk.Label(rfr, text="/").pack(side="left", padx=2)
-        ttk.Entry(rfr, textvariable=self.t_shift_var, width=5).pack(side="left")
+        ttk.Combobox(rfr, textvariable=self.t_shift_var, width=5,
+                     values=("170", "-170", "850", "-850")).pack(side="left")
 
         # Индивидуальный текст задачи (после |)
         ttk.Label(efr, text="Текст задачи (|):").grid(row=2, column=0, columnspan=2, padx=4, pady=3, sticky="e")
@@ -1639,6 +1641,7 @@ class ScheduleEditor(tk.Toplevel):
 
     def _on_edit_mode(self, _=None):
         m = self.t_mode_var.get()
+        self.t_param_cb.config(state="normal")
         if m in SUBMODE_MAP:
             opts = [f"{k} ({v[0]})" for k, v in SUBMODE_MAP[m].items()]
             self.t_param_cb.config(values=opts)
@@ -1654,6 +1657,9 @@ class ScheduleEditor(tk.Toplevel):
             self.t_param_var.set(opts[0])
         elif m == "RSID":
             self.t_param_cb.config(values=[f"{k} ({v})" for k, v in RSID_NAMES.items()])
+        elif m == "RTTY":
+            self.t_param_cb.config(values=("0",), state="disabled")
+            self.t_param_var.set("0")
         else:
             self.t_param_cb.config(values=())
             self.t_param_var.set("0")
@@ -1871,6 +1877,14 @@ class ScheduleEditor(tk.Toplevel):
                 else:
                     mode, forced_p = m_raw, None
                 is_nxt = parts[1].upper() in ("NEXT", "CHAIN")
+                p_val = parts[6] if len(parts) > 6 and parts[6] else (forced_p or "0")
+                b_val = parts[7] if len(parts) > 7 and parts[7] else "45.45"
+                sh_val = parts[8] if len(parts) > 8 and parts[8] else "170"
+                # Если в старом файле записано 8 полей (...,4545,170 без нулевого param)
+                if mode == "RTTY" and len(parts) == 8 and p_val in ("45", "4545", "50", "5000", "75", "7500", "100", "10000", "110", "150", "300"):
+                    sh_val = b_val
+                    b_val = "45.45" if p_val in ("45", "4545") else (str(int(p_val) // 100) if int(p_val) >= 1000 else p_val)
+                    p_val = "0"
                 self.tasks.append({
                     "active": active,
                     "is_next": is_nxt,
@@ -1880,9 +1894,9 @@ class ScheduleEditor(tk.Toplevel):
                     "end": parts[3] or "23:59",
                     "interval": parts[4] or ("S5" if is_nxt else "S60"),
                     "freq": parts[5] or "14065000",
-                    "param": (parts[6] if len(parts) > 6 and parts[6] else (forced_p or "0")),
-                    "baud": parts[7] if len(parts) > 7 else "45.45",
-                    "shift": parts[8] if len(parts) > 8 else "170",
+                    "param": p_val,
+                    "baud": b_val,
+                    "shift": sh_val,
                     "msg": custom_msg,
                 })
         self._refresh_tree(0 if self.tasks else None)
