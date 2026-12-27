@@ -593,8 +593,8 @@ void fm_msc_register() {
     
 // Периодика из loop(): дебаунс записи хоста → парсер + FREQ_CONFIG      
 void fm_update() {      
-  // Размер LOG.TXT = длина синтеза кольца; изменился → обновить каталог          
-  // и сообщить хосту medium-changed (он держит старый dir в кэше).        
+  // Обновление размера LOG.TXT в каталоге отключено, чтобы Windows не перечитывала диск
+  /*
   {      
     uint32_t llen = log_ring_synth_len();      
     if (llen > s_files[FM_LOG].max_size) llen = s_files[FM_LOG].max_size;      
@@ -603,6 +603,7 @@ void fm_update() {
       s_media_changed = true;      
     }      
   }      
+  */
   
   /*
   // ОТКЛЮЧЕНО: переэнумерация при записи в лог убрана — новые записи  

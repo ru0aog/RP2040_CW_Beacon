@@ -1332,8 +1332,8 @@ class BeaconPanel(tk.Tk):
             elif st == 2 and self._rsid_seen_tx:
                 cmd_to_send = self._pending_gtx
                 self._cancel_pending_gtx()
-                # Пауза 2000 мс (2 сек) перед стартом основной моды
-                self._pending_job = self.after(2000, lambda c=cmd_to_send: self._send(c))
+                # Пауза 1000 мс (1 сек) перед стартом основной моды
+                self._pending_job = self.after(1000, lambda c=cmd_to_send: self._send(c))
 
         # окно «Передаётся»: сброс на TX_PREPARE, накопление по смене idx    
         if st == 6:                              # TX_PREPARE — новая посылка    

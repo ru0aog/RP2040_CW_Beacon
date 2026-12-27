@@ -316,35 +316,6 @@ static uint16_t thor_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
 static bool thor_service_common(uint32_t symbol_us) {
   if (s_finished) return true;
 
-  // На быстрых подмодах THOR 22/25x4/50x1/50x2/100 (symbol_us < 64 мс) удерживаем
-  // жёсткую сетку тонов без вмешательства I2C OLED и задержек loop()
-  if (symbol_us < 64000UL) {
-    while (s_pos < s_total) {
-      uint64_t t_slot = s_t0 + (uint64_t)s_pos * symbol_us;
-      while (time_us_64() < t_slot) {
-        tight_loop_contents();
-      }
-      if (!vfo_tone(s_tones[s_pos])) {
-        diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
-        s_finished = true;
-        vfo_key(false);
-        led_tx(false);
-        return false;
-      }
-      s_pos++;
-      if ((s_pos & 15u) == 0) wd_report(WD_CH_MAIN_LOOP);
-    }
-    uint64_t t_end = s_t0 + (uint64_t)s_total * symbol_us;
-    while (time_us_64() < t_end) {
-      tight_loop_contents();
-    }
-    s_finished = true;
-    vfo_key(false);
-    led_tx(false);
-    if (Serial) Serial.println(F("[THOR] TX complete"));
-    return true;
-  }
-
   uint64_t now = time_us_64();
   uint64_t t_slot = s_t0 + (uint64_t)s_pos * symbol_us;
   if (now < t_slot) return true;

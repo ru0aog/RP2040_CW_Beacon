@@ -355,6 +355,12 @@ static uint16_t seq_encode(const char* msg, uint8_t* /*tones*/, uint16_t /*cap*/
         Seg* s = &s_seg[s_nseg++];    
         s->type = SEG_RSID; s->arg = (uint16_t)code;
         s->text_off = 0; s->text_len = 0;  
+        // Автопауза 2 с после RSID, чтобы приёмник успел переключить демодулятор
+        if (s_nseg < SEQ_MAX_SEG && *end != 0) {
+          Seg* sp = &s_seg[s_nseg++];
+          sp->type = SEG_PAUSE; sp->arg = 1;    // пауза 1 сек
+          sp->text_off = 0; sp->text_len = 0;
+        }
         p = end; seg_start = (uint16_t)(p - s_text);  
         continue;  
       }  
@@ -456,17 +462,17 @@ static bool seg_begin(uint8_t i) {
           whell_set_submode(s_submode);
           ok = whell_load_message(buf);
           break;
-        case MODE_AX25: ok = ax25_load_message(buf);        break;
-        case MODE_OLIVIA:   ok = olivia_load_message(buf);   break;
-        case MODE_CONTESTIA:ok = contestia_load_message(buf);break;
+        case MODE_AX25:      ax25_set_submode(s_submode);      ok = ax25_load_message(buf);      break;
+        case MODE_OLIVIA:    olivia_set_submode(s_submode);    ok = olivia_load_message(buf);    break;
+        case MODE_CONTESTIA: contestia_set_submode(s_submode); ok = contestia_load_message(buf); break;
         case MODE_MFSK16:
           mfsk16_set_submode(s_submode);
           ok = mfsk16_load_message(buf);
           break;
-        case MODE_THOR:     ok = thor_load_message(buf);     break;
-        case MODE_DOMINOEX: ok = dominoex_load_message(buf); break;
-        case MODE_FSQ:      ok = fsq_load_message(buf);      break;
-        case MODE_IFKP:     ok = ifkp_load_message(buf);     break;
+        case MODE_THOR:      thor_set_submode(s_submode);      ok = thor_load_message(buf);      break;
+        case MODE_DOMINOEX:  dominoex_set_submode(s_submode);  ok = dominoex_load_message(buf);  break;
+        case MODE_FSQ:       fsq_set_submode(s_submode);       ok = fsq_load_message(buf);       break;
+        case MODE_IFKP:      ifkp_set_submode(s_submode);      ok = ifkp_load_message(buf);      break;
         case MODE_NAVTEX:   ok = navtex_load_message(buf);   break;
         case MODE_WSPR:     ok = wspr_load_message(nullptr, nullptr, (uint8_t)(s_submode ? s_submode : 20), false); break;
         case MODE_QRSS:     qrss_set_submode(s_submode); ok = qrss_load_message(buf); break;

@@ -413,6 +413,8 @@ static void st_tx_prepare() {
     beacon_set_state(ST_IDLE);  
     return;  
   }  
+  wd_report(WD_CH_MAIN_LOOP);
+  wd_service();
 
   // Обновляем строку состояния дисплея ДО поднятия несущей (для потоковых мод)
   rt.is_transmitting = true;
@@ -708,9 +710,7 @@ void loop() {
   fm_update();      
   serial_cmd_poll();  
   
-
-  bool fast_tx = (rt.state == ST_TX_ACTIVE && (s_mode == mode_sstv() || s_mode == mode_psk31() || s_mode == mode_mfsk16() || s_mode == mode_thor() || s_mode == mode_ax25())) || fm_pic_busy();
-
+  bool fast_tx = (rt.state == ST_TX_ACTIVE && (s_mode == mode_sstv() || s_mode == mode_psk31() || s_mode == mode_mfsk16() || s_mode == mode_thor() || s_mode == mode_ax25() || s_mode == mode_seq())) || fm_pic_busy();
 
   // gui_status_poll() — только для медленных мод и не во время TX
   if (rt.state != ST_TX_ACTIVE || !fast_tx) {
