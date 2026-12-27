@@ -499,12 +499,12 @@ void gui_cmd_gpic(char* arg) {
     }
 
     int slot_in = 0, sec = 0;
-    if (sscanf(arg, "%d %d", &slot_in, &sec) < 2 || slot_in < 0 || slot_in > 1 ||
+    if (sscanf(arg, "%d %d", &slot_in, &sec) < 2 || slot_in < 0 || slot_in > 3 ||
         sec < 0 || sec >= (int)FS_PIC_SECTORS) {
-        Serial.println(F("ERR GPIC: slot 0..1, sec 0..233"));
+        Serial.println(F("ERR GPIC: slot 0..3, sec 0..233"));
         return;
     }
-    uint8_t slot = 0; // пользовательский слот PIC_00.BMP
+    uint8_t slot = 0; // пользовательский слот PIC_00.BMP для записи
 
     if (op == 'E') {
         if (rt.state == ST_TX_ACTIVE) {
@@ -581,16 +581,39 @@ void gui_cmd_gpic(char* arg) {
     }
 
     else if (op == 'R') {
-        const uint8_t* xip = flash_pic_xip_ptr(slot) + (uint32_t)sec * FS_SECTOR_SIZE;
+        uint8_t* sec_buf = (uint8_t*)g_txt_work_buf;
+        uint32_t sec_off = (uint32_t)sec * FS_SECTOR_SIZE;
+        memset(sec_buf, 0, FS_SECTOR_SIZE);
+
+        if (slot_in == 0) {
+            uint32_t psz = FS_PIC_DEF_BMP_SZ;
+            bool valid = flash_pic_get_info(0, nullptr, nullptr, &psz);
+            if (sec_off < psz) {
+                uint32_t avail = psz - sec_off;
+                if (avail > FS_SECTOR_SIZE) avail = FS_SECTOR_SIZE;
+                if (valid) memcpy(sec_buf, flash_pic_xip_ptr(0) + sec_off, avail);
+                else fm_pic_read_builtin(0, sec_off, sec_buf, avail);
+            }
+        } else {
+            if (sec_off < FS_PIC_DEF_BMP_SZ) {
+                uint32_t avail = FS_PIC_DEF_BMP_SZ - sec_off;
+                if (avail > FS_SECTOR_SIZE) avail = FS_SECTOR_SIZE;
+                fm_pic_read_builtin((uint8_t)(slot_in - 1), sec_off, sec_buf, avail);
+            }
+        }
+
         char b64[132];
         Serial.printf("<<PIC_SEC %d>>\r\n", sec);
+        Serial.flush();
+        delay(2);
         for (uint32_t off = 0; off < FS_SECTOR_SIZE; off += 96u) {
             uint32_t chunk = FS_SECTOR_SIZE - off;
             if (chunk > 96u) chunk = 96u;
-            b64_encode_block(xip + off, chunk, b64);
+            b64_encode_block(sec_buf + off, chunk, b64);
             Serial.println(b64);
             TinyUSBDevice.task();
             wd_report(WD_CH_MAIN_LOOP);
+            delay(1);
         }
         Serial.println(F("<<PIC_SEC_END>>"));
     } else {

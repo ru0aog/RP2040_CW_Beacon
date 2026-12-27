@@ -674,5 +674,10 @@ void fm_refresh_pic_sizes(void) {
   fm_dir_set_size(FM_PIC0, psz);
 }
 
+void fm_pic_read_builtin(uint8_t builtin_idx, uint32_t off, uint8_t* dst, uint32_t len) {
+  fm_pic_synth_default(builtin_idx, off, dst, len);
+}
+
+
 
 

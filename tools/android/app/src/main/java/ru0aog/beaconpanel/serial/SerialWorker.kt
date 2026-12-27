@@ -244,7 +244,8 @@ class SerialWorker(private val context: Context) {
         return withTimeoutOrNull(timeoutMs) {
             while (true) {
                 val ln = rawLineQueue.receive()
-                if (ln.contains(">>") || ln.startsWith("PONG") || ln.startsWith("STMON=")) continue
+                val isEcho = !ln.startsWith("<<") && ln.contains(">>")
+                if (isEcho || ln.startsWith("PONG") || ln.startsWith("STMON=")) continue
                 if (predicate(ln)) return@withTimeoutOrNull ln
             }
             null

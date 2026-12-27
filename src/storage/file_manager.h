@@ -113,4 +113,5 @@ bool fm_save_inflight(void);   // запись хоста принята, деб
 bool fm_pic_busy(void);
 
 void fm_refresh_pic_sizes(void);
+void fm_pic_read_builtin(uint8_t builtin_idx, uint32_t off, uint8_t* dst, uint32_t len);
 

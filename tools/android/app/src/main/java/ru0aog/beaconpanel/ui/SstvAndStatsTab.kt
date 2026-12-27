@@ -43,7 +43,8 @@ fun SstvAndStatsTab(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val slot = 0 // пользовательский слот #0 -> PIC_00.BMP
+    val writeSlot = 0 // пользовательский слот #0 -> PIC_00.BMP
+    var readSlot by remember { mutableIntStateOf(0) }
     var isHd by remember { mutableStateOf(false) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -137,6 +138,20 @@ fun SstvAndStatsTab(
 
                 Text(statusMsg, fontSize = 12.sp, color = Color(0xFF333333))
 
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Просмотр:", fontSize = 12.sp, color = Color.DarkGray)
+                    listOf(0 to "#0 Своя", 1 to "#1", 2 to "#2", 3 to "#3").forEach { (id, lbl) ->
+                        FilterChip(
+                            selected = (readSlot == id),
+                            onClick = { if (!busy) readSlot = id },
+                            label = { Text(lbl, fontSize = 12.sp) }
+                        )
+                    }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
                         onClick = { galleryLauncher.launch("image/*") },
@@ -152,19 +167,19 @@ fun SstvAndStatsTab(
                             scope.launch {
                                 busy = true
                                 xferPct = 0
-                                statusMsg = "Чтение слота #$slot с маяка..."
-                                val res = onDownloadPic(slot) { pct ->
+                                statusMsg = "Чтение слота #$readSlot с маяка..."
+                                val res = onDownloadPic(readSlot) { pct ->
                                     xferPct = pct
-                                    statusMsg = "Чтение слота #$slot: $pct%"
+                                    statusMsg = "Чтение слота #$readSlot: $pct%"
                                 }
                                 res.onSuccess { bytes ->
                                     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                                     if (decoded != null) {
                                         previewBmp = decoded
                                         isHd = (decoded.width >= 640)
-                                        statusMsg = "Прочитано с маяка: ${decoded.width}×${decoded.height}"
+                                        statusMsg = "Прочитано с маяка (#$readSlot): ${decoded.width}×${decoded.height}"
                                     } else {
-                                        statusMsg = "Ошибка декодирования BMP из слота #$slot"
+                                        statusMsg = "Ошибка декодирования BMP из слота #$readSlot"
                                     }
                                 }.onFailure { err ->
                                     statusMsg = "Ошибка чтения: ${err.message}"
@@ -186,13 +201,13 @@ fun SstvAndStatsTab(
                                 busy = true
                                 xferPct = 0
                                 val bmpBytes = encodeBmp24(bmp)
-                                statusMsg = "Запись в слот #$slot (${bmpBytes.size / 1024} КБ)..."
-                                val res = onUploadPic(slot, bmpBytes) { pct ->
+                                statusMsg = "Запись в слот #$writeSlot (${bmpBytes.size / 1024} КБ)..."
+                                val res = onUploadPic(writeSlot, bmpBytes) { pct ->
                                     xferPct = pct
-                                    statusMsg = "Запись слота #$slot во Flash: $pct%"
+                                    statusMsg = "Запись слота #$writeSlot во Flash: $pct%"
                                 }
                                 res.onSuccess { sz ->
-                                    statusMsg = "Готово! Слот #$slot записан (${sz / 1024} КБ)"
+                                    statusMsg = "Готово! Слот #$writeSlot записан (${sz / 1024} КБ)"
                                 }.onFailure { err ->
                                     statusMsg = "Ошибка записи: ${err.message}"
                                 }
