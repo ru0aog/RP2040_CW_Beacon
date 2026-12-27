@@ -2555,13 +2555,14 @@ class SstvPictureEditor(tk.Toplevel):
             total = len(data)
             pad_len = (-total) & 4095
             padded = data + (b"\x00" * pad_len)
-            with open(pic_path, "wb") as f:
+            with open(pic_path, "wb", buffering=0) as f:
                 for off in range(0, len(padded), 4096):
                     f.write(padded[off : off + 4096])
+                    os.fsync(f.fileno())
+                    time.sleep(0.025)
                     pct = min(100, int((off + 4096) * 100 / len(padded)))
                     self.drive_var.set(f"Запись {fname} во Flash маяка: {pct}%...")
                     self.update_idletasks()
-                f.flush()
             time.sleep(0.8)
             self.drive_var.set(f"USB-диск маяка: {drv} — {fname} записан ({total} Б)")
             self.panel._log(f"{fname} ({total} Б) записан во Flash на {drv}", "sys")

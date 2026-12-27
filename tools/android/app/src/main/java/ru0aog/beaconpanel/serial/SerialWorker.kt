@@ -72,12 +72,16 @@ class SerialWorker(private val context: Context) {
         link.value = Link.DISCONNECTED
     }
 
+    private val writeDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
     fun send(cmd: String) {
         if (rawTransferActive) return
         val p = port ?: return
-        scope.launch {
+        scope.launch(writeDispatcher) {
+            if (rawTransferActive) return@launch
             try {
                 p.write((cmd + "\r\n").toByteArray(Charsets.UTF_8), 1000)
+                delay(15)
             } catch (e: Exception) {
                 Log.w(TAG, "write failed: ${e.message}")
             }
@@ -87,11 +91,13 @@ class SerialWorker(private val context: Context) {
     fun sendLines(cmds: List<String>) {
         if (rawTransferActive) return
         val p = port ?: return
-        scope.launch {
+        scope.launch(writeDispatcher) {
+            if (rawTransferActive) return@launch
             try {
                 for (c in cmds) {
+                    if (rawTransferActive) return@launch
                     p.write((c + "\r\n").toByteArray(Charsets.UTF_8), 1000)
-                    delay(4)
+                    delay(15)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "sendLines failed: ${e.message}")
@@ -104,50 +110,61 @@ class SerialWorker(private val context: Context) {
         slot: Int,
         bmpBytes: ByteArray,
         onProgress: (Int) -> Unit
-    ): Result<Int> = withContext(Dispatchers.IO) {
+    ): Result<Int> = withContext(writeDispatcher) {
         val p = port ?: return@withContext Result.failure(IllegalStateException("Маяк не подключён"))
         if (rawTransferActive) return@withContext Result.failure(IllegalStateException("Передача уже идёт"))
 
+        rawTransferActive = true
         val padLen = (-bmpBytes.size) and 4095
         val padded = if (padLen > 0) bmpBytes + ByteArray(padLen) else bmpBytes
         val totalSecs = padded.size / 4096
 
+        delay(80)
         clearRawQueue()
-        rawTransferActive = true
         try {
             p.write("STMON 0\r\n".toByteArray(Charsets.UTF_8), 1000)
-            delay(60)
+            delay(100)
             clearRawQueue()
 
+            var lastErr = ""
             for (sec in 0 until totalSecs) {
                 var secOk = false
                 for (attempt in 1..4) {
                     if (attempt > 1) {
-                        delay(150)
+                        delay(200)
                         clearRawQueue()
                     }
+                    var seenLine = ""
                     p.write("GPIC W $slot $sec\r\n".toByteArray(Charsets.UTF_8), 1000)
-                    val ready = waitRawLine(1500L) { it.contains("READY_SEC") }
-                    if (ready == null) continue
+                    val ready = waitRawLine(3000L) {
+                        seenLine = it
+                        it.contains("READY_SEC") || it.startsWith("ERR")
+                    }
+                    if (ready == null || !ready.contains("READY_SEC")) {
+                        lastErr = if (seenLine.isNotEmpty()) "ответ: '$seenLine'" else "таймаут (порт молчит)"
+                        continue
+                    }
 
                     val secOffset = sec * 4096
                     var off = 0
                     while (off < 4096) {
-                        val chunkLen = minOf(512, 4096 - off)
-                        val slice = padded.copyOfRange(secOffset + off, secOffset + off + chunkLen)
-                        p.write(slice, 1000)
+                        val chunkLen = minOf(64, 4096 - off)
+                        val b64Line = Base64.encodeToString(padded, secOffset + off, chunkLen, Base64.NO_WRAP) + "\r\n"
+                        p.write(b64Line.toByteArray(Charsets.UTF_8), 1000)
                         off += chunkLen
-                        delay(2)
+                        delay(3)
                     }
+                    p.write("<<PIC_W_END>>\r\n".toByteArray(Charsets.UTF_8), 1000)
 
-                    val ack = waitRawLine(2000L) { it.contains("OK_SEC $sec") || it.contains("ERR_SEC") }
+                    val ack = waitRawLine(3500L) { it.contains("OK_SEC $sec") || it.contains("ERR_SEC") }
                     if (ack != null && ack.contains("OK_SEC $sec")) {
                         secOk = true
                         break
                     }
+                    lastErr = ack ?: "нет OK_SEC"
                 }
                 if (!secOk) {
-                    return@withContext Result.failure(IllegalStateException("Сбой на секторе $sec/$totalSecs"))
+                    return@withContext Result.failure(IllegalStateException("Сектор $sec/$totalSecs: $lastErr"))
                 }
                 onProgress(((sec + 1) * 100) / totalSecs)
             }
@@ -164,24 +181,32 @@ class SerialWorker(private val context: Context) {
     suspend fun downloadPicFromBeacon(
         slot: Int,
         onProgress: (Int) -> Unit
-    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+    ): Result<ByteArray> = withContext(writeDispatcher) {
         val p = port ?: return@withContext Result.failure(IllegalStateException("Маяк не подключён"))
         if (rawTransferActive) return@withContext Result.failure(IllegalStateException("Передача уже идёт"))
 
-        clearRawQueue()
         rawTransferActive = true
+        delay(80)
+        clearRawQueue()
         try {
             p.write("STMON 0\r\n".toByteArray(Charsets.UTF_8), 1000)
-            delay(80)
+            delay(100)
             clearRawQueue()
 
             val out = ByteArrayOutputStream()
             var targetFileSize = 245814 // дефолт 320x256 BMP
             var sec = 0
             while (out.size() < targetFileSize && sec < 234) {
+                var seenLine = ""
                 p.write("GPIC R $slot $sec\r\n".toByteArray(Charsets.UTF_8), 1000)
-                val hdr = waitRawLine(2500L) { it.contains("<<PIC_SEC $sec>>") }
-                    ?: return@withContext Result.failure(IllegalStateException("Нет ответа на сектор $sec"))
+                val hdr = waitRawLine(2500L) {
+                    seenLine = it
+                    it.contains("<<PIC_SEC $sec>>") || it.startsWith("ERR")
+                }
+                if (hdr == null || !hdr.contains("<<PIC_SEC $sec>>")) {
+                    val info = if (seenLine.isNotEmpty()) "ответ: '$seenLine'" else "таймаут"
+                    return@withContext Result.failure(IllegalStateException("Сектор $sec: $info"))
+                }
 
                 val secBuf = ByteArrayOutputStream(4096)
                 while (true) {
@@ -219,6 +244,7 @@ class SerialWorker(private val context: Context) {
         return withTimeoutOrNull(timeoutMs) {
             while (true) {
                 val ln = rawLineQueue.receive()
+                if (ln.contains(">>") || ln.startsWith("PONG") || ln.startsWith("STMON=")) continue
                 if (predicate(ln)) return@withTimeoutOrNull ln
             }
             null

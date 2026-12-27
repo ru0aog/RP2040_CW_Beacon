@@ -219,7 +219,7 @@ private fun AirTab(
     var selectedSub by remember { mutableStateOf<Protocol.SubmodeOption?>(null) }
     var rttyShift by remember { mutableStateOf("170") }
     var rttyInv by remember { mutableStateOf(false) }
-    var sstvSlot by remember { mutableIntStateOf(1) }
+    var sstvSlot by remember { mutableIntStateOf(0) }
     var useRsid by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("VVV DE RU0AOG/B NO66AA") }
 
@@ -342,7 +342,7 @@ private fun AirTab(
                 }
                 if (mode == "SSTV") {
                     OutlinedButton(
-                        onClick = { sstvSlot = (sstvSlot % 3) + 1 },
+                        onClick = { sstvSlot = (sstvSlot + 1) % 4 },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
                     ) { Text("Слот #$sstvSlot", maxLines = 1, softWrap = false) }
                 }

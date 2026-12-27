@@ -289,9 +289,13 @@ static bool fm_pic_stage_512(uint8_t slot, uint32_t file_off, const uint8_t* sec
     s_pic_cur_sec  = (int16_t)sec4k;
     s_pic_sub_mask = 0;
   }
+  uint8_t next_mask = (uint8_t)(s_pic_sub_mask | (1u << sub));
+  if (next_mask == 0xFFu && s_pic_pend_flag) {
+    return false; // предыдущий сектор ещё прожигается во Flash — просим USB подождать
+  }
   memcpy(s_pic_buf[s_pic_w_idx] + (uint32_t)sub * FM_SECTOR_SIZE, sec512, FM_SECTOR_SIZE);
-  s_pic_sub_mask |= (uint8_t)(1u << sub);
-  s_pic_last_ms   = millis();
+  s_pic_sub_mask = next_mask;
+  s_pic_last_ms  = millis();
   if (s_pic_sub_mask == 0xFFu) {
     fm_pic_push_active_to_pending();
   }

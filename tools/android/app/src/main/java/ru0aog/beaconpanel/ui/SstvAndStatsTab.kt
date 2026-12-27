@@ -43,7 +43,7 @@ fun SstvAndStatsTab(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var slot by remember { mutableIntStateOf(1) }
+    val slot = 0 // пользовательский слот #0 -> PIC_00.BMP
     var isHd by remember { mutableStateOf(false) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -90,16 +90,6 @@ fun SstvAndStatsTab(
                 Text("Картинка SSTV (прямая загрузка по USB)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (1..3).forEach { s ->
-                        FilterChip(
-                            selected = (slot == s),
-                            onClick = { if (!busy) slot = s },
-                            label = { Text("Слот #$s") }
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
                         selected = !isHd,
                         onClick = {
@@ -118,7 +108,7 @@ fun SstvAndStatsTab(
                                 previewBmp?.let { previewBmp = resizeExact(it, 640, 496) }
                             }
                         },
-                        label = { Text("640×496 HD") }
+                        label = { Text("640×496 Расширенный") }
                     )
                 }
 
@@ -213,7 +203,7 @@ fun SstvAndStatsTab(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
-                        Text("Записать #$slot", maxLines = 1, softWrap = false)
+                        Text("Записать #0", maxLines = 1, softWrap = false)
                     }
                 }
             }
