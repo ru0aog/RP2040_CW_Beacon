@@ -38,6 +38,7 @@ data class PanelState(
     val progMax: Int = 100,
     val txEcho: String = "",
     val txLastSymIdx: Int? = null,
+    val rtcTime: String = "—",
     val bannerMsg: String = "",
     val schedLines: List<String> = emptyList(),
     val statsLines: List<String> = emptyList(),
@@ -412,21 +413,23 @@ private fun AirTab(
                 selected = useRsid,
                 onClick = { if (canUseRsid) useRsid = !useRsid },
                 enabled = canUseRsid,
-                label = { Text("RSID") },
+                label = { Text("RSID", maxLines = 1, softWrap = false) },
                 modifier = Modifier.weight(1f)
             )
             FilterChip(
                 selected = state.revOn,
                 onClick = onToggleRev,
-                label = { Text(if (state.revOn) "REV*" else "REV") },
+                label = { Text(if (state.revOn) "REV*" else "REV", maxLines = 1, softWrap = false) },
                 modifier = Modifier.weight(1f)
             )
-            FilterChip(
-                selected = state.txLoopOn,
-                onClick = { if (state.txLoopOn) onStopTx() else launch(loop = true) },
-                label = { Text(if (state.txLoopOn) "TXLOOP*" else "TXLOOP") },
-                modifier = Modifier.weight(1f)
-            )
+            OutlinedButton(
+                onClick = {
+                    onSend(Protocol.buildSetTimeUtc())
+                    onSend("TIME")
+                },
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) { Text("Время", maxLines = 1, softWrap = false) }
         }
 
         Button(
@@ -438,19 +441,31 @@ private fun AirTab(
 
         HorizontalDivider()
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { onSend(Protocol.buildSetTimeUtc()) },
-                modifier = Modifier.weight(1f)
-            ) { Text("Время UTC", maxLines = 1, softWrap = false) }
-
-            OutlinedButton(
-                onClick = {
-                    onSend("SCAN")
-                    onSend("STATS")
-                },
-                modifier = Modifier.weight(1f)
-            ) { Text("Скан I2C", maxLines = 1, softWrap = false) }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9))
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val isTxBusy = state.lampOn || state.rawState in listOf(6, 7, 8)
+                val datePart = state.rtcTime.substringBefore(" ").takeIf { it.contains("-") } ?: ""
+                val displayClock = if (isTxBusy) {
+                    if (datePart.isNotEmpty()) "$datePart передача" else "передача"
+                } else {
+                    state.rtcTime
+                }
+                Text("Часы маяка:", fontSize = 13.sp, color = Color.DarkGray)
+                Text(
+                    text = displayClock,
+                    fontSize = 14.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isTxBusy) Color(0xFFB91C1C) else Color.Unspecified
+                )
+            }
         }
     }
 }

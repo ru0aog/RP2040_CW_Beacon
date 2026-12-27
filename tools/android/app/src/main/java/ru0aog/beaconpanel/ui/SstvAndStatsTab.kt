@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,6 +31,7 @@ import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+
 
 @Composable
 fun SstvAndStatsTab(
@@ -248,14 +250,16 @@ fun SstvAndStatsTab(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .background(Color(0xFFF3F4F6))
                         .padding(8.dp)
                 ) {
                     Text(
                         text = bodyText,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
-                        lineHeight = 14.sp
+                        lineHeight = 13.5.sp,
+                        softWrap = false
                     )
                 }
             }

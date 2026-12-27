@@ -155,12 +155,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                LaunchedEffect(ui.connected, ui.lampOn, ui.rawState) {
+                    while (ui.connected) {
+                        val isBusyTx = ui.lampOn || ui.rawState in listOf(6, 7, 8)
+                        if (!isBusyTx) {
+                            worker.send("TIME")
+                        }
+                        delay(1000L)
+                    }
+                }
+
                 LaunchedEffect(Unit) {
                     worker.link.collect { l ->
                         if (l == SerialWorker.Link.CONNECTED) {
                             ui = ui.copy(connected = true, statusText = "CONNECTED", bannerMsg = "Маяк подключён")
                             worker.send("GREV")
                             worker.send("GFREQ")
+                            worker.send("TIME")
                             delay(250)
                             worker.send("GTXREAD")
                             delay(250)
@@ -255,6 +266,10 @@ class MainActivity : ComponentActivity() {
         val mFreq = Regex("^GFREQ=(\\d+)$").find(trimmed)
         if (mFreq != null) {
             return ui.copy(beaconFreq = mFreq.groupValues[1])
+        }
+        val mTime = Regex("""(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})""").find(trimmed)
+        if (mTime != null && !trimmed.startsWith("[")) {
+            return ui.copy(rtcTime = "${mTime.groupValues[1]} UTC")
         }
         if (trimmed.startsWith("OK:") || trimmed.startsWith("TX:") || trimmed.startsWith("GTX:") || trimmed.startsWith("GSET:")) {
             return ui.copy(bannerMsg = trimmed)
