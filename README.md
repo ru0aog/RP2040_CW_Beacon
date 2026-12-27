@@ -113,5 +113,5 @@
 
 **Автор проекта:** ru0aog  
 - GitHub: [https://github.com](https://github.com)  
-- Репозиторий: [RP2040_CW_Beacon](https://github.com)
+- Репозиторий: [https://github.com/ru0aog/RP2040_CW_Beacon](https://github.com/ru0aog/RP2040_CW_Beacon)
 
