@@ -116,32 +116,35 @@ class SerialWorker(private val context: Context) {
         rawTransferActive = true
         try {
             p.write("STMON 0\r\n".toByteArray(Charsets.UTF_8), 1000)
-            delay(80)
+            delay(60)
             clearRawQueue()
 
             for (sec in 0 until totalSecs) {
                 var secOk = false
-                for (attempt in 1..3) {
+                for (attempt in 1..4) {
+                    if (attempt > 1) {
+                        delay(150)
+                        clearRawQueue()
+                    }
                     p.write("GPIC W $slot $sec\r\n".toByteArray(Charsets.UTF_8), 1000)
-                    val ready = waitRawLine(2500L) { it.contains("READY_SEC") }
+                    val ready = waitRawLine(1500L) { it.contains("READY_SEC") }
                     if (ready == null) continue
 
                     val secOffset = sec * 4096
                     var off = 0
                     while (off < 4096) {
-                        val chunkLen = minOf(256, 4096 - off)
+                        val chunkLen = minOf(512, 4096 - off)
                         val slice = padded.copyOfRange(secOffset + off, secOffset + off + chunkLen)
                         p.write(slice, 1000)
                         off += chunkLen
-                        delay(4)
+                        delay(2)
                     }
 
-                    val ack = waitRawLine(3500L) { it.contains("OK_SEC $sec") || it.contains("ERR_SEC") }
+                    val ack = waitRawLine(2000L) { it.contains("OK_SEC $sec") || it.contains("ERR_SEC") }
                     if (ack != null && ack.contains("OK_SEC $sec")) {
                         secOk = true
                         break
                     }
-                    delay(100)
                 }
                 if (!secOk) {
                     return@withContext Result.failure(IllegalStateException("Сбой на секторе $sec/$totalSecs"))

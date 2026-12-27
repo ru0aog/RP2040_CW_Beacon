@@ -120,5 +120,8 @@ uint32_t       flash_pic_region_off(void);
 const uint8_t* flash_pic_xip_ptr(uint8_t slot);
 bool           flash_pic_get_info(uint8_t slot, uint16_t* out_w, uint16_t* out_h, uint32_t* out_file_sz);
 bool           flash_pic_is_valid(uint8_t slot);
+bool           flash_pic_erase_sectors(uint8_t slot, uint16_t sec_count);
+bool           flash_pic_program_sector(uint8_t slot, uint16_t sec_idx, const uint8_t* data4k);
 bool           flash_pic_write_sector(uint8_t slot, uint16_t sec_idx, const uint8_t* data4k);
+
 

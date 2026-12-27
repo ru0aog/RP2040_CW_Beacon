@@ -309,6 +309,42 @@ bool flash_pic_is_valid(uint8_t slot) {
   return flash_pic_get_info(slot, nullptr, nullptr, nullptr);
 }
 
+static void __not_in_flash_func(do_flash_erase_only)(uint32_t offs, uint32_t bytes) {
+  flash_range_erase(offs, bytes);
+}
+
+static void __not_in_flash_func(do_flash_program_only)(uint32_t offs, const uint8_t* image) {
+  flash_range_program(offs, image, FS_SECTOR_SIZE);
+}
+
+bool flash_pic_erase_sectors(uint8_t slot, uint16_t sec_count) {
+  if (slot >= s_pic_slots || sec_count == 0 || sec_count > FS_PIC_SECTORS) return false;
+  uint32_t offs = flash_pic_region_off() + (uint32_t)slot * FS_PIC_SLOT_LEN;
+  if (offs < 0x0A4000UL) return false;
+  if (!core_sync_park_core1(100)) return false;
+  uint32_t irq = save_and_disable_interrupts();
+  do_flash_erase_only(offs, (uint32_t)sec_count * FS_SECTOR_SIZE);
+  flash_flush_cache();
+  restore_interrupts(irq);
+  core_sync_unpark_core1();
+  wd_report(WD_CH_MAIN_LOOP);
+  return true;
+}
+
+bool flash_pic_program_sector(uint8_t slot, uint16_t sec_idx, const uint8_t* data4k) {
+  if (slot >= s_pic_slots || sec_idx >= FS_PIC_SECTORS || !data4k) return false;
+  uint32_t offs = flash_pic_region_off() + (uint32_t)slot * FS_PIC_SLOT_LEN + (uint32_t)sec_idx * FS_SECTOR_SIZE;
+  if (offs < 0x0A4000UL) return false;
+  if (!core_sync_park_core1(100)) return false;
+  uint32_t irq = save_and_disable_interrupts();
+  do_flash_program_only(offs, data4k);
+  flash_flush_cache();
+  restore_interrupts(irq);
+  core_sync_unpark_core1();
+  wd_report(WD_CH_MAIN_LOOP);
+  return true;
+}
+
 bool flash_pic_write_sector(uint8_t slot, uint16_t sec_idx, const uint8_t* data4k) {
   if (slot >= s_pic_slots || sec_idx >= FS_PIC_SECTORS || !data4k) return false;
   uint32_t offs = flash_pic_region_off() + (uint32_t)slot * FS_PIC_SLOT_LEN + (uint32_t)sec_idx * FS_SECTOR_SIZE;
@@ -321,4 +357,5 @@ bool flash_pic_write_sector(uint8_t slot, uint16_t sec_idx, const uint8_t* data4
   wd_report(WD_CH_MAIN_LOOP);
   return true;
 }
+
 

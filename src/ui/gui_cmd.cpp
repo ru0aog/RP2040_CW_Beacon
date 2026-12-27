@@ -477,37 +477,61 @@ void gui_cmd_gpic(char* arg) {
     }
     uint8_t slot = (uint8_t)(slot1 - 1);
 
+    if (op == 'E') {
+        if (rt.state == ST_TX_ACTIVE) {
+            rt.last_tx_stop_reason = TX_STOP_CONFIG;
+            beacon_set_state(ST_TX_STOP);
+        }
+        if (sec < 1 || sec > (int)FS_PIC_SECTORS) {
+            Serial.println(F("ERR_ERASE: count"));
+            return;
+        }
+        if (flash_pic_erase_sectors(slot, (uint16_t)sec)) {
+            Serial.printf("OK_ERASE %d\r\n", sec);
+        } else {
+            Serial.println(F("ERR_ERASE: flash"));
+        }
+        return;
+    }
+
     if (op == 'W') {
         if (rt.state == ST_TX_ACTIVE) {
             rt.last_tx_stop_reason = TX_STOP_CONFIG;
             beacon_set_state(ST_TX_STOP);
         }
-        uint8_t* buf = (uint8_t*)g_txt_work_buf;
+        static uint8_t s_ping_buf[FS_SECTOR_SIZE];
+        uint8_t* buf = (sec & 1) ? s_ping_buf : (uint8_t*)g_txt_work_buf;
         Serial.println(F("READY_SEC"));
-        Serial.flush();
 
         uint32_t got = 0;
         uint32_t t0 = millis();
         while (got < FS_SECTOR_SIZE) {
             TinyUSBDevice.task();
             wd_report(WD_CH_MAIN_LOOP);
-            while (got < FS_SECTOR_SIZE && Serial.available() > 0) {
-                int c = Serial.read();
-                if (c < 0) break;
-                buf[got++] = (uint8_t)c;
-                t0 = millis();
+            uint32_t avail = tud_cdc_available();
+            if (avail > 0) {
+                uint32_t want = FS_SECTOR_SIZE - got;
+                if (want > avail) want = avail;
+                uint32_t n = tud_cdc_read(buf + got, want);
+                if (n > 0) {
+                    got += n;
+                    t0 = millis();
+                }
             }
-            if ((uint32_t)(millis() - t0) > 2500u) {
+            if ((uint32_t)(millis() - t0) > 1500u) {
                 Serial.printf("ERR_SEC %d timeout (%lu/4096)\r\n", sec, (unsigned long)got);
                 return;
             }
         }
+
         if (flash_pic_write_sector(slot, (uint16_t)sec, buf)) {
             Serial.printf("OK_SEC %d\r\n", sec);
         } else {
             Serial.printf("ERR_SEC %d flash\r\n", sec);
         }
-    } else if (op == 'R') {
+
+    }
+    else if (op == 'R') {
         const uint8_t* xip = flash_pic_xip_ptr(slot) + (uint32_t)sec * FS_SECTOR_SIZE;
         char b64[132];
         Serial.printf("<<PIC_SEC %d>>\r\n", sec);
