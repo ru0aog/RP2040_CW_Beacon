@@ -31,9 +31,11 @@ adb install app\build\outputs\apk\debug\app-debug.apk
 
 
 Сборка APK
+cd C:\VSCodePortable\my_projects\RP2040_CW_Beacon\tools\android
 $env:JAVA_HOME = "C:\VSCodePortable\jdk-17"
 $env:ANDROID_HOME = "C:\VSCodePortable\android-sdk"
 .\gradlew.bat assembleDebug
+
 
 Обновить файл tools\Beacon.apk
 Copy-Item -Force app\build\outputs\apk\debug\app-debug.apk ..\Beacon.apk

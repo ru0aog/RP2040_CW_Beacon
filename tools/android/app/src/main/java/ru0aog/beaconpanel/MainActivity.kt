@@ -253,6 +253,12 @@ class MainActivity : ComponentActivity() {
         if (trimmed.startsWith("OK:") || trimmed.startsWith("TX:") || trimmed.startsWith("GTX:") || trimmed.startsWith("GSET:")) {
             return ui.copy(bannerMsg = trimmed)
         }
+        if (trimmed.startsWith("[SCAN]") || trimmed.startsWith("[INIT]")) {
+            return ui.copy(
+                bannerMsg = trimmed,
+                statsLines = (ui.statsLines + trimmed).takeLast(40)
+            )
+        }
 
         val st = Protocol.parseSt(line) ?: return ui
 

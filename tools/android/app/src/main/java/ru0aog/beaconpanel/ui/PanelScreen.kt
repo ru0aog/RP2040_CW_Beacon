@@ -70,12 +70,15 @@ fun PanelScreen(
                 ) {
                     val lampColor = when {
                         !state.connected -> Color(0xFF888888)
-                        state.lampOn -> Color(0xFFC00000)
+                        state.lampOn || state.rawState == 7 -> Color(0xFFC00000)
+                        state.rawState == 6 || state.rawState == 8 -> Color(0xFFD97706)
                         else -> Color(0xFF00AA00)
                     }
                     val lampText = when {
                         !state.connected -> "NO LINK"
-                        state.lampOn -> "ON AIR"
+                        state.lampOn || state.rawState == 7 -> "ON AIR"
+                        state.rawState == 6 -> "PREPARE"
+                        state.rawState == 8 -> "STOPPING"
                         else -> "READY"
                     }
                     Box(Modifier.background(lampColor).padding(horizontal = 10.dp, vertical = 4.dp)) {
@@ -426,7 +429,10 @@ private fun AirTab(
             ) { Text("Время UTC", maxLines = 1, softWrap = false) }
 
             OutlinedButton(
-                onClick = { onSend("SCAN") },
+                onClick = {
+                    onSend("SCAN")
+                    onSend("STATS")
+                },
                 modifier = Modifier.weight(1f)
             ) { Text("Скан I2C", maxLines = 1, softWrap = false) }
         }
