@@ -1,6 +1,7 @@
-<?xml version="1.0" encoding="utf-8"?>  
-<!-- RP2040 USB CDC (TinyUSB): VID 0x2E8A. Фильтр по классу CDC на случай  
-     кастомного VID/PID в прошивке — при необходимости добавь vendor-id/product-id -->  
-<resources>  
-    <usb-device vendor-id="11914" />  <!-- 0x2E8A Raspberry Pi -->  
-</resources>  
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- RP2040 USB CDC (VID 0x2E8A) -->
+    <usb-device vendor-id="11914" />
+    <!-- Любое устройство с интерфейсом USB CDC ACM (класс 2) -->
+    <usb-device class="2" />
+</resources>

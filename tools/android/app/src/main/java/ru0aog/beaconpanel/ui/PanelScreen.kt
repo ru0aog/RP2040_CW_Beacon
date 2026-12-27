@@ -1,203 +1,435 @@
-package ru0aog.beaconpanel.ui  
-  
-import androidx.compose.foundation.background  
-import androidx.compose.foundation.layout.*  
-import androidx.compose.foundation.lazy.LazyColumn  
-import androidx.compose.foundation.lazy.items  
-import androidx.compose.foundation.lazy.rememberLazyListState  
-import androidx.compose.material3.*  
-import androidx.compose.runtime.*  
-import androidx.compose.ui.Alignment  
-import androidx.compose.ui.Modifier  
-import androidx.compose.ui.graphics.Color  
-import androidx.compose.ui.text.font.FontFamily  
-import androidx.compose.ui.unit.dp  
-import androidx.compose.ui.unit.sp  
-import ru0aog.beaconpanel.proto.Protocol  
-  
-private val MODES = listOf("CW", "RTTY", "RSID", "JTTY", "HELL", "WHELL")  
-private val CW_WPM_PRESETS = listOf("12", "15", "18", "20", "25", "30", "35", "40")  
-private val RSID_PRESETS = listOf("26", "39", "40", "41", "104")  
-private val RSID_NAMES = mapOf("26" to "CW", "39" to "RTTY45", "40" to "RTTY50", "41" to "RTTY75", "104" to "FELD_HELL")  
-  
+package ru0aog.beaconpanel.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ru0aog.beaconpanel.proto.Protocol
+
 data class PanelState(
     val connected: Boolean = false,
     val lampOn: Boolean = false,
+    val rawState: Int? = null,
+    val revOn: Boolean = false,
+    val txLoopOn: Boolean = false,
+    val beaconFreq: String? = null,
+    val pendingCmd: String? = null,
+    val rsidSeenTx: Boolean = false,
+    val loopCmd: String? = null,
     val statusText: String = "—",
     val stInfo: String = "—",
     val progValue: Int = 0,
     val progMax: Int = 100,
     val txEcho: String = "",
     val txLastSymIdx: Int? = null,
-    val log: List<String> = emptyList()
+    val bannerMsg: String = "",
+    val schedLines: List<String> = emptyList(),
+    val statsLines: List<String> = emptyList(),
+    val txData: Protocol.TxFileData = Protocol.TxFileData(),
+    val setData: Protocol.SetFileData = Protocol.SetFileData()
 )
-  
-@OptIn(ExperimentalMaterial3Api::class)  
-@Composable  
-fun PanelScreen(  
-    state: PanelState,  
-    onSend: (String) -> Unit  
-) {  
-    var freq by remember { mutableStateOf("14065000") }    
-    var mode by remember { mutableStateOf("CW") }    
-    var param by remember { mutableStateOf("20") }    
-    var text by remember { mutableStateOf("RU0AOG") }    
-    var modeExpanded by remember { mutableStateOf(false) }  
-    var paramExpanded by remember { mutableStateOf(false) }  
-  
-    val paramPresets = when (mode) {    
-        "CW" -> CW_WPM_PRESETS    
-        "RSID" -> RSID_PRESETS    
-        "RTTY" -> Protocol.RTTY_BAUD_PRESETS    
-        else -> emptyList()    
-    }    
-    val paramLabel = when (mode) {  
-        "CW" -> "WPM"; "RTTY" -> "Бод"; "RSID" -> "код"; else -> "Парам"  
-    }  
-    val paramEnabled = mode in listOf("CW", "RTTY", "RSID")  
-  
-    Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {  
-  
-        // --- строка статуса: лампа + текст ---  
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {  
-            val lampColor = when {    
-                !state.connected -> Color(0xFF888888)    
-                state.lampOn -> Color(0xFFC00000)    
-                else -> Color(0xFF00AA00)    
-            }    
-            val lampText = when {    
-                !state.connected -> "NO LINK"    
-                state.lampOn -> "ON AIR"    
-                else -> "READY"    
-            }    
-            Box(    
-                Modifier    
-                    .background(lampColor)    
-                    .padding(horizontal = 16.dp, vertical = 6.dp)    
-            ) {    
-                Text(lampText, color = Color.White, fontSize = 14.sp)    
-            }    
-            Column {  
-                Text(state.statusText, fontSize = 14.sp)  
-                Text(state.stInfo, fontSize = 12.sp, color = Color.Gray)  
-            }  
-            Spacer(Modifier.weight(1f))  
-            Text(if (state.connected) "USB" else "—", color = if (state.connected) Color(0xFF00AA00) else Color.Gray)  
-        }  
-  
-        // --- прогресс-бар ---  
-        LinearProgressIndicator(  
-            progress = { if (state.progMax > 0) state.progValue.toFloat() / state.progMax else 0f },  
-            modifier = Modifier.fillMaxWidth().height(6.dp)  
-        )  
-  
-        // --- эхо передаваемого текста ---  
-        if (state.txEcho.isNotEmpty()) {  
-            Text("Передаётся: ${state.txEcho}", fontSize = 13.sp, fontFamily = FontFamily.Monospace)  
-        }  
-  
-        // --- поля GTX ---  
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {    
-            OutlinedTextField(    
-                value = freq, onValueChange = { freq = it.filter(Char::isDigit) },    
-                label = { Text("Частота, Гц") }, singleLine = true,    
-                modifier = Modifier.weight(2f)    
-            )    
-            // мода    
-            ExposedDropdownMenuBox(expanded = modeExpanded, onExpandedChange = { modeExpanded = it }) {    
-                OutlinedTextField(    
-                    value = mode, onValueChange = {}, readOnly = true,    
-                    label = { Text("Мода") }, singleLine = true,    
-                    modifier = Modifier.menuAnchor().width(90.dp)    
-                )    
-                ExposedDropdownMenu(expanded = modeExpanded, onDismissRequest = { modeExpanded = false }) {    
-                    MODES.forEach { m ->    
-                        DropdownMenuItem(text = { Text(m) }, onClick = {    
-                            mode = m    
-                            param = when (m) { "CW" -> "20"; "RSID" -> "26"; "RTTY" -> "45.45"; else -> "" }      
-                            modeExpanded = false    
-                        })    
-                    }    
-                }    
-            }    
-            // параметр    
-            ExposedDropdownMenuBox(expanded = paramExpanded, onExpandedChange = { paramExpanded = it && paramPresets.isNotEmpty() }) {    
-                OutlinedTextField(    
-                    value = param,    
-                    onValueChange = { param = it.filter { c -> c.isDigit() || c == '.' } },      
-                    label = { Text(paramLabel + (RSID_NAMES[param]?.let { " = $it" } ?: "")) },    
-                    singleLine = true, enabled = paramEnabled,    
-                    modifier = Modifier.menuAnchor().width(100.dp)    
-                )    
-                ExposedDropdownMenu(expanded = paramExpanded, onDismissRequest = { paramExpanded = false }) {    
-                    paramPresets.forEach { p ->    
-                        DropdownMenuItem(text = { Text(p) }, onClick = { param = p; paramExpanded = false })    
-                    }    
-                }    
-            }    
-        }    
-  
-        OutlinedTextField(  
-            value = text, onValueChange = { text = it },  
-            label = { Text("Текст") }, singleLine = true,  
-            modifier = Modifier.fillMaxWidth()  
-        )  
-  
-        // --- кнопки ---      
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {      
-            Button(onClick = {        
-                val f = freq.toLongOrNull() ?: return@Button        
-                val p = if (paramEnabled) param.ifBlank { null } else null          
-                if (text.isNotBlank()) onSend(Protocol.buildGtx(mode, f, p, text.trim()))        
-            }) { Text("Передача") }        
-            OutlinedButton(onClick = { onSend(Protocol.CMD_TXSTOP) }) { Text("Стоп") }      
-        }      
-      
-        // --- служебные команды (порт row3 из beacon_panel.py) ---    
-        Row(    
-            horizontalArrangement = Arrangement.spacedBy(4.dp),    
-            modifier = Modifier.fillMaxWidth()    
-        ) {    
-            listOf("SCHED", "STATS", "HELP").forEach { c ->    
-                OutlinedButton(    
-                    onClick = { onSend(c) },    
-                    contentPadding = PaddingValues(horizontal = 8.dp)    
-                ) { Text(c, fontSize = 11.sp) }    
-            }    
-            OutlinedButton(    
-                onClick = { onSend("SETTIME ${System.currentTimeMillis() / 1000}") },    
-                contentPadding = PaddingValues(horizontal = 8.dp)    
-            ) { Text("SETTIME", fontSize = 11.sp) }    
-            OutlinedButton(    
-                onClick = { onSend(Protocol.CMD_STMON_ON) },    
-                contentPadding = PaddingValues(horizontal = 8.dp)    
-            ) { Text("STMON", fontSize = 11.sp) }    
-        }    
-      
-        // --- командная строка ---      
-        var cmd by remember { mutableStateOf("") }    
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),    
-            verticalAlignment = Alignment.CenterVertically) {    
-            OutlinedTextField(    
-                value = cmd, onValueChange = { cmd = it },    
-                label = { Text("Команда") }, singleLine = true,    
-                modifier = Modifier.weight(1f)    
-            )    
-            OutlinedButton(onClick = {    
-                if (cmd.isNotBlank()) { onSend(cmd.trim()); cmd = "" }    
-            }) { Text(">") }    
-        }    
-    
-        // --- лог ---    
-        val listState = rememberLazyListState()  
-        LaunchedEffect(state.log.size) { if (state.log.isNotEmpty()) listState.animateScrollToItem(state.log.size - 1) }  
-        LazyColumn(  
-            state = listState,  
-            modifier = Modifier.fillMaxWidth().weight(1f).background(Color(0xFFF5F5F5)).padding(4.dp)  
-        ) {  
-            items(state.log) { line ->  
-                Text(line, fontSize = 11.sp, fontFamily = FontFamily.Monospace)  
-            }  
-        }  
-    }  
-}  
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PanelScreen(
+    state: PanelState,
+    onSend: (String) -> Unit,
+    onStartTx: (rsidCmd: String?, mainCmd: String, isLoop: Boolean) -> Unit,
+    onStopTx: () -> Unit,
+    onToggleRev: () -> Unit,
+    onSetKeyFreq: (String) -> Unit,
+    onTxDataChange: (Protocol.TxFileData) -> Unit,
+    onWriteTx: (Protocol.TxFileData) -> Unit,
+    onSetDataChange: (Protocol.SetFileData) -> Unit,
+    onWriteSet: (Protocol.SetFileData) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("Эфир", "Расписание", "Настройки", "SSTV / Статус")
+
+    Scaffold(
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFF8FAFC))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val lampColor = when {
+                        !state.connected -> Color(0xFF888888)
+                        state.lampOn -> Color(0xFFC00000)
+                        else -> Color(0xFF00AA00)
+                    }
+                    val lampText = when {
+                        !state.connected -> "NO LINK"
+                        state.lampOn -> "ON AIR"
+                        else -> "READY"
+                    }
+                    Box(Modifier.background(lampColor).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                        Text(lampText, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(state.statusText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(state.stInfo, fontSize = 11.sp, color = Color.Gray, maxLines = 1)
+                    }
+                    Button(
+                        onClick = onStopTx,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("СТОП", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+
+                LinearProgressIndicator(
+                    progress = { if (state.progMax > 0) state.progValue.toFloat() / state.progMax else 0f },
+                    modifier = Modifier.fillMaxWidth().height(4.dp)
+                )
+
+                if (state.txEcho.isNotEmpty()) {
+                    Text(
+                        text = "Передаётся: ${state.txEcho}",
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                } else if (state.bannerMsg.isNotEmpty()) {
+                    Text(
+                        text = state.bannerMsg,
+                        fontSize = 11.sp,
+                        color = Color(0xFF1E40AF),
+                        maxLines = 1
+                    )
+                }
+            }
+        },
+        bottomBar = {
+            NavigationBar {
+                tabs.forEachIndexed { index, title ->
+                    NavigationBarItem(
+                        selected = selectedTab == index,
+                        onClick = {
+                            selectedTab = index
+                            when (index) {
+                                1 -> {
+                                    onSend("SCHED")
+                                    onSend("GTXREAD")
+                                }
+                                2 -> onSend("GSETREAD")
+                                3 -> onSend("STATS")
+                            }
+                        },
+                        icon = {
+                            Text(
+                                text = when (index) {
+                                    0 -> "📡"
+                                    1 -> "📅"
+                                    2 -> "⚙️"
+                                    else -> "🖼️"
+                                },
+                                fontSize = 16.sp
+                            )
+                        },
+                        label = { Text(title, fontSize = 11.sp) }
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            when (selectedTab) {
+                0 -> AirTab(
+                    state = state,
+                    onSend = onSend,
+                    onStartTx = onStartTx,
+                    onStopTx = onStopTx,
+                    onToggleRev = onToggleRev,
+                    onSetKeyFreq = onSetKeyFreq
+                )
+                1 -> ScheduleTab(
+                    schedLines = state.schedLines,
+                    txData = state.txData,
+                    onTxDataChange = onTxDataChange,
+                    onRefreshSched = { onSend("SCHED") },
+                    onReadTx = { onSend("GTXREAD") },
+                    onWriteTx = onWriteTx
+                )
+                2 -> SettingsTab(
+                    setData = state.setData,
+                    onSetDataChange = onSetDataChange,
+                    onReadSet = { onSend("GSETREAD") },
+                    onWriteSet = onWriteSet
+                )
+                3 -> SstvAndStatsTab(
+                    statsLines = state.statsLines,
+                    onRefreshStats = { onSend("STATS") }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AirTab(
+    state: PanelState,
+    onSend: (String) -> Unit,
+    onStartTx: (rsidCmd: String?, mainCmd: String, isLoop: Boolean) -> Unit,
+    onStopTx: () -> Unit,
+    onToggleRev: () -> Unit,
+    onSetKeyFreq: (String) -> Unit
+) {
+    var freq by remember { mutableStateOf("14065000") }
+    var mode by remember { mutableStateOf("CW") }
+    var param by remember { mutableStateOf("20") }
+    var selectedSub by remember { mutableStateOf<Protocol.SubmodeOption?>(null) }
+    var rttyShift by remember { mutableStateOf("170") }
+    var rttyInv by remember { mutableStateOf(false) }
+    var sstvSlot by remember { mutableIntStateOf(1) }
+    var useRsid by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("VVV DE RU0AOG/B NO66AA") }
+
+    var modeExpanded by remember { mutableStateOf(false) }
+    var paramExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.beaconFreq) {
+        if (!state.beaconFreq.isNullOrBlank()) {
+            freq = state.beaconFreq
+        }
+    }
+
+    val subList = Protocol.SUBMODE_MAP[mode] ?: if (mode == "WHELL") Protocol.WHELL_PRESETS else emptyList()
+    val rsidCode = Protocol.rsidCodeFor(mode, param, selectedSub)
+    val canUseRsid = mode != "RSID" && rsidCode > 0
+
+    LaunchedEffect(canUseRsid) {
+        if (!canUseRsid) useRsid = false
+    }
+
+    fun launch(loop: Boolean) {
+        val f = freq.toLongOrNull() ?: return
+        if (f !in 8000L..256000000L) return
+        if (freq != state.beaconFreq) {
+            onSend("GFREQ $f")
+        }
+        val mainCmd = Protocol.buildTxCommand(
+            mode = mode,
+            freqHz = f,
+            paramStr = param,
+            submode = selectedSub,
+            rttyShiftHz = rttyShift.toIntOrNull() ?: 170,
+            rttyInvert = rttyInv,
+            sstvSlot = sstvSlot,
+            text = text
+        )
+        val rsidCmd = if (useRsid && rsidCode > 0) "GTX RSID $f $rsidCode" else null
+        onStartTx(rsidCmd, mainCmd, loop)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = freq,
+                onValueChange = { freq = it.filter(Char::isDigit) },
+                label = { Text("Частота, Гц") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = { onSetKeyFreq(freq) },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
+            ) {
+                Text("→ Ключ")
+            }
+        }
+
+        ExposedDropdownMenuBox(expanded = modeExpanded, onExpandedChange = { modeExpanded = it }) {
+            OutlinedTextField(
+                value = mode,
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("Вид связи (Мода)") },
+                singleLine = true,
+                modifier = Modifier.menuAnchor().fillMaxWidth()
+            )
+            ExposedDropdownMenu(expanded = modeExpanded, onDismissRequest = { modeExpanded = false }) {
+                Protocol.MODES.forEach { m ->
+                    DropdownMenuItem(text = { Text(m) }, onClick = {
+                        mode = m
+                        val subs = Protocol.SUBMODE_MAP[m] ?: if (m == "WHELL") Protocol.WHELL_PRESETS else emptyList()
+                        if (subs.isNotEmpty()) {
+                            selectedSub = subs.first()
+                            param = subs.first().label
+                        } else {
+                            selectedSub = null
+                            param = when (m) {
+                                "CW" -> "20"
+                                "RTTY" -> "45.45"
+                                "RSID" -> "143"
+                                else -> ""
+                            }
+                        }
+                        modeExpanded = false
+                    })
+                }
+            }
+        }
+
+        if (subList.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ExposedDropdownMenuBox(
+                    expanded = paramExpanded,
+                    onExpandedChange = { paramExpanded = it },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    OutlinedTextField(
+                        value = selectedSub?.label ?: subList.first().label,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Подрежим") },
+                        singleLine = true,
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(expanded = paramExpanded, onDismissRequest = { paramExpanded = false }) {
+                        subList.forEach { opt ->
+                            DropdownMenuItem(text = { Text(opt.label) }, onClick = {
+                                selectedSub = opt
+                                param = opt.label
+                                paramExpanded = false
+                            })
+                        }
+                    }
+                }
+                if (mode == "SSTV") {
+                    OutlinedButton(
+                        onClick = { sstvSlot = (sstvSlot % 3) + 1 },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
+                    ) { Text("Слот #$sstvSlot") }
+                }
+            }
+        } else if (mode == "RTTY") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ExposedDropdownMenuBox(
+                    expanded = paramExpanded,
+                    onExpandedChange = { paramExpanded = it },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    OutlinedTextField(
+                        value = param,
+                        onValueChange = { param = it.filter { c -> c.isDigit() || c == '.' } },
+                        label = { Text("Бод") },
+                        singleLine = true,
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(expanded = paramExpanded, onDismissRequest = { paramExpanded = false }) {
+                        Protocol.RTTY_BAUD_PRESETS.forEach { b ->
+                            DropdownMenuItem(text = { Text(b) }, onClick = { param = b; paramExpanded = false })
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = rttyShift,
+                    onValueChange = { rttyShift = it.filter(Char::isDigit) },
+                    label = { Text("Разнос") },
+                    singleLine = true,
+                    modifier = Modifier.width(90.dp)
+                )
+                FilterChip(
+                    selected = rttyInv,
+                    onClick = { rttyInv = !rttyInv },
+                    label = { Text("INV") }
+                )
+            }
+        } else if (mode in listOf("CW", "RSID")) {
+            val presets = if (mode == "CW") Protocol.CW_WPM_PRESETS else Protocol.RSID_NAMES.keys.map { it.toString() }
+            ExposedDropdownMenuBox(expanded = paramExpanded, onExpandedChange = { paramExpanded = it }) {
+                val rsidHint = if (mode == "RSID") (Protocol.RSID_NAMES[param.toIntOrNull()]?.let { " ($it)" } ?: "") else ""
+                OutlinedTextField(
+                    value = param,
+                    onValueChange = { param = it.filter(Char::isDigit) },
+                    label = { Text(if (mode == "CW") "Скорость (WPM)" else "Код RSID$rsidHint") },
+                    singleLine = true,
+                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                )
+                ExposedDropdownMenu(expanded = paramExpanded, onDismissRequest = { paramExpanded = false }) {
+                    presets.forEach { p ->
+                        val lbl = if (mode == "RSID") "$p (${Protocol.RSID_NAMES[p.toInt()] ?: ""})" else "$p WPM"
+                        DropdownMenuItem(text = { Text(lbl) }, onClick = { param = p; paramExpanded = false })
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text("Текст посылки (поддержка кириллицы)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            FilterChip(
+                selected = useRsid,
+                onClick = { if (canUseRsid) useRsid = !useRsid },
+                enabled = canUseRsid,
+                label = { Text("RSID") },
+                modifier = Modifier.weight(1f)
+            )
+            FilterChip(
+                selected = state.revOn,
+                onClick = onToggleRev,
+                label = { Text(if (state.revOn) "REV*" else "REV") },
+                modifier = Modifier.weight(1f)
+            )
+            FilterChip(
+                selected = state.txLoopOn,
+                onClick = { if (state.txLoopOn) onStopTx() else launch(loop = true) },
+                label = { Text(if (state.txLoopOn) "TXLOOP*" else "TXLOOP") },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Button(
+            onClick = { launch(loop = false) },
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) {
+            Text("ПЕРЕДАТЬ", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+
+        HorizontalDivider()
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = { onSend(Protocol.buildSetTimeUtc()) },
+                modifier = Modifier.weight(1f)
+            ) { Text("Синхр. время UTC") }
+
+            OutlinedButton(
+                onClick = { onSend("SCAN") },
+                modifier = Modifier.weight(1f)
+            ) { Text("Скан I2C") }
+        }
+    }
+}
+

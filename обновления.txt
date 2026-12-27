@@ -31,14 +31,22 @@ adb install app\build\outputs\apk\debug\app-debug.apk
 
 
 Сборка APK
-.\gradlew.bat assembleDebug  
-adb install -r app\build\outputs\apk\debug\app-debug.apk  
+$env:JAVA_HOME = "C:\VSCodePortable\jdk-17"
+$env:ANDROID_HOME = "C:\VSCodePortable\android-sdk"
+.\gradlew.bat assembleDebug
 
+Обновить файл tools\Beacon.apk
+Copy-Item -Force app\build\outputs\apk\debug\app-debug.apk ..\Beacon.apk
+
+Установить на смартфон по USB
+C:\VSCodePortable\android-sdk\platform-tools\adb.exe install -r app\build\outputs\apk\debug\app-debug.apk
 
 Удаление
-.\adb.exe shell pm list packages | findstr /i beacon
-.\adb.exe uninstall ru0aog.beaconpanel
-.\adb.exe shell pm list packages | findstr /i beacon
+C:\VSCodePortable\android-sdk\platform-tools\adb.exe uninstall ru0aog.beaconpanel
+
+Установка
+C:\VSCodePortable\android-sdk\platform-tools\adb.exe install app\build\outputs\apk\debug\app-debug.apk
+
 
 
 сетка чистых узлов

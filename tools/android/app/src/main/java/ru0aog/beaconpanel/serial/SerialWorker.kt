@@ -1,185 +1,217 @@
-package ru0aog.beaconpanel.serial  
-  
-import android.content.Context  
-import android.hardware.usb.UsbDevice  
-import android.hardware.usb.UsbManager  
-import android.util.Log  
-import com.hoho.android.usbserial.driver.UsbSerialPort  
-import com.hoho.android.usbserial.driver.UsbSerialProber  
-import com.hoho.android.usbserial.util.SerialInputOutputManager  
-import kotlinx.coroutines.*  
-import kotlinx.coroutines.flow.MutableSharedFlow  
-import kotlinx.coroutines.flow.MutableStateFlow  
-import ru0aog.beaconpanel.proto.Protocol  
-import java.util.concurrent.Executors
+package ru0aog.beaconpanel.serial
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import android.os.Build
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.hoho.android.usbserial.driver.CdcAcmSerialDriver
+import com.hoho.android.usbserial.driver.ProbeTable
+import com.hoho.android.usbserial.driver.UsbSerialDriver
+import com.hoho.android.usbserial.driver.UsbSerialPort
+import com.hoho.android.usbserial.driver.UsbSerialProber
+import com.hoho.android.usbserial.util.SerialInputOutputManager
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import ru0aog.beaconpanel.proto.Protocol
 import java.io.ByteArrayOutputStream
-  
-// Порт SerialWorker из beacon_panel.py:  
-// connect -> STMON 1 -> read loop -> heartbeat PING 1с -> reconnect 2с.  
-// События наружу — через StateFlow/SharedFlow (аналог queue в Python).  
-  
-class SerialWorker(private val context: Context) {  
-  
-    enum class Link { DISCONNECTED, CONNECTING, CONNECTED }  
-  
-    // Состояние соединения для UI  
-    val link = MutableStateFlow(Link.DISCONNECTED)  
-    // Имя подключённого устройства (для статус-строки)  
-    val portName = MutableStateFlow("")  
-    // Входящие строки (уже разбитые по \n, без \r)  
-    val lines = MutableSharedFlow<String>(extraBufferCapacity = 256)  
-    // PONG — для вспышки лампы  
-    val pongs = MutableSharedFlow<Unit>(extraBufferCapacity = 8)  
-  
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)  
-    private var port: UsbSerialPort? = null  
-    private var ioManager: SerialInputOutputManager? = null  
-    private var readJob: Job? = null  
-    private var heartbeatJob: Job? = null  
-    private var reconnectJob: Job? = null  
-    @Volatile private var running = false  
-    @Volatile private var wantStop = false  
-  
-    private val usbManager get() =  
-        context.getSystemService(Context.USB_SERVICE) as UsbManager  
-  
-    // ---- публичное API ----  
-  
-    fun start() {  
-        if (running) return  
-        running = true  
-        wantStop = false  
-        reconnectJob = scope.launch { connectLoop() }  
-    }  
-  
-    fun stop() {  
-        wantStop = true  
-        running = false  
-        reconnectJob?.cancel()  
-        heartbeatJob?.cancel()  
-        readJob?.cancel()  
-        closePort()  
-        link.value = Link.DISCONNECTED  
-    }  
-  
-    /** Отправить команду (добавляет \n). Потокобезопасно. */  
-    fun send(cmd: String) {      
-        val p = port ?: return      
-        if (cmd != Protocol.CMD_PING) lines.tryEmit("> $cmd")      
-        scope.launch {    
-            try {    
-                p.write((cmd + "\n").toByteArray(Charsets.US_ASCII), 1000)    
-            } catch (e: Exception) {    
-                Log.w(TAG, "write failed: ${e.message}")    
-            }    
-        }    
-    }    
-  
-    // ---- внутреннее ----  
-  
-    private suspend fun connectLoop() {  
-        while (running && !wantStop) {  
-            if (link.value == Link.CONNECTED) { delay(200); continue }  
-            link.value = Link.CONNECTING  
-            val dev = findDevice()  
-            if (dev == null) { delay(Protocol.RECONNECT_MS); continue }  
-            if (!ensurePermission(dev)) { delay(Protocol.RECONNECT_MS); continue }  
-            if (openPort(dev)) {  
-                link.value = Link.CONNECTED  
-                portName.value = dev.deviceName  
-                send(Protocol.CMD_STMON_ON)  
-                startHeartbeat()  
-                // read loop крутится в ioManager; ждём обрыва  
-                waitDisconnect()  
-            } else {  
-                delay(Protocol.RECONNECT_MS)  
-            }  
-        }  
-    }  
-  
-    private fun findDevice(): UsbDevice? {  
-        val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usbManager)  
-        return drivers.firstOrNull()?.device  
-    }  
-  
-    private suspend fun ensurePermission(dev: UsbDevice): Boolean {  
-        if (usbManager.hasPermission(dev)) return true  
-        return suspendCancellableCoroutine { cont ->  
-            val pi = android.app.PendingIntent.getBroadcast(  
-                context, 0,  
-                android.content.Intent(ACTION_USB_PERMISSION).setPackage(context.packageName),  
-                android.app.PendingIntent.FLAG_IMMUTABLE  
-            )  
-            val receiver = object : android.content.BroadcastReceiver() {    
-                override fun onReceive(c: Context, i: android.content.Intent) {      
-                    context.unregisterReceiver(this)      
-                    cont.resumeWith(    
-                        Result.success(    
-                            i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)    
-                        )    
-                    )    
-                }      
-            }    
-            androidx.core.content.ContextCompat.registerReceiver(    
-                context, receiver,    
-                android.content.IntentFilter(ACTION_USB_PERMISSION),    
-                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED    
-            )    
-            usbManager.requestPermission(dev, pi)  
-        }  
-    }  
-  
-    private fun openPort(dev: UsbDevice): Boolean {  
-        return try {  
-            val driver = UsbSerialProber.getDefaultProber().probeDevice(dev)  
-                ?: return false  
-            val conn = usbManager.openDevice(dev) ?: return false  
-            val p = driver.ports.firstOrNull() ?: return false  
-            p.open(conn)    
-            p.setParameters(Protocol.BAUD, 8,    
-                UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)    
-            p.dtr = true   // RP2040/TinyUSB: без DTR прошивка не шлёт ответы    
-            p.rts = true    
-            port = p    
-            startIo(p)  
-            true  
-        } catch (e: Exception) {  
-            Log.w(TAG, "openPort: ${e.message}")  
-            closePort()  
-            false  
-        }  
-    }  
-  
+import java.util.concurrent.Executors
+
+class SerialWorker(private val context: Context) {
+
+    enum class Link { DISCONNECTED, CONNECTING, CONNECTED }
+
+    val link = MutableStateFlow(Link.DISCONNECTED)
+    val portName = MutableStateFlow("")
+    val lines = MutableSharedFlow<String>(extraBufferCapacity = 512)
+    val pongs = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var port: UsbSerialPort? = null
+    private var ioManager: SerialInputOutputManager? = null
+    private var heartbeatJob: Job? = null
+    private var reconnectJob: Job? = null
+    @Volatile private var running = false
+    @Volatile private var wantStop = false
+
+    private val usbManager get() =
+        context.getSystemService(Context.USB_SERVICE) as UsbManager
+
+    fun start() {
+        if (running) return
+        running = true
+        wantStop = false
+        reconnectJob = scope.launch { connectLoop() }
+    }
+
+    fun stop() {
+        wantStop = true
+        running = false
+        reconnectJob?.cancel()
+        heartbeatJob?.cancel()
+        closePort()
+        link.value = Link.DISCONNECTED
+    }
+
+    fun send(cmd: String) {
+        val p = port ?: return
+        scope.launch {
+            try {
+                p.write((cmd + "\r\n").toByteArray(Charsets.UTF_8), 1000)
+            } catch (e: Exception) {
+                Log.w(TAG, "write failed: ${e.message}")
+            }
+        }
+    }
+
+    fun sendLines(cmds: List<String>) {
+        val p = port ?: return
+        scope.launch {
+            try {
+                for (c in cmds) {
+                    p.write((c + "\r\n").toByteArray(Charsets.UTF_8), 1000)
+                    delay(4)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "sendLines failed: ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun connectLoop() {
+        while (running && !wantStop) {
+            if (link.value == Link.CONNECTED) {
+                delay(250)
+                continue
+            }
+            link.value = Link.CONNECTING
+            val dev = findDevice()
+            if (dev == null) {
+                delay(Protocol.RECONNECT_MS)
+                continue
+            }
+            if (!ensurePermission(dev)) {
+                delay(Protocol.RECONNECT_MS)
+                continue
+            }
+            if (openPort(dev)) {
+                link.value = Link.CONNECTED
+                portName.value = dev.productName ?: dev.deviceName
+                send(Protocol.CMD_STMON_ON)
+                startHeartbeat()
+                waitDisconnect()
+            } else {
+                delay(Protocol.RECONNECT_MS)
+            }
+        }
+    }
+
+    private fun buildCustomProber(): UsbSerialProber {
+        val table = ProbeTable()
+        // Явно регистрируем RP2040 VID 0x2E8A (все основные PID TinyUSB/Arduino-Pico)
+        for (pid in intArrayOf(0x000A, 0x000B, 0x000C, 0x000F, 0x80F4, 0xC0AF, 0x0003, 0x0005)) {
+            table.addProduct(0x2E8A, pid, CdcAcmSerialDriver::class.java)
+        }
+        return UsbSerialProber(table)
+    }
+
+    private fun probeDriver(dev: UsbDevice): UsbSerialDriver? {
+        UsbSerialProber.getDefaultProber().probeDevice(dev)?.let { return it }
+        buildCustomProber().probeDevice(dev)?.let { return it }
+        // Фоллбэк для составного USB CDC+MSC на Android 10..14: ищем интерфейс USB_CLASS_COMM
+        for (i in 0 until dev.interfaceCount) {
+            if (dev.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_COMM) {
+                return CdcAcmSerialDriver(dev)
+            }
+        }
+        if (dev.vendorId == 0x2E8A) {
+            return CdcAcmSerialDriver(dev)
+        }
+        return null
+    }
+
+    private fun findDevice(): UsbDevice? {
+        val devices = usbManager.deviceList.values
+        // Приоритет — плате RP2040 (VID 0x2E8A)
+        devices.firstOrNull { it.vendorId == 0x2E8A && probeDriver(it) != null }?.let { return it }
+        return devices.firstOrNull { probeDriver(it) != null }
+    }
+
+    private suspend fun ensurePermission(dev: UsbDevice): Boolean {
+        if (usbManager.hasPermission(dev)) return true
+        return suspendCancellableCoroutine { cont ->
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val intent = Intent(ACTION_USB_PERMISSION).setPackage(context.packageName)
+            val pi = PendingIntent.getBroadcast(context, 0, intent, flags)
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    try { context.unregisterReceiver(this) } catch (_: Exception) {}
+                    val granted = i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) ||
+                        usbManager.hasPermission(dev)
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.success(granted))
+                    }
+                }
+            }
+            ContextCompat.registerReceiver(
+                context, receiver,
+                IntentFilter(ACTION_USB_PERMISSION),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            cont.invokeOnCancellation {
+                try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
+            }
+            usbManager.requestPermission(dev, pi)
+        }
+    }
+
+    private fun openPort(dev: UsbDevice): Boolean {
+        return try {
+            val driver = probeDriver(dev) ?: return false
+            val conn = usbManager.openDevice(dev) ?: return false
+            val p = driver.ports.firstOrNull() ?: return false
+            p.open(conn)
+            p.setParameters(Protocol.BAUD, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            p.dtr = true
+            p.rts = true
+            port = p
+            startIo(p)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "openPort: ${e.message}")
+            closePort()
+            false
+        }
+    }
+
     private val rxBuf = ByteArrayOutputStream()
-  
+
     private fun startIo(p: UsbSerialPort) {
         val listener = object : SerialInputOutputManager.Listener {
             override fun onNewData(data: ByteArray) {
                 synchronized(rxBuf) {
-                    // Накапливаем именно байты, не декодируя отдельные USB-блоки.
                     rxBuf.write(data)
-
                     val bytes = rxBuf.toByteArray()
                     var start = 0
-
-                    // Обрабатываем только полностью полученные строки.
                     for (i in bytes.indices) {
                         if (bytes[i] == '\n'.code.toByte()) {
-                            val line = String(
-                                bytes,
-                                start,
-                                i - start,
-                                Charsets.UTF_8
-                            ).trimEnd('\r')
-
+                            val line = String(bytes, start, i - start, Charsets.UTF_8).trimEnd('\r')
                             dispatch(line)
                             start = i + 1
                         }
                     }
-
-                    // Незавершённую строку сохраняем до следующего USB-блока.
                     rxBuf.reset()
-
                     if (start < bytes.size) {
                         rxBuf.write(bytes, start, bytes.size - start)
                     }
@@ -191,62 +223,49 @@ class SerialWorker(private val context: Context) {
                 link.value = Link.DISCONNECTED
             }
         }
-
         ioManager = SerialInputOutputManager(p, listener).also {
             Executors.newSingleThreadExecutor().submit(it)
         }
     }
-  
+
     private fun dispatch(line: String) {
         if (line.isEmpty()) return
-
         val normalized = line.trim().uppercase()
-
-        // Ответ на heartbeat — только событие для индикатора.
         if (normalized == "PONG") {
             pongs.tryEmit(Unit)
             return
         }
-
-        // Эхо PING от платы.
-        // Поддерживает форматы:
-        // >>PING
-        // 00:00:11>>PING
-        // 00:00:11 >> PING
-        if (normalized.substringAfterLast(">>", "").trim() == "PING") {
+        if (normalized.substringAfterLast(">>", "").trim() == "PING" || normalized == "PING") {
             return
         }
-
-        // Дополнительная защита для строки без префикса.
-        if (normalized == "PING") return
-
         lines.tryEmit(line)
     }
-  
-    private fun startHeartbeat() {  
-        heartbeatJob?.cancel()  
-        heartbeatJob = scope.launch {  
-            while (isActive && link.value == Link.CONNECTED) {  
-                send(Protocol.CMD_PING)  
-                delay(Protocol.HEARTBEAT_MS)  
-            }  
-        }  
-    }  
-  
-    private suspend fun waitDisconnect() {  
-        while (running && link.value == Link.CONNECTED) delay(200)  
-        heartbeatJob?.cancel()  
-        closePort()  
-    }  
-  
-    private fun closePort() {  
-        ioManager?.stop(); ioManager = null  
-        try { port?.close() } catch (_: Exception) {}  
-        port = null  
-    }  
-  
-    companion object {  
-        private const val TAG = "SerialWorker"  
-        private const val ACTION_USB_PERMISSION = "ru0aog.beaconpanel.USB_PERMISSION"  
-    }  
-}  
+
+    private fun startHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            while (isActive && link.value == Link.CONNECTED) {
+                send(Protocol.CMD_PING)
+                delay(Protocol.HEARTBEAT_MS)
+            }
+        }
+    }
+
+    private suspend fun waitDisconnect() {
+        while (running && link.value == Link.CONNECTED) delay(200)
+        heartbeatJob?.cancel()
+        closePort()
+    }
+
+    private fun closePort() {
+        ioManager?.stop()
+        ioManager = null
+        try { port?.close() } catch (_: Exception) {}
+        port = null
+    }
+
+    companion object {
+        private const val TAG = "SerialWorker"
+        private const val ACTION_USB_PERMISSION = "ru0aog.beaconpanel.USB_PERMISSION"
+    }
+}
