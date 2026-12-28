@@ -110,10 +110,12 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->subband_f1_hz  = 4000000UL;   // 4 МГц
   hw->subband_f2_hz  = 11000000UL;  // 11 МГц
   hw->subband_f3_hz  = 22000000UL;  // 22 МГц
-  hw->vfo_backend    = 0;           // AUTO
-  hw->vfo_reverse    = false;       // 0 = обычный порядок тонов (USB)
-  hw->si5351_clk_out = 0;  
-  hw->panel_freq_hz  = 14075300UL;  // рабочая частота панели по умолчанию
+  hw->vfo_backend     = 0;           // AUTO
+  hw->vfo_reverse     = false;       // 0 = обычный порядок тонов (USB)
+  hw->si5351_clk_out  = 0;  
+  hw->si5351_xtal_hz  = 25000000UL;  // кварц Si5351 по умолчанию 25 МГц
+  hw->si5351_corr_ppb = 0;           // независимая коррекция частоты Si5351, ppb
+  hw->panel_freq_hz   = 14075300UL;  // рабочая частота панели по умолчанию
 
   hw->debug_flag     = true;  
   hw->pin_rgb        = 23;          // 16 = RP2040-Zero, 23 = YD-RP2040, -1 = выкл
@@ -127,6 +129,7 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->pin_enc_a      = -1;
   hw->pin_enc_b      = -1;
   hw->pin_enc_btn    = -1;
+  hw->enc_div        = 4;           // 4 фронта квадратуры на 1 шаг (1..256)
   hw->pin_key_dit    = DEF_PIN_KEY_DIT;  
   hw->pin_key_dah    = DEF_PIN_KEY_DAH;  
   hw->pin_key_speed  = DEF_PIN_KEY_SPEED;  
@@ -213,6 +216,13 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
   }  
   if (find_tag(t, len, "SI5351_CLK_OUT", &s))  
     hw->si5351_clk_out = (uint8_t)constrain(s.toInt(), 0, 2);
+  if (find_tag(t, len, "SI5351_XTAL", &s)) {
+    unsigned long xt = strtoul(s.c_str(), NULL, 10);
+    if (xt == 25UL || xt == 27UL) xt *= 1000000UL;
+    if (xt >= 20000000UL && xt <= 30000000UL) hw->si5351_xtal_hz = (uint32_t)xt;
+  }
+  if (find_tag(t, len, "SI5351_PPB", &s))
+    hw->si5351_corr_ppb = constrain(s.toInt(), -100000, 100000);
   if (find_tag(t, len, "REVERSE", &s))  
     hw->vfo_reverse = (s.toInt() != 0);
   if (find_tag(t, len, "FREQ_PANEL", &s)) {
@@ -243,6 +253,8 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
   if (find_tag(t, len, "PIN_ENC_A",     &s)) hw->pin_enc_a     = parse_pin(s, hw->pin_enc_a);
   if (find_tag(t, len, "PIN_ENC_B",     &s)) hw->pin_enc_b     = parse_pin(s, hw->pin_enc_b);
   if (find_tag(t, len, "PIN_ENC_BTN",   &s)) hw->pin_enc_btn   = parse_pin(s, hw->pin_enc_btn);
+  if (find_tag(t, len, "ENC_DIV",       &s))
+    hw->enc_div = (uint16_t)constrain(s.toInt(), 1, 256);
 
   // --- Внешний телеграфный ключ ---  
   if (find_tag(t, len, "PIN_KEY_DIT",   &s)) hw->pin_key_dit   = parse_pin(s, hw->pin_key_dit);  
@@ -501,6 +513,10 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[SUBBAND_F3]=22000000\r\n"
     "[VFO]=AUTO\r\n"  
     "[SI5351_CLK_OUT]=0\r\n"
+    ";[SI5351_XTAL] — частота кварца модуля Si5351, Гц (25000000 или 27000000)\r\n"
+    "[SI5351_XTAL]=25000000\r\n"
+    ";[SI5351_PPB] — независимая коррекция частоты Si5351, ppb (±100000)\r\n"
+    "[SI5351_PPB]=0\r\n"
     ";[REVERSE] — зеркалирование тонов всех многотоновых мод: 0=USB (норма), 1=LSB (инверсия)\r\n"  
     "[REVERSE]=0\r\n"
     ";[FREQ_PANEL] — рабочая частота ручной передачи (панель управления), Гц\r\n"
@@ -527,6 +543,8 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[PIN_ENC_A]=-1\r\n"
     "[PIN_ENC_B]=-1\r\n"
     "[PIN_ENC_BTN]=-1\r\n"
+    ";[ENC_DIV] — коэф. деления валкодера 1..256 (4 = мех. энкодер, 32..128 = оптический)\r\n"
+    "[ENC_DIV]=4\r\n"
     ";--- Внешний телеграфный ключ ---\r\n"  
     ";[PIN_KEY_DIT] — педаль «точка»/прямой ключ на GND (-1 = нет)\r\n"  
     ";[PIN_KEY_DAH] — педаль «тире» (-1 = нет)\r\n"  

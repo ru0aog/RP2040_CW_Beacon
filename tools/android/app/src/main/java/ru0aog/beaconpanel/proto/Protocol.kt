@@ -457,12 +457,16 @@ object Protocol {
             SetParamDef("SUBBAND_F2", "Граница 2 -> 3, Гц", "11000000"),
             SetParamDef("SUBBAND_F3", "Граница 3 -> 4, Гц", "22000000")
         ),
-        "Энкодер и коррекция кварца" to listOf(
+        "Энкодер, Si5351 и коррекция генераторов" to listOf(
             SetParamDef("PIN_ENC_A", "Валкодер: фаза A", "18", true, PIN_CHOICES),
             SetParamDef("PIN_ENC_B", "Валкодер: фаза B", "19", true, PIN_CHOICES),
             SetParamDef("PIN_ENC_BTN", "Валкодер: кнопка (на GND)", "20", true, PIN_CHOICES),
-            SetParamDef("XOSC_PPB", "Коррекция кварца XOSC (ppb, +/-)", "0")
+            SetParamDef("ENC_DIV", "Делитель валкодера (4=мех, 32..128=оптич.)", "4", false, listOf("1", "2", "4", "8", "16", "32", "64", "128", "256")),
+            SetParamDef("SI5351_XTAL", "Кварц Si5351, Гц (25000000 или 27000000)", "25000000", false, listOf("25000000", "27000000")),
+            SetParamDef("SI5351_PPB", "Коррекция частоты Si5351 (ppb, +/-)", "0"),
+            SetParamDef("XOSC_PPB", "Коррекция кварца RP2040 XOSC (ppb, +/-)", "0")
         )
+
     )
 
     data class SetFileData(

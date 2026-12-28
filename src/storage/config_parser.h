@@ -42,6 +42,8 @@ struct HwConfig {
   // Генератор  
   uint8_t  vfo_backend;       // 0=AUTO 1=DDS 2=SI5351      [VFO]  
   uint8_t  si5351_clk_out;    // выход Si5351 0..2          [SI5351_CLK_OUT]  
+  uint32_t si5351_xtal_hz;    // кварц Si5351 25/27 МГц, Гц [SI5351_XTAL]
+  int32_t  si5351_corr_ppb;   // коррекция Si5351, ppb      [SI5351_PPB]
   bool     vfo_reverse;       // зеркалирование тонов (LSB) [REVERSE]
   uint32_t panel_freq_hz;     // рабочая частота панели, Гц [FREQ_PANEL]
 
@@ -51,7 +53,7 @@ struct HwConfig {
   // Система  
   bool    debug_flag;         // отладочный вывод          [DEBUG]  
   int8_t  pin_rgb;            // пин WS2812B (-1 = выкл)   [PIN_RGB]
-  int32_t xosc_corr_ppb;      // коррекция кварца, ppb     [XOSC_PPB]  
+  int32_t xosc_corr_ppb;      // коррекция кварца RP2040, ppb [XOSC_PPB]  
   uint8_t clim_sample_min;    // интервал климат-замера    [CLIM_SAMPLE_MIN]  
   uint8_t log_format;         // формат LOG.TXT: 0=CSV, 1=таблица [LOG_FORMAT]  
   int16_t report_thr_x10;     // порог эпизодов авто-отчёта, x10 °C [REPORT_THR]
@@ -63,6 +65,7 @@ struct HwConfig {
   int8_t  pin_enc_a;          // фаза A валкодера                  [PIN_ENC_A]
   int8_t  pin_enc_b;          // фаза B валкодера                  [PIN_ENC_B]
   int8_t  pin_enc_btn;        // кнопка валкодера на GND           [PIN_ENC_BTN]
+  uint16_t enc_div;           // коэф. деления энкодера 1..256     [ENC_DIV]
 
   // Внешний телеграфный ключ  
   int8_t  pin_key_dit;        // педаль «точка»/прямой ключ  [PIN_KEY_DIT]  

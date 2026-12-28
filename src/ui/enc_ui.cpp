@@ -35,7 +35,7 @@ static int8_t            s_pin_a   = -1;
 static int8_t            s_pin_b   = -1;
 static int8_t            s_pin_btn = -1;
 static volatile uint8_t  s_ab_prev      = 0;
-static volatile int8_t   s_ab_acc       = 0;
+static volatile int16_t  s_ab_acc       = 0;
 static volatile int32_t  s_enc_steps    = 0;
 static volatile uint64_t s_enc_last_us  = 0;
 static volatile uint64_t s_enc_step_us  = 0;
@@ -55,19 +55,37 @@ static void enc_isr(void) {
   s_ab_prev = cur;
 
   int8_t d = kQuadTab[idx];
-  if (d != 0) {
-    s_ab_acc += d;
-    // Засчитываем полный цикл 4 перехода (или возврат в точку покоя cur==0 при >=2 переходах)
-    if (s_ab_acc >= 4 || s_ab_acc <= -4 || (cur == 0 && (s_ab_acc >= 2 || s_ab_acc <= -2))) {
+  if (d == 0) return;
+
+  int16_t div = (int16_t)hw_cfg.enc_div;
+  if (div < 1) div = 1;
+  if (div > 256) div = 256;
+
+  s_ab_acc += d;
+
+  if (div <= 4) {
+    // Механический энкодер (1, 2 или 4 фронта на щелчок) с антидребезгом 2 мс
+    int16_t half = (div >= 2) ? (div / 2) : 1;
+    if (s_ab_acc >= div || s_ab_acc <= -div || (cur == 0 && (s_ab_acc >= half || s_ab_acc <= -half))) {
       uint64_t now_us = time_us_64();
-      if (now_us - s_enc_step_us >= 3000ULL) {
+      if (now_us - s_enc_step_us >= 2000ULL) {
         s_enc_steps += (s_ab_acc > 0) ? 1 : -1;
         s_enc_step_us = now_us;
       }
       s_ab_acc = 0;
     }
+    if (cur == 0) s_ab_acc = 0;
+  } else {
+    // Оптический валкодер (div = 5..256 фронтов на шаг, без потери импульсов)
+    while (s_ab_acc >= div) {
+      s_enc_steps++;
+      s_ab_acc -= div;
+    }
+    while (s_ab_acc <= -div) {
+      s_enc_steps--;
+      s_ab_acc += div;
+    }
   }
-  if (cur == 0) s_ab_acc = 0;
 }
 
 // ----------------------------------------------------------------------------
