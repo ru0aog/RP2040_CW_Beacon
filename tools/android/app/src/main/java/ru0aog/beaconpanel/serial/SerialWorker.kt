@@ -1,6 +1,10 @@
 package ru0aog.beaconpanel.serial
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -23,15 +27,19 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import ru0aog.beaconpanel.proto.Protocol
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.UUID
 import java.util.concurrent.Executors
 
 class SerialWorker(private val context: Context) {
 
     enum class Link { DISCONNECTED, CONNECTING, CONNECTED }
+    enum class Transport { NONE, USB, BLUETOOTH }
 
     val link = MutableStateFlow(Link.DISCONNECTED)
+    val transport = MutableStateFlow(Transport.NONE)
     val portName = MutableStateFlow("")
     val lines = MutableSharedFlow<String>(extraBufferCapacity = 512)
     val pongs = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
@@ -39,6 +47,11 @@ class SerialWorker(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var port: UsbSerialPort? = null
     private var ioManager: SerialInputOutputManager? = null
+
+    private var btSocket: BluetoothSocket? = null
+    private var btReadJob: Job? = null
+    @Volatile private var targetBtMac: String? = null
+
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
     @Volatile private var running = false
@@ -56,6 +69,58 @@ class SerialWorker(private val context: Context) {
     private val usbManager get() =
         context.getSystemService(Context.USB_SERVICE) as UsbManager
 
+    private val btAdapter: BluetoothAdapter? get() =
+        (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+
+    private fun isPortOpen(): Boolean = (port != null) || (btSocket?.isConnected == true)
+
+    private fun writeBytes(bytes: ByteArray) {
+        val p = port
+        if (p != null) {
+            p.write(bytes, 1000)
+            return
+        }
+        val s = btSocket
+        if (s != null && s.isConnected) {
+            val out = s.outputStream
+            out.write(bytes)
+            out.flush()
+            return
+        }
+        throw IllegalStateException("Порт закрыт")
+    }
+
+    @SuppressLint("MissingPermission")
+    fun getPairedBtDevices(): List<Pair<String, String>> {
+        val adapter = btAdapter ?: return emptyList()
+        if (!adapter.isEnabled) return emptyList()
+        return try {
+            adapter.bondedDevices?.map { dev ->
+                val name = dev.name?.takeIf { it.isNotBlank() } ?: "BT Device"
+                name to dev.address
+            }?.sortedBy { it.first } ?: emptyList()
+        } catch (e: Exception) {
+            Log.w(TAG, "getPairedBtDevices: ${e.message}")
+            emptyList()
+        }
+    }
+
+    fun connectBluetooth(mac: String) {
+        targetBtMac = mac
+        if (transport.value == Transport.BLUETOOTH && link.value == Link.CONNECTED) {
+            closePort()
+            link.value = Link.DISCONNECTED
+        }
+    }
+
+    fun disconnectBluetooth() {
+        targetBtMac = null
+        if (transport.value == Transport.BLUETOOTH) {
+            closePort()
+            link.value = Link.DISCONNECTED
+        }
+    }
+
     fun start() {
         if (running) return
         running = true
@@ -70,17 +135,17 @@ class SerialWorker(private val context: Context) {
         heartbeatJob?.cancel()
         closePort()
         link.value = Link.DISCONNECTED
+        transport.value = Transport.NONE
     }
 
     private val writeDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
     fun send(cmd: String) {
-        if (rawTransferActive) return
-        val p = port ?: return
+        if (rawTransferActive || !isPortOpen()) return
         scope.launch(writeDispatcher) {
-            if (rawTransferActive) return@launch
+            if (rawTransferActive || !isPortOpen()) return@launch
             try {
-                p.write((cmd + "\r\n").toByteArray(Charsets.UTF_8), 1000)
+                writeBytes((cmd + "\r\n").toByteArray(Charsets.UTF_8))
                 delay(15)
             } catch (e: Exception) {
                 Log.w(TAG, "write failed: ${e.message}")
@@ -89,14 +154,13 @@ class SerialWorker(private val context: Context) {
     }
 
     fun sendLines(cmds: List<String>) {
-        if (rawTransferActive) return
-        val p = port ?: return
+        if (rawTransferActive || !isPortOpen()) return
         scope.launch(writeDispatcher) {
-            if (rawTransferActive) return@launch
+            if (rawTransferActive || !isPortOpen()) return@launch
             try {
                 for (c in cmds) {
-                    if (rawTransferActive) return@launch
-                    p.write((c + "\r\n").toByteArray(Charsets.UTF_8), 1000)
+                    if (rawTransferActive || !isPortOpen()) return@launch
+                    writeBytes((c + "\r\n").toByteArray(Charsets.UTF_8))
                     delay(15)
                 }
             } catch (e: Exception) {
@@ -105,16 +169,17 @@ class SerialWorker(private val context: Context) {
         }
     }
 
-    /** Прямая загрузка BMP во Flash маяка по USB CDC (по 4096 Б на сектор с ACK) */
+    /** Прямая загрузка BMP во Flash маяка по USB CDC или Bluetooth SPP (по 4096 Б на сектор с ACK) */
     suspend fun uploadPicSectors(
         slot: Int,
         bmpBytes: ByteArray,
         onProgress: (Int) -> Unit
     ): Result<Int> = withContext(writeDispatcher) {
-        val p = port ?: return@withContext Result.failure(IllegalStateException("Маяк не подключён"))
+        if (!isPortOpen()) return@withContext Result.failure(IllegalStateException("Маяк не подключён"))
         if (rawTransferActive) return@withContext Result.failure(IllegalStateException("Передача уже идёт"))
 
         rawTransferActive = true
+        val isBt = (transport.value == Transport.BLUETOOTH)
         val padLen = (-bmpBytes.size) and 4095
         val padded = if (padLen > 0) bmpBytes + ByteArray(padLen) else bmpBytes
         val totalSecs = padded.size / 4096
@@ -122,7 +187,7 @@ class SerialWorker(private val context: Context) {
         delay(80)
         clearRawQueue()
         try {
-            p.write("STMON 0\r\n".toByteArray(Charsets.UTF_8), 1000)
+            writeBytes("STMON 0\r\n".toByteArray(Charsets.UTF_8))
             delay(100)
             clearRawQueue()
 
@@ -135,7 +200,7 @@ class SerialWorker(private val context: Context) {
                         clearRawQueue()
                     }
                     var seenLine = ""
-                    p.write("GPIC W $slot $sec\r\n".toByteArray(Charsets.UTF_8), 1000)
+                    writeBytes("GPIC W $slot $sec\r\n".toByteArray(Charsets.UTF_8))
                     val ready = waitRawLine(3000L) {
                         seenLine = it
                         it.contains("READY_SEC") || it.startsWith("ERR")
@@ -150,11 +215,11 @@ class SerialWorker(private val context: Context) {
                     while (off < 4096) {
                         val chunkLen = minOf(64, 4096 - off)
                         val b64Line = Base64.encodeToString(padded, secOffset + off, chunkLen, Base64.NO_WRAP) + "\r\n"
-                        p.write(b64Line.toByteArray(Charsets.UTF_8), 1000)
+                        writeBytes(b64Line.toByteArray(Charsets.UTF_8))
                         off += chunkLen
-                        delay(3)
+                        delay(if (isBt) 8 else 3)
                     }
-                    p.write("<<PIC_W_END>>\r\n".toByteArray(Charsets.UTF_8), 1000)
+                    writeBytes("<<PIC_W_END>>\r\n".toByteArray(Charsets.UTF_8))
 
                     val ack = waitRawLine(3500L) { it.contains("OK_SEC $sec") || it.contains("ERR_SEC") }
                     if (ack != null && ack.contains("OK_SEC $sec")) {
@@ -173,23 +238,23 @@ class SerialWorker(private val context: Context) {
             Result.failure(e)
         } finally {
             rawTransferActive = false
-            try { p.write("STMON 1\r\n".toByteArray(Charsets.UTF_8), 1000) } catch (_: Exception) {}
+            try { writeBytes("STMON 1\r\n".toByteArray(Charsets.UTF_8)) } catch (_: Exception) {}
         }
     }
 
-    /** Прямое чтение BMP из Flash маяка по USB CDC для предпросмотра */
+    /** Прямое чтение BMP из Flash маяка по USB CDC или Bluetooth SPP для предпросмотра */
     suspend fun downloadPicFromBeacon(
         slot: Int,
         onProgress: (Int) -> Unit
     ): Result<ByteArray> = withContext(writeDispatcher) {
-        val p = port ?: return@withContext Result.failure(IllegalStateException("Маяк не подключён"))
+        if (!isPortOpen()) return@withContext Result.failure(IllegalStateException("Маяк не подключён"))
         if (rawTransferActive) return@withContext Result.failure(IllegalStateException("Передача уже идёт"))
 
         rawTransferActive = true
         delay(80)
         clearRawQueue()
         try {
-            p.write("STMON 0\r\n".toByteArray(Charsets.UTF_8), 1000)
+            writeBytes("STMON 0\r\n".toByteArray(Charsets.UTF_8))
             delay(100)
             clearRawQueue()
 
@@ -198,8 +263,8 @@ class SerialWorker(private val context: Context) {
             var sec = 0
             while (out.size() < targetFileSize && sec < 234) {
                 var seenLine = ""
-                p.write("GPIC R $slot $sec\r\n".toByteArray(Charsets.UTF_8), 1000)
-                val hdr = waitRawLine(2500L) {
+                writeBytes("GPIC R $slot $sec\r\n".toByteArray(Charsets.UTF_8))
+                val hdr = waitRawLine(3000L) {
                     seenLine = it
                     it.contains("<<PIC_SEC $sec>>") || it.startsWith("ERR")
                 }
@@ -210,7 +275,7 @@ class SerialWorker(private val context: Context) {
 
                 val secBuf = ByteArrayOutputStream(4096)
                 while (true) {
-                    val ln = waitRawLine(2500L) { true }
+                    val ln = waitRawLine(3000L) { true }
                         ?: return@withContext Result.failure(IllegalStateException("Таймаут чтения сектора $sec"))
                     if (ln.contains("<<PIC_SEC_END>>")) break
                     val clean = ln.trim()
@@ -221,7 +286,9 @@ class SerialWorker(private val context: Context) {
                 val secBytes = secBuf.toByteArray()
                 out.write(secBytes)
 
-                if (sec == 0 && secBytes.size >= 54 && secBytes[0] == 'B'.code.toByte() && secBytes[1] == 'M'.code.toByte()) {
+                if (sec == 0 && secBytes.size >= 54 &&
+                    secBytes[0] == 'B'.code.toByte() && secBytes[1] == 'M'.code.toByte()
+                ) {
                     val fsz = ByteBuffer.wrap(secBytes, 2, 4).order(ByteOrder.LITTLE_ENDIAN).int
                     if (fsz in 1024..958464) targetFileSize = fsz
                 }
@@ -236,7 +303,7 @@ class SerialWorker(private val context: Context) {
             Result.failure(e)
         } finally {
             rawTransferActive = false
-            try { p.write("STMON 1\r\n".toByteArray(Charsets.UTF_8), 1000) } catch (_: Exception) {}
+            try { writeBytes("STMON 1\r\n".toByteArray(Charsets.UTF_8)) } catch (_: Exception) {}
         }
     }
 
@@ -259,24 +326,32 @@ class SerialWorker(private val context: Context) {
                 continue
             }
             link.value = Link.CONNECTING
+
+            // 1. Приоритет у USB OTG
             val dev = findDevice()
-            if (dev == null) {
-                delay(Protocol.RECONNECT_MS)
-                continue
-            }
-            if (!ensurePermission(dev)) {
-                delay(Protocol.RECONNECT_MS)
-                continue
-            }
-            if (openPort(dev)) {
+            if (dev != null && ensurePermission(dev) && openUsbPort(dev)) {
+                transport.value = Transport.USB
                 link.value = Link.CONNECTED
                 portName.value = dev.productName ?: dev.deviceName
                 send(Protocol.CMD_STMON_ON)
                 startHeartbeat()
                 waitDisconnect()
-            } else {
-                delay(Protocol.RECONNECT_MS)
+                continue
             }
+
+            // 2. Если USB нет — пробуем Bluetooth SPP (если выбран модуль JDY-33)
+            val mac = targetBtMac
+            if (!mac.isNullOrBlank() && openBtPort(mac)) {
+                transport.value = Transport.BLUETOOTH
+                link.value = Link.CONNECTED
+                send(Protocol.CMD_STMON_ON)
+                startHeartbeat()
+                waitDisconnect()
+                continue
+            }
+
+            transport.value = Transport.NONE
+            delay(Protocol.RECONNECT_MS)
         }
     }
 
@@ -340,7 +415,7 @@ class SerialWorker(private val context: Context) {
         }
     }
 
-    private fun openPort(dev: UsbDevice): Boolean {
+    private fun openUsbPort(dev: UsbDevice): Boolean {
         return try {
             val driver = probeDriver(dev) ?: return false
             val conn = usbManager.openDevice(dev) ?: return false
@@ -350,10 +425,30 @@ class SerialWorker(private val context: Context) {
             p.dtr = true
             p.rts = true
             port = p
-            startIo(p)
+            startUsbIo(p)
             true
         } catch (e: Exception) {
-            Log.w(TAG, "openPort: ${e.message}")
+            Log.w(TAG, "openUsbPort: ${e.message}")
+            closePort()
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openBtPort(mac: String): Boolean {
+        return try {
+            val adapter = btAdapter ?: return false
+            if (!adapter.isEnabled) return false
+            val dev = adapter.getRemoteDevice(mac)
+            try { adapter.cancelDiscovery() } catch (_: Exception) {}
+            val sock = dev.createRfcommSocketToServiceRecord(SPP_UUID)
+            sock.connect()
+            btSocket = sock
+            portName.value = dev.name?.takeIf { it.isNotBlank() } ?: mac
+            startBtIo(sock.inputStream)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "openBtPort: ${e.message}")
             closePort()
             false
         }
@@ -361,25 +456,29 @@ class SerialWorker(private val context: Context) {
 
     private val rxBuf = ByteArrayOutputStream()
 
-    private fun startIo(p: UsbSerialPort) {
+    private fun onBytesReceived(data: ByteArray, len: Int) {
+        synchronized(rxBuf) {
+            rxBuf.write(data, 0, len)
+            val bytes = rxBuf.toByteArray()
+            var start = 0
+            for (i in bytes.indices) {
+                if (bytes[i] == '\n'.code.toByte()) {
+                    val line = String(bytes, start, i - start, Charsets.UTF_8).trimEnd('\r')
+                    dispatch(line)
+                    start = i + 1
+                }
+            }
+            rxBuf.reset()
+            if (start < bytes.size) {
+                rxBuf.write(bytes, start, bytes.size - start)
+            }
+        }
+    }
+
+    private fun startUsbIo(p: UsbSerialPort) {
         val listener = object : SerialInputOutputManager.Listener {
             override fun onNewData(data: ByteArray) {
-                synchronized(rxBuf) {
-                    rxBuf.write(data)
-                    val bytes = rxBuf.toByteArray()
-                    var start = 0
-                    for (i in bytes.indices) {
-                        if (bytes[i] == '\n'.code.toByte()) {
-                            val line = String(bytes, start, i - start, Charsets.UTF_8).trimEnd('\r')
-                            dispatch(line)
-                            start = i + 1
-                        }
-                    }
-                    rxBuf.reset()
-                    if (start < bytes.size) {
-                        rxBuf.write(bytes, start, bytes.size - start)
-                    }
-                }
+                onBytesReceived(data, data.size)
             }
 
             override fun onRunError(e: Exception) {
@@ -387,12 +486,32 @@ class SerialWorker(private val context: Context) {
                     Log.w(TAG, "io warning during flash write: ${e.message}")
                     return
                 }
-                Log.w(TAG, "io error: ${e.message}")
+                Log.w(TAG, "usb io error: ${e.message}")
                 link.value = Link.DISCONNECTED
             }
         }
         ioManager = SerialInputOutputManager(p, listener).also {
             Executors.newSingleThreadExecutor().submit(it)
+        }
+    }
+
+    private fun startBtIo(input: InputStream) {
+        btReadJob?.cancel()
+        btReadJob = scope.launch(Dispatchers.IO) {
+            val buf = ByteArray(512)
+            try {
+                while (isActive && btSocket?.isConnected == true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (n > 0) onBytesReceived(buf, n)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "bt io error: ${e.message}")
+            } finally {
+                if (transport.value == Transport.BLUETOOTH) {
+                    link.value = Link.DISCONNECTED
+                }
+            }
         }
     }
 
@@ -433,13 +552,20 @@ class SerialWorker(private val context: Context) {
     private fun closePort() {
         ioManager?.stop()
         ioManager = null
+        btReadJob?.cancel()
+        btReadJob = null
         try { port?.close() } catch (_: Exception) {}
         port = null
+        try { btSocket?.close() } catch (_: Exception) {}
+        btSocket = null
+        synchronized(rxBuf) { rxBuf.reset() }
+        transport.value = Transport.NONE
     }
 
     companion object {
         private const val TAG = "SerialWorker"
         private const val ACTION_USB_PERMISSION = "ru0aog.beaconpanel.USB_PERMISSION"
+        private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
     }
 }
 

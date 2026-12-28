@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,9 +33,16 @@ class MainActivity : ComponentActivity() {
         worker = SerialWorker(this)
         worker.start()
 
+        val prefs = getSharedPreferences("beacon_panel", Context.MODE_PRIVATE)
+        val savedBtMac = prefs.getString("bt_mac", null)
+        if (!savedBtMac.isNullOrBlank()) {
+            worker.connectBluetooth(savedBtMac)
+        }
+
         setContent {
             MaterialTheme {
                 var ui by remember { mutableStateOf(PanelState()) }
+                var btDevices by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
                 val scope = rememberCoroutineScope()
 
                 // Буферы приёма многострочных ответов с маяка
@@ -207,10 +215,43 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                fun refreshBtList() {
+                    btDevices = worker.getPairedBtDevices()
+                }
+
+                val btPermLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) { grants ->
+                    val ok = grants[Manifest.permission.BLUETOOTH_CONNECT] == true
+                    if (ok) {
+                        refreshBtList()
+                    } else {
+                        ui = ui.copy(bannerMsg = "Нет разрешения Bluetooth для поиска JDY-33")
+                    }
+                }
+
+                LaunchedEffect(Unit) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        refreshBtList()
+                    }
+                }
+
                 LaunchedEffect(Unit) {
                     worker.link.collect { l ->
                         if (l == SerialWorker.Link.CONNECTED) {
-                            ui = ui.copy(connected = true, statusText = "CONNECTED", bannerMsg = "Маяк подключён")
+                            val via = if (worker.transport.value == SerialWorker.Transport.BLUETOOTH) {
+                                "BT (${worker.portName.value})"
+                            } else {
+                                "USB OTG"
+                            }
+                            ui = ui.copy(
+                                connected = true,
+                                linkLabel = via,
+                                statusText = "CONNECTED",
+                                bannerMsg = "Маяк подключён: $via"
+                            )
                             worker.send("GREV")
                             worker.send("GFREQ")
                             worker.send("TIME")
@@ -225,12 +266,12 @@ class MainActivity : ComponentActivity() {
                             readingSched = false
                             readingStats = false
                             ui = ui.copy(
-                                connected = false, lampOn = false, rawState = null,
+                                connected = false, linkLabel = "ОТКЛ", lampOn = false, rawState = null,
                                 statusText = "DISCONNECTED", stInfo = "—",
                                 rtcTime = "—", gpsInfo = "—",
                                 progMax = 0, progValue = 0, txEcho = "",
                                 pendingCmd = null, rsidSeenTx = false, txLoopOn = false,
-                                bannerMsg = "Ожидание подключения USB OTG..."
+                                bannerMsg = "Ожидание подключения USB OTG или Bluetooth..."
                             )
                         }
                     }
@@ -238,6 +279,31 @@ class MainActivity : ComponentActivity() {
 
                 PanelScreen(
                     state = ui,
+                    btDevices = btDevices,
+                    onRefreshBt = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            btPermLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.BLUETOOTH_CONNECT,
+                                    Manifest.permission.BLUETOOTH_SCAN
+                                )
+                            )
+                        } else {
+                            refreshBtList()
+                        }
+                    },
+                    onConnectBt = { mac, name ->
+                        prefs.edit().putString("bt_mac", mac).apply()
+                        worker.connectBluetooth(mac)
+                        ui = ui.copy(bannerMsg = "Подключение по Bluetooth к $name...")
+                    },
+                    onDisconnectBt = {
+                        prefs.edit().remove("bt_mac").apply()
+                        worker.disconnectBluetooth()
+                        ui = ui.copy(bannerMsg = "Bluetooth отключён")
+                    },
                     onSend = { cmd -> worker.send(cmd) },
                     onSendPhoneGps = {
                         val hasFine = ContextCompat.checkSelfPermission(

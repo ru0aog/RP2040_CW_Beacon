@@ -2055,9 +2055,11 @@ class PinSettingsEditor(tk.Toplevel):
             ("SUBBAND_F2",    "Граница диапазонов 2 -> 3, Гц", "11000000", None),
             ("SUBBAND_F3",    "Граница диапазонов 3 -> 4, Гц", "22000000", None),
         ]),
-        ("GPS-приёмник (NMEA 9600 бод / 1PPS)", [
+        ("GPS-приёмник и Bluetooth (JDY-33 SPP)", [
             ("PIN_GPS_RX",   "UART RX от GPS (1,5,9,13,17,21,25,29)", "-1", ["-1", "1", "5", "9", "13", "17", "21", "25", "29"]),
             ("PIN_GPS_PPS",  "Импульс 1PPS от GPS (-1 = не используется)", "-1", PIN_CHOICES),
+            ("PIN_BT_RX",    "Bluetooth JDY-33: UART RX (-1 = выкл)", "-1", ["-1", "1", "5", "9", "13", "17", "21", "25", "29"]),
+            ("PIN_BT_TX",    "Bluetooth JDY-33: UART TX (-1 = выкл)", "-1", ["-1", "0", "4", "8", "12", "16", "20", "24", "28"]),
         ]),
         ("Синтезатор Si5351 и калибровка генераторов", [
             ("SI5351_XTAL",  "Кварц Si5351, Гц (25000000 или 27000000)", "25000000", ["25000000", "27000000"]),
@@ -2322,10 +2324,12 @@ class PinSettingsEditor(tk.Toplevel):
                 ("SUBBAND_F2", get_v("SUBBAND_F2", "11000000")),
                 ("SUBBAND_F3", get_v("SUBBAND_F3", "22000000")),
             ]),
-            ("4. Датчики и GPS", None, [
+            ("4. Датчики, GPS и Bluetooth (JDY-33)", None, [
                 ("PIN_1WIRE", get_v("PIN_1WIRE", "-1")),
                 ("PIN_GPS_RX", get_v("PIN_GPS_RX", "-1")),
                 ("PIN_GPS_PPS", get_v("PIN_GPS_PPS", "-1")),
+                ("PIN_BT_RX", get_v("PIN_BT_RX", "-1")),
+                ("PIN_BT_TX", get_v("PIN_BT_TX", "-1")),
             ]),
             ("5. Индикация, тумблер и валкодер",
              "; PIN_RGB: 16=RP2040-Zero, 23=YD-RP2040, -1=выкл; ENC_DIV: 4=мех, 32..128=оптический", [

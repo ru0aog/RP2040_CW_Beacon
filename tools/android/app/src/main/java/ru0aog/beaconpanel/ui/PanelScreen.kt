@@ -24,6 +24,7 @@ import ru0aog.beaconpanel.proto.Protocol
 
 data class PanelState(
     val connected: Boolean = false,
+    val linkLabel: String = "ОТКЛ",
     val lampOn: Boolean = false,
     val rawState: Int? = null,
     val revOn: Boolean = false,
@@ -51,6 +52,10 @@ data class PanelState(
 @Composable
 fun PanelScreen(
     state: PanelState,
+    btDevices: List<Pair<String, String>>,
+    onRefreshBt: () -> Unit,
+    onConnectBt: (mac: String, name: String) -> Unit,
+    onDisconnectBt: () -> Unit,
     onSend: (String) -> Unit,
     onSendPhoneGps: () -> Unit,
     onUploadPic: suspend (slot: Int, bmpBytes: ByteArray, onProgress: (Int) -> Unit) -> Result<Int>,
@@ -66,7 +71,46 @@ fun PanelScreen(
 ) {
     val ctx = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
+    var showBtDialog by remember { mutableStateOf(false) }
     val tabs = listOf("Эфир", "Расписание", "Настройки", "SSTV / Статус")
+
+    if (showBtDialog) {
+        AlertDialog(
+            onDismissRequest = { showBtDialog = false },
+            title = { Text("Bluetooth (JDY-33 SPP)", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (btDevices.isEmpty())
+                            "Нет сопряжённых BT-устройств. Сначала выполните сопряжение JDY-33 в настройках Bluetooth телефона."
+                        else
+                            "Выберите модуль Bluetooth маяка:",
+                        fontSize = 13.sp
+                    )
+                    btDevices.forEach { (name, mac) ->
+                        OutlinedButton(
+                            onClick = {
+                                showBtDialog = false
+                                onConnectBt(mac, name)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("$name ($mac)", maxLines = 1)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBtDialog = false
+                    onDisconnectBt()
+                }) { Text("Отключить BT") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBtDialog = false }) { Text("Закрыть") }
+            }
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -79,7 +123,7 @@ fun PanelScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val lampColor = when {
                         !state.connected -> Color(0xFF888888)
@@ -88,19 +132,29 @@ fun PanelScreen(
                         else -> Color(0xFF00AA00)
                     }
                     val lampText = when {
-                        !state.connected -> "OTG / LINK"
+                        !state.connected -> "OTG / BT"
                         state.lampOn || state.rawState == 7 -> "ON AIR"
                         state.rawState == 6 -> "PREPARE"
                         state.rawState == 8 -> "STOPPING"
-                        else -> "READY"
+                        else -> if (state.linkLabel.startsWith("BT")) "BT READY" else "READY"
                     }
                     Box(
                         Modifier
                             .background(lampColor)
                             .clickable(enabled = !state.connected) { openOtgSettings(ctx) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(lampText, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onRefreshBt()
+                            showBtDialog = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("BT", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                     Column(Modifier.weight(1f)) {
                         Text(state.statusText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)

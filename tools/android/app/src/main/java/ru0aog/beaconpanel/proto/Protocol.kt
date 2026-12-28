@@ -426,6 +426,8 @@ object Protocol {
             SetParamDef("LED_INV", "Полярность индикатора TX (0=HIGH, 1=LOW)", "0", false, INV_CHOICES),
             SetParamDef("PIN_MODE_SW", "Тумблер режима Маяк / CW-TX на GND", "22", true, PIN_CHOICES),
             SetParamDef("PIN_1WIRE", "Датчик температуры 1-Wire (DS18B20)", "6", true, PIN_CHOICES),
+            SetParamDef("PIN_BT_RX", "Bluetooth JDY-33: UART RX (-1 = выкл)", "-1", true, PIN_CHOICES),
+            SetParamDef("PIN_BT_TX", "Bluetooth JDY-33: UART TX (-1 = выкл)", "-1", true, PIN_CHOICES),
             SetParamDef("REVERSE", "Глобальный реверс тонов (0/1)", "0", false, INV_CHOICES)
         ),
         "Усилитель мощности и питание модулей" to listOf(
@@ -608,12 +610,14 @@ object Protocol {
                 )
             ),
             Triple(
-                "4. Датчики и GPS",
+                "4. Датчики, GPS и Bluetooth (JDY-33)",
                 null,
                 listOf(
                     "PIN_1WIRE" to getV("PIN_1WIRE", "-1"),
                     "PIN_GPS_RX" to getV("PIN_GPS_RX", "-1"),
-                    "PIN_GPS_PPS" to getV("PIN_GPS_PPS", "-1")
+                    "PIN_GPS_PPS" to getV("PIN_GPS_PPS", "-1"),
+                    "PIN_BT_RX" to getV("PIN_BT_RX", "-1"),
+                    "PIN_BT_TX" to getV("PIN_BT_TX", "-1")
                 )
             ),
             Triple(
