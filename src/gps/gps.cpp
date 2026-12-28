@@ -137,9 +137,13 @@ static void parse_rmc(char* line) {
   s_hw_fix_ms = millis();
   s_sats_or_fix = 1;
 
-  snprintf(s_coords, sizeof(s_coords), "%.4f%c %.4f%c",
-           fabs(lat), (lat >= 0.0 ? 'N' : 'S'),
-           fabs(lon), (lon >= 0.0 ? 'E' : 'W'));
+  uint32_t lat_x100k = (uint32_t)(fabs(lat) * 100000.0 + 0.5);
+  uint32_t lon_x100k = (uint32_t)(fabs(lon) * 100000.0 + 0.5);
+  snprintf(s_coords, sizeof(s_coords), "%lu.%05lu%c %lu.%05lu%c",
+           (unsigned long)(lat_x100k / 100000UL), (unsigned long)(lat_x100k % 100000UL),
+           (lat >= 0.0 ? 'N' : 'S'),
+           (unsigned long)(lon_x100k / 100000UL), (unsigned long)(lon_x100k % 100000UL),
+           (lon >= 0.0 ? 'E' : 'W'));
   calc_maidenhead(lat, lon, s_locator);
 
   // Синхронизация времени RTC (если поля времени и даты заполнены)
@@ -282,9 +286,13 @@ bool gps_set_external(double lat_deg, double lon_deg) {
   s_fix_valid = true;
   s_ext_fix = true;
   s_sats_or_fix = 1;
-  snprintf(s_coords, sizeof(s_coords), "%.4f%c %.4f%c",
-           fabs(lat_deg), (lat_deg >= 0.0 ? 'N' : 'S'),
-           fabs(lon_deg), (lon_deg >= 0.0 ? 'E' : 'W'));
+  uint32_t lat_x100k = (uint32_t)(fabs(lat_deg) * 100000.0 + 0.5);
+  uint32_t lon_x100k = (uint32_t)(fabs(lon_deg) * 100000.0 + 0.5);
+  snprintf(s_coords, sizeof(s_coords), "%lu.%05lu%c %lu.%05lu%c",
+           (unsigned long)(lat_x100k / 100000UL), (unsigned long)(lat_x100k % 100000UL),
+           (lat_deg >= 0.0 ? 'N' : 'S'),
+           (unsigned long)(lon_x100k / 100000UL), (unsigned long)(lon_x100k % 100000UL),
+           (lon_deg >= 0.0 ? 'E' : 'W'));
   calc_maidenhead(lat_deg, lon_deg, s_locator);
   return true;
 }

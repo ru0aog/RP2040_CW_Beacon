@@ -57,7 +57,9 @@ static void tpl_emit(TplW* w, uint8_t mid, const TxTplCtx* ctx) {
   char b[24];  
   switch (mid) {  
     case M_CALL: tw_puts(w, tx_cfg.callsign.c_str()); break;  
-    case M_LOC:  tw_puts(w, tx_cfg.qth.c_str());      break;  
+    case M_LOC:
+      tw_puts(w, gps_has_fix() ? gps_locator_str() : tx_cfg.qth.c_str());
+      break;
     case M_FREQ: tw_u32(w, ctx->freq_hz);             break;  
     case M_MODE: {    
       const Mode* m = mode_by_id(ctx->mode_id);    
