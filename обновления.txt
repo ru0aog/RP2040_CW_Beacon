@@ -51,5 +51,7 @@ C:\VSCodePortable\android-sdk\platform-tools\adb.exe install app\build\outputs\a
 
 
 
+python tools/kiss_messenger.py
+
 сетка чистых узлов
 PDDSNODES 28300000 28500000
