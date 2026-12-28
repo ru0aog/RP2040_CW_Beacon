@@ -57,6 +57,7 @@ class SerialWorker(private val context: Context) {
     @Volatile private var running = false
     @Volatile private var wantStop = false
     @Volatile private var rawTransferActive = false
+    @Volatile private var aprsHold = false
 
     private val rawLineQueue = kotlinx.coroutines.channels.Channel<String>(
         kotlinx.coroutines.channels.Channel.UNLIMITED
@@ -118,6 +119,29 @@ class SerialWorker(private val context: Context) {
         if (transport.value == Transport.BLUETOOTH) {
             closePort()
             link.value = Link.DISCONNECTED
+        }
+    }
+
+    fun pauseForAprs() {
+        aprsHold = true
+        closePort()
+        link.value = Link.DISCONNECTED
+    }
+
+    fun resumeFromAprs() {
+        aprsHold = false
+    }
+
+    fun sendRawBytes(bytes: ByteArray) {
+        if (rawTransferActive || !isPortOpen()) return
+        scope.launch(writeDispatcher) {
+            if (rawTransferActive || !isPortOpen()) return@launch
+            try {
+                writeBytes(bytes)
+                delay(15)
+            } catch (e: Exception) {
+                Log.w(TAG, "write raw failed: ${e.message}")
+            }
         }
     }
 
@@ -321,7 +345,7 @@ class SerialWorker(private val context: Context) {
 
     private suspend fun connectLoop() {
         while (running && !wantStop) {
-            if (link.value == Link.CONNECTED) {
+            if (link.value == Link.CONNECTED || aprsHold) {
                 delay(250)
                 continue
             }

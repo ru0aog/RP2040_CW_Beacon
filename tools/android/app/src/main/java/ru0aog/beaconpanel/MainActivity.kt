@@ -254,6 +254,7 @@ class MainActivity : ComponentActivity() {
                             )
                             worker.send("GREV")
                             worker.send("GFREQ")
+                            worker.send("SYSMODE")
                             worker.send("TIME")
                             worker.send("GGPS")
                             delay(250)
@@ -354,6 +355,42 @@ class MainActivity : ComponentActivity() {
                     onToggleRev = {
                         worker.send(if (ui.revOn) "GREV 0" else "GREV 1")
                     },
+                    onSetSysMode = { targetMode ->
+                        if (targetMode == "APRS") {
+                            if (!ui.connected) {
+                                ui = ui.copy(bannerMsg = "Сначала подключите маяк по USB или BT")
+                            } else {
+                                worker.send("SYSMODE APRS")
+                                scope.launch {
+                                    delay(300L)
+                                    worker.pauseForAprs()
+                                    ui = ui.copy(
+                                        sysMode = "APRS",
+                                        aprsPaused = true,
+                                        bannerMsg = "Режим АПРС (KISS TNC): канал освобождён для APRSdroid"
+                                    )
+                                }
+                            }
+                        } else {
+                            if (ui.aprsPaused) {
+                                ui = ui.copy(aprsPaused = false, bannerMsg = "Выход из АПРС в $targetMode...")
+                                worker.resumeFromAprs()
+                                scope.launch {
+                                    delay(600L)
+                                    worker.sendRawBytes(byteArrayOf(0xC0.toByte(), 0xFF.toByte(), 0xC0.toByte(), 0x0D, 0x0A))
+                                    delay(100L)
+                                    worker.send("SYSMODE $targetMode")
+                                    worker.send("STMON 1")
+                                    worker.send("SYSMODE")
+                                }
+                            } else {
+                                worker.sendRawBytes(byteArrayOf(0xC0.toByte(), 0xFF.toByte(), 0xC0.toByte(), 0x0D, 0x0A))
+                                worker.send("SYSMODE $targetMode")
+                                worker.send("STMON 1")
+                                worker.send("SYSMODE")
+                            }
+                        }
+                    },
                     onSetKeyFreq = { freqStr ->
                         val f = freqStr.toLongOrNull()
                         if (f != null && f in 8000L..256000000L && ui.connected) {
@@ -394,6 +431,10 @@ class MainActivity : ComponentActivity() {
         val mFreq = Regex("^GFREQ=(\\d+)$").find(trimmed)
         if (mFreq != null) {
             return ui.copy(beaconFreq = mFreq.groupValues[1])
+        }
+        val mSys = Regex("""^(?:OK:\s*)?SYSMODE=(BEACON|CW|APRS)\b""").find(trimmed)
+        if (mSys != null) {
+            return ui.copy(sysMode = mSys.groupValues[1], aprsPaused = (mSys.groupValues[1] == "APRS"))
         }
         val mTime = Regex("""(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})""").find(trimmed)
         if (mTime != null && !trimmed.startsWith("[")) {

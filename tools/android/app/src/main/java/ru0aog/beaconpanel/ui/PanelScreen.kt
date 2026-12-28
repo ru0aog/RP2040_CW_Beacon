@@ -25,6 +25,8 @@ import ru0aog.beaconpanel.proto.Protocol
 data class PanelState(
     val connected: Boolean = false,
     val linkLabel: String = "ОТКЛ",
+    val sysMode: String = "BEACON",
+    val aprsPaused: Boolean = false,
     val lampOn: Boolean = false,
     val rawState: Int? = null,
     val revOn: Boolean = false,
@@ -63,6 +65,7 @@ fun PanelScreen(
     onStartTx: (rsidCmd: String?, mainCmd: String, isLoop: Boolean) -> Unit,
     onStopTx: () -> Unit,
     onToggleRev: () -> Unit,
+    onSetSysMode: (String) -> Unit,
     onSetKeyFreq: (String) -> Unit,
     onTxDataChange: (Protocol.TxFileData) -> Unit,
     onWriteTx: (Protocol.TxFileData) -> Unit,
@@ -126,12 +129,14 @@ fun PanelScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val lampColor = when {
+                        state.aprsPaused -> Color(0xFF0284C7)
                         !state.connected -> Color(0xFF888888)
                         state.lampOn || state.rawState == 7 -> Color(0xFFC00000)
                         state.rawState == 6 || state.rawState == 8 -> Color(0xFFD97706)
                         else -> Color(0xFF00AA00)
                     }
                     val lampText = when {
+                        state.aprsPaused -> "APRS KISS"
                         !state.connected -> "OTG / BT"
                         state.lampOn || state.rawState == 7 -> "ON AIR"
                         state.rawState == 6 -> "PREPARE"
@@ -173,6 +178,33 @@ fun PanelScreen(
                     progress = { if (state.progMax > 0) state.progValue.toFloat() / state.progMax else 0f },
                     modifier = Modifier.fillMaxWidth().height(4.dp)
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        "BEACON" to "МАЯК",
+                        "CW" to "ТЛГ",
+                        "APRS" to "АПРС (KISS)"
+                    ).forEach { (modeCode, modeTitle) ->
+                        FilterChip(
+                            selected = (state.sysMode == modeCode),
+                            onClick = { onSetSysMode(modeCode) },
+                            label = {
+                                Text(
+                                    modeTitle,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (state.sysMode == modeCode) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.weight(1f).height(28.dp)
+                        )
+                    }
+                }
 
                 if (state.txEcho.isNotEmpty()) {
                     Text(

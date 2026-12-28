@@ -468,7 +468,9 @@ object Protocol {
             SetParamDef("ENC_DIV", "Делитель валкодера (4=мех, 32..128=оптич.)", "4", false, listOf("1", "2", "4", "8", "16", "32", "64", "128", "256")),
             SetParamDef("SI5351_XTAL", "Кварц Si5351, Гц (25000000 или 27000000)", "25000000", false, listOf("25000000", "27000000")),
             SetParamDef("SI5351_PPB", "Коррекция частоты Si5351 (ppb, +/-)", "0"),
-            SetParamDef("XOSC_PPB", "Коррекция кварца RP2040 XOSC (ppb, +/-)", "0")
+            SetParamDef("XOSC_PPB", "Коррекция кварца RP2040 XOSC (ppb, +/-)", "0"),
+            SetParamDef("APRS_FREQ", "Частота АПРС / KISS TNC, Гц (144800000=УКВ)", "144800000"),
+            SetParamDef("APRS_BAUD", "Скорость АПРС / KISS TNC (1200=УКВ, 300=КВ)", "1200", false, listOf("1200", "300", "600", "2400"))
         )
 
     )
@@ -654,11 +656,13 @@ object Protocol {
             ),
             Triple(
                 "7. Система и AX.25 / APRS",
-                null,
+                "; APRS_FREQ: частота АПРС / KISS TNC, Гц (144800000=УКВ, 10147600=КВ); APRS_BAUD: 1200 или 300",
                 listOf(
                     "SCAN_EXCLUDE" to getV("SCAN_EXCLUDE", "16,25"),
                     "LOG_FORMAT" to getV("LOG_FORMAT", "0"),
                     "DEBUG" to getV("DEBUG", "1"),
+                    "APRS_FREQ" to getV("APRS_FREQ", "144800000"),
+                    "APRS_BAUD" to getV("APRS_BAUD", "1200"),
                     "AX25_DEST_CALL" to getV("AX25_DEST_CALL", "APRS"),
                     "AX25_DEST_SSID" to getV("AX25_DEST_SSID", "0"),
                     "AX25_INVERT" to getV("AX25_INVERT", "0")

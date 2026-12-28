@@ -525,9 +525,18 @@ class BeaconPanel(tk.Tk):
         self.rev_btn = ttk.Button(row3, text="REV", width=6,    
                                   command=self._toggle_rev)    
         self.rev_btn.pack(side="left", padx=2)    
-        ttk.Button(row3, text="HELP", width=7,  
+        ttk.Separator(row3, orient="vertical").pack(side="left", fill="y", padx=4)
+        self.sys_bcn_btn = ttk.Button(row3, text="МАЯК*", width=6,
+                                      command=lambda: self._set_sysmode("BEACON"))
+        self.sys_bcn_btn.pack(side="left", padx=1)
+        self.sys_cw_btn = ttk.Button(row3, text="ТЛГ", width=5,
+                                     command=lambda: self._set_sysmode("CW"))
+        self.sys_cw_btn.pack(side="left", padx=1)
+        self.sys_aprs_btn = ttk.Button(row3, text="АПРС", width=6,
+                                       command=lambda: self._set_sysmode("APRS"))
+        self.sys_aprs_btn.pack(side="left", padx=1)
+        ttk.Button(row3, text="HELP", width=6,  
                    command=lambda: self._send("HELP")).pack(side="right", padx=2)  
-
   
         # окно передаваемого текста — накапливает ch=U+XXXX из [ST]    
         txf = ttk.LabelFrame(self, text="Передаётся")    
@@ -889,6 +898,58 @@ class BeaconPanel(tk.Tk):
         self._send("GREV 1" if self._rev_on else "GREV 0")      
         self.rev_btn.config(text="REV*" if self._rev_on else "REV")      
 
+    def _update_sysmode_btns(self, mode_name):
+        self._cur_sysmode = mode_name
+        self.sys_bcn_btn.config(text="МАЯК*" if mode_name == "BEACON" else "МАЯК")
+        self.sys_cw_btn.config(text="ТЛГ*" if mode_name == "CW" else "ТЛГ")
+        self.sys_aprs_btn.config(text="АПРС*" if mode_name == "APRS" else "АПРС")
+
+    def _set_sysmode(self, target):
+        if target == "APRS":
+            if self.conn_btn["text"] != "Отключить":
+                self._log("!! Для входа в режим АПРС сначала подключите маяк", "sys")
+                return
+            self._update_sysmode_btns("APRS")
+            self._send("SYSMODE APRS")
+            # Через 300 мс освобождаем COM-порт для внешней APRS-программы (PinPoint APRS / YAAC)
+            self.after(300, self._release_port_for_aprs)
+            return
+
+        # Возврат в МАЯК или ТЛГ: если порт был освобождён под АПРС — открываем заново и шлём KISS exit
+        if self.conn_btn["text"] == "Подключить" and self.port_var.get().strip():
+            self._connect()
+            def _finish_exit():
+                if self.worker and self.worker._ser:
+                    try:
+                        self.worker._ser.write(b"\xC0\xFF\xC0\r\n")
+                    except Exception:
+                        pass
+                self._send(f"SYSMODE {target}")
+                self._send("STMON 1")
+                self._send("SYSMODE")
+            self.after(500, _finish_exit)
+            return
+
+        if self.worker and self.worker._ser:
+            try:
+                self.worker._ser.write(b"\xC0\xFF\xC0\r\n")
+            except Exception:
+                pass
+        self._send(f"SYSMODE {target}")
+        self._send("STMON 1")
+        self._send("SYSMODE")
+
+    def _release_port_for_aprs(self):
+        if self.conn_btn["text"] == "Отключить":
+            self._cancel_probe()
+            self.worker.disconnect()
+            self._restart_worker()
+            self.conn_btn.config(text="Подключить")
+            self._set_lamp("#00bfff", "APRS KISS")
+            self.st_info_var.set("COM освобождён для APRS")
+            self.status_var.set(" режим АПРС (KISS TNC) — порт свободен для APRS-программы")
+            self._log("Режим АПРС (KISS TNC): COM-порт освобождён. Для возврата нажмите «МАЯК» или «ТЛГ».", "sys")
+
     def _toggle_txloop(self):
         self._tx_loop_on = not self._tx_loop_on
         self.txloop_btn.config(text="TXLOOP*" if self._tx_loop_on else "TXLOOP")
@@ -1164,6 +1225,9 @@ class BeaconPanel(tk.Tk):
                     if mfreq:  
                         self._beacon_freq = mfreq.group(1)  
                         self.freq_var.set(self._beacon_freq)  
+                    msys = re.match(r"^(?:OK:\s*)?SYSMODE=(BEACON|CW|APRS)\b", text.strip())
+                    if msys:
+                        self._update_sysmode_btns(msys.group(1))
                     self._log(text)  
                 elif kind == "conn":
                     self.status_var.set(f" подключено: {text}")            
@@ -1179,6 +1243,7 @@ class BeaconPanel(tk.Tk):
                     self._stmon_on = True    
                     self.tx_q.put("GREV")      # запросить текущее состояние [REVERSE] из SET.TXT  
                     self.tx_q.put("GFREQ")     # запросить сохранённую частоту [FREQ_PANEL] из SET.TXT  
+                    self.tx_q.put("SYSMODE")   # запросить текущий системный режим (BEACON / CW / APRS)
                     self._set_reading = False
                     self._set_request_pending = False
                     self._tx_reading = False
@@ -2065,6 +2130,8 @@ class PinSettingsEditor(tk.Toplevel):
             ("SI5351_XTAL",  "Кварц Si5351, Гц (25000000 или 27000000)", "25000000", ["25000000", "27000000"]),
             ("SI5351_PPB",   "Коррекция частоты Si5351 (ppb, +/-)", "0", None),
             ("XOSC_PPB",     "Коррекция кварца RP2040 XOSC (ppb, +/-)", "0", None),
+            ("APRS_FREQ",    "Частота АПРС / KISS TNC, Гц (144800000=УКВ)", "144800000", None),
+            ("APRS_BAUD",    "Скорость АПРС / KISS TNC (1200=УКВ, 300=КВ)", "1200", ["1200", "300", "600", "2400"]),
         ]),
     ]
 
@@ -2357,10 +2424,13 @@ class PinSettingsEditor(tk.Toplevel):
                 ("KEY_WD_S", get_v("KEY_WD_S", "60")),
                 ("KEY_FREQ", get_v("KEY_FREQ", "0")),
             ]),
-            ("7. Система и AX.25 / APRS", None, [
+            ("7. Система и AX.25 / APRS",
+             "; APRS_FREQ: частота АПРС / KISS TNC, Гц (144800000=УКВ, 10147600=КВ); APRS_BAUD: 1200 или 300", [
                 ("SCAN_EXCLUDE", get_v("SCAN_EXCLUDE", "16,25")),
                 ("LOG_FORMAT", get_v("LOG_FORMAT", "0")),
                 ("DEBUG", get_v("DEBUG", "1")),
+                ("APRS_FREQ", get_v("APRS_FREQ", "144800000")),
+                ("APRS_BAUD", get_v("APRS_BAUD", "1200")),
                 ("AX25_DEST_CALL", get_v("AX25_DEST_CALL", "APRS")),
                 ("AX25_DEST_SSID", get_v("AX25_DEST_SSID", "0")),
                 ("AX25_INVERT", get_v("AX25_INVERT", "0")),
