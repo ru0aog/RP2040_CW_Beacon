@@ -177,7 +177,7 @@ static void cmd_status() {
 
 static void cmd_fmtable() {
 static const char* names[FM_COUNT] =
-  {"SET.TXT","TX.TXT","README.TXT","SHEM.GIF","DEVICES.TBL","LOG.TXT","PIC_01.BMP","PIC_02.BMP","PIC_03.BMP"};
+  {"SET.TXT","TX.TXT","README.TXT","SHEM.GIF","DEVICES.TBL","LOG.TXT","PIC_00.BMP","PIC_01.BMP","PIC_02.BMP","PIC_03.BMP"};
   for (uint8_t i = 0; i < FM_COUNT; i++) {
     Serial.printf("%-12s size=%lu max=%lu\r\n", names[i],
       (unsigned long)fm_file_size((FmFileId)i),
@@ -1131,6 +1131,7 @@ void serial_cmd_poll() {
 typedef enum {        
     FM_FW,          // прошивка        
     FM_FREE,        // пусто (всё 0xFF)        
+    FM_PIC_DATA,    // пользовательская картинка PIC_00.BMP (#0)
     FM_LOG_EMPTY,   // регион лога, пустой        
     FM_LOG_DATA,    // регион лога, есть данные        
     FM_STORE,       // слоты flash_store (SET/TX/DEVICES/PASSPORT)        
@@ -1139,18 +1140,22 @@ typedef enum {
   
 static fmap_class_t fmap_classify(uint32_t off, bool empty) {        
     const uint32_t store_off = PICO_FLASH_SIZE_BYTES - FS_STORE_BYTES;        
+    const uint32_t pic_off   = flash_pic_region_off();
     if (off >= store_off) return FM_STORE;        
     if (off >= FS_LOG_FLASH_OFF &&        
         off <  FS_LOG_FLASH_OFF + FS_LOG_FLASH_LEN)        
         return empty ? FM_LOG_EMPTY : FM_LOG_DATA;        
+    if (off >= pic_off && off < FS_LOG_FLASH_OFF)
+        return empty ? FM_FREE : FM_PIC_DATA;
     if (empty) return FM_FREE;        
-    return (off < FS_LOG_FLASH_OFF) ? FM_FW : FM_DATA;        
+    return (off < pic_off) ? FM_FW : FM_DATA;        
 }        
   
 static const char* fmap_name(fmap_class_t c) {    
     switch (c) {    
         case FM_FW:        return "firmware";    
         case FM_FREE:      return "free";    
+        case FM_PIC_DATA:  return "pic_00(BMP)";
         case FM_LOG_EMPTY: return "log(empty)";    
         case FM_LOG_DATA:  return "log(DATA)";      
         case FM_STORE:     return "flash_store";      
@@ -1216,7 +1221,7 @@ static void cmd_fmap(void) {
             for (uint32_t i = 0; i < SEC / 4; i++)    
                 if (w[i] != 0xFFFFFFFFu) { empty = false; break; }    
             cls = fmap_classify(off, empty);      
-            if (!empty && off < FS_LOG_FLASH_OFF) fw_end = off + SEC;   // прошивка — только до окна лога
+            if (cls == FM_FW) fw_end = off + SEC;   // прошивка — только до окна картинки
         }    
         if (s == NSEC || cls != run_cls) {    
             if (run_cls != (fmap_class_t)-1)    
@@ -1229,7 +1234,8 @@ static void cmd_fmap(void) {
         }    
         if ((s & 0x3F) == 0) Serial.flush();    
     }    
-    Serial.printf("# fmap: firmware end ~0x%06lx, free before log ~%lu KB\n",        
+    Serial.printf("# fmap: firmware end ~0x%06lx, free before pic ~%lu KB\n",        
                   (unsigned long)fw_end,        
-                  (unsigned long)((FS_LOG_FLASH_OFF - fw_end) / 1024));
+                  (unsigned long)((flash_pic_region_off() - fw_end) / 1024));
 }
+
