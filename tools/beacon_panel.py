@@ -497,6 +497,17 @@ class BeaconPanel(tk.Tk):
         self.st_info_var = tk.StringVar(value="")  
         ttk.Label(row1, textvariable=self.st_info_var,  
                   font=("Consolas", 10)).pack(side="left", padx=12)  
+
+        self.sys_aprs_btn = ttk.Button(row1, text="АПРС", width=6,
+                                       command=lambda: self._set_sysmode("APRS"))
+        self.sys_aprs_btn.pack(side="right", padx=2)
+        self.sys_cw_btn = ttk.Button(row1, text="ТЛГ", width=5,
+                                     command=lambda: self._set_sysmode("CW"))
+        self.sys_cw_btn.pack(side="right", padx=2)
+        self.sys_bcn_btn = ttk.Button(row1, text="МАЯК*", width=6,
+                                      command=lambda: self._set_sysmode("BEACON"))
+        self.sys_bcn_btn.pack(side="right", padx=2)
+        ttk.Label(row1, text="Режим:", font=("Segoe UI", 9)).pack(side="right", padx=(0, 4))
   
         self.prog = ttk.Progressbar(st, mode="determinate", maximum=100)  
         self.prog.pack(fill="x", padx=4, pady=2)  
@@ -525,17 +536,7 @@ class BeaconPanel(tk.Tk):
         self.rev_btn = ttk.Button(row3, text="REV", width=6,    
                                   command=self._toggle_rev)    
         self.rev_btn.pack(side="left", padx=2)    
-        ttk.Separator(row3, orient="vertical").pack(side="left", fill="y", padx=4)
-        self.sys_bcn_btn = ttk.Button(row3, text="МАЯК*", width=6,
-                                      command=lambda: self._set_sysmode("BEACON"))
-        self.sys_bcn_btn.pack(side="left", padx=1)
-        self.sys_cw_btn = ttk.Button(row3, text="ТЛГ", width=5,
-                                     command=lambda: self._set_sysmode("CW"))
-        self.sys_cw_btn.pack(side="left", padx=1)
-        self.sys_aprs_btn = ttk.Button(row3, text="АПРС", width=6,
-                                       command=lambda: self._set_sysmode("APRS"))
-        self.sys_aprs_btn.pack(side="left", padx=1)
-        ttk.Button(row3, text="HELP", width=6,  
+        ttk.Button(row3, text="HELP", width=7,  
                    command=lambda: self._send("HELP")).pack(side="right", padx=2)  
   
         # окно передаваемого текста — накапливает ch=U+XXXX из [ST]    
@@ -919,7 +920,7 @@ class BeaconPanel(tk.Tk):
         if self.conn_btn["text"] == "Подключить" and self.port_var.get().strip():
             self._connect()
             def _finish_exit():
-                if self.worker and self.worker._ser:
+                if getattr(self, "_cur_sysmode", None) == "APRS" and self.worker and self.worker._ser:
                     try:
                         self.worker._ser.write(b"\xC0\xFF\xC0\r\n")
                     except Exception:
@@ -930,7 +931,8 @@ class BeaconPanel(tk.Tk):
             self.after(500, _finish_exit)
             return
 
-        if self.worker and self.worker._ser:
+        # Нижний блок: обычный переход МАЯК <-> ТЛГ (шлём KISS exit только если выходим из APRS)
+        if getattr(self, "_cur_sysmode", None) == "APRS" and self.worker and self.worker._ser:
             try:
                 self.worker._ser.write(b"\xC0\xFF\xC0\r\n")
             except Exception:

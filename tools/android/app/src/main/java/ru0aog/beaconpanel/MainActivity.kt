@@ -384,7 +384,6 @@ class MainActivity : ComponentActivity() {
                                     worker.send("SYSMODE")
                                 }
                             } else {
-                                worker.sendRawBytes(byteArrayOf(0xC0.toByte(), 0xFF.toByte(), 0xC0.toByte(), 0x0D, 0x0A))
                                 worker.send("SYSMODE $targetMode")
                                 worker.send("STMON 1")
                                 worker.send("SYSMODE")
