@@ -80,11 +80,13 @@ static uint32_t s_active_freq  = 0;
 static uint32_t s_grid_freq    = 0;  
 static uint32_t s_prep_due_ms  = 0; // дедлайн отложенного расчёта сетки VFO (10 с после остановки валкодера)
 
-// аппаратный переключатель режимов [PIN_MODE_SW] (LOW на GND = CW-TX, HIGH = Маяк)
-static int8_t   s_mode_sw_pin  = -1;
-static bool     s_cw_tx_active = false;  // подтверждённое состояние тумблера (true = CW-TX)
-static bool     s_mode_sw_raw  = false;
-static uint32_t s_mode_sw_t    = 0;
+// аппаратный переключатель режимов [PIN_MODE_SW] (LOW на GND = принудительный CW-TX)
+// и программный режим s_prog_mode (BEACON / CW / APRS при PIN_MODE_SW == HIGH или -1)
+static int8_t    s_mode_sw_pin  = -1;
+static bool      s_cw_tx_active = false;  // подтверждённое состояние тумблера (true = LOW = CW-TX)
+static bool      s_mode_sw_raw  = false;
+static uint32_t  s_mode_sw_t    = 0;
+static SysOpMode s_prog_mode    = SYS_MODE_BEACON;
 
 void keyer_note_cw_freq(uint32_t hz) {  
   s_last_cw_freq = hz;  
@@ -92,12 +94,54 @@ void keyer_note_cw_freq(uint32_t hz) {
   s_grid_freq = 0;              // CW-задача перестроила VFO — кэш невалиден  
 }  
 
-bool keyer_cw_tx_mode(void) {
+static void tx_release_hot(void); // forward decl
+
+bool sysmode_is_hw_locked(void) {
   return (s_mode_sw_pin >= 0) && s_cw_tx_active;
 }
 
+SysOpMode sysmode_get(void) {
+  if (sysmode_is_hw_locked()) return SYS_MODE_CW;
+  return s_prog_mode;
+}
+
+bool sysmode_set(SysOpMode m) {
+  if (m > SYS_MODE_APRS) return false;
+  if (sysmode_is_hw_locked()) return false; // тумблер LOW принудительно держит ТЛГ
+  if (s_prog_mode == m) return true;
+  s_prog_mode = m;
+  if (m == SYS_MODE_CW) {
+    uint32_t f0 = keyer_get_freq_hz();
+    if (f0) { power_set_subband(f0); s_subband_freq = f0; }
+    s_prep_due_ms = millis() + 10000UL;
+    if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) {
+      beacon_request_tx_stop(TX_STOP_KEY);
+    }
+  } else {
+    if (s_key_down || s_tx_own) tx_release_hot();
+    s_dit_lvl = s_dah_lvl = false;
+    s_dit_mem = s_dah_mem = s_squeeze_mem = false;
+    power_subband_off();
+    s_subband_freq = 0;
+    if (m == SYS_MODE_APRS && rt.is_transmitting) {
+      beacon_request_tx_stop(TX_STOP_CMD);
+    }
+  }
+  return true;
+}
+
+bool keyer_cw_tx_mode(void) {
+  return sysmode_get() == SYS_MODE_CW;
+}
+
+bool sysmode_aprs_mode(void) {
+  return sysmode_get() == SYS_MODE_APRS;
+}
+
 bool keyer_locked_by_beacon_mode(void) {
-  return (s_mode_sw_pin >= 0) && !s_cw_tx_active;
+  SysOpMode cur = sysmode_get();
+  if (cur == SYS_MODE_APRS) return true;
+  return (s_mode_sw_pin >= 0) && (cur == SYS_MODE_BEACON);
 }
 
 uint32_t keyer_get_freq_hz(void) {
@@ -442,7 +486,7 @@ void keyer_poll(void) {
       Serial.printf("[MODE_SW] переключён в режим %s\n",
                     s_cw_tx_active ? "CW-TX (ключ)" : "BEACON (маяк)");
       if (s_cw_tx_active) {
-        // Перешли в режим CW-передатчика: заранее выставляем реле ФНЧ на рабочую частоту
+        // Перешли в аппаратный режим CW-передатчика: заранее выставляем реле ФНЧ на рабочую частоту
         uint32_t f0 = keyer_get_freq_hz();
         if (f0) { power_set_subband(f0); s_subband_freq = f0; }
         s_prep_due_ms = millis() + 10000UL;
@@ -450,15 +494,17 @@ void keyer_poll(void) {
           beacon_request_tx_stop(TX_STOP_KEY);
         }
       } else {
-        // Перешли в режим Маяка: немедленно отпускаем тракт ключа и реле ФНЧ
-        if (s_key_down || s_tx_own) tx_release_hot();
-        s_dit_lvl = s_dah_lvl = false;
-        s_dit_mem = s_dah_mem = s_squeeze_mem = false;
+        // Тумблер отпущен в HIGH: возвращаемся к программному режиму s_prog_mode
+        if (s_prog_mode != SYS_MODE_CW) {
+          if (s_key_down || s_tx_own) tx_release_hot();
+          s_dit_lvl = s_dah_lvl = false;
+          s_dit_mem = s_dah_mem = s_squeeze_mem = false;
+        }
       }
     }
   }
 
-  // В режиме МАЯКА (при назначенном PIN_MODE_SW) внешний ключ полностью заблокирован
+  // В режиме МАЯКА (при назначенном PIN_MODE_SW) или АПРС внешний ключ заблокирован
   if (s_mode == KM_OFF || keyer_locked_by_beacon_mode()) {  
     if (s_key_down || s_tx_own) tx_release_hot();   // немедленно освобождаем тракт
     if (!keyer_cw_tx_mode() && s_subband_freq != 0) {

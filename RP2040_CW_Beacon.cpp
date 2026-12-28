@@ -81,6 +81,31 @@ static bool        s_tx_loop = false;     // TXLOOP: кадр перезапус
   
 void txloop_set(bool on) { s_tx_loop = on; }   // вызывается из serial_cmd    
 static uint32_t    s_idle_enter_ms = 0;   // метка входа в IDLE (для SLEEP)    
+
+// Очередь сырых пакетов AX.25 от KISS TNC (режим SYS_MODE_APRS)
+struct KissFrameSlot {
+  uint16_t len;
+  uint8_t  data[145];
+};
+static KissFrameSlot s_kiss_q[4];
+static uint8_t       s_kiss_head = 0;
+static uint8_t       s_kiss_tail = 0;
+static uint8_t       s_kiss_cnt  = 0;
+static bool          s_kiss_tx_active = false;
+static KissFrameSlot s_kiss_cur;
+
+bool kiss_enqueue_frame(const uint8_t* frame, uint16_t len) {
+  if (!frame || len < 15u || len > 145u || s_kiss_cnt >= 4u) return false;
+  s_kiss_q[s_kiss_head].len = len;
+  memcpy(s_kiss_q[s_kiss_head].data, frame, len);
+  s_kiss_head = (uint8_t)((s_kiss_head + 1u) & 3u);
+  s_kiss_cnt++;
+  return true;
+}
+
+void kiss_clear_queue(void) {
+  s_kiss_head = s_kiss_tail = s_kiss_cnt = 0;
+}
   
 // Колбэки TinyUSB: хост подключил/отключил шину.    
 // Без них rt.usb_connected всегда false → power_sleep_allowed()    
@@ -90,10 +115,14 @@ void tud_umount_cb(void)  { rt.usb_connected = false; }
 void tud_suspend_cb(bool) { rt.usb_connected = false; }  // USB suspend = хост спит    
 void tud_resume_cb(void)  { rt.usb_connected = true; }    
   
+extern uint32_t g_tx_freq_override;
+extern uint8_t  g_tx_mode_override;
+extern uint32_t g_tx_submode;
+
 // ============================================================================  
 // Обработчики состояний  
 // ============================================================================  
-static void st_idle() {      
+static void st_idle() {
   if (s_idle_enter_ms == 0) s_idle_enter_ms = millis();  // метка входа в IDLE    
   // 0. Запись файла с ПК в полёте или конфиг ждёт применения —    
   //    TX не стартуем: иначе прерванная записью посылка перезапустится    
@@ -101,8 +130,23 @@ static void st_idle() {
   //    Дебаунс ~1 с, затем ST_CONFIG_UPDATE применит конфиг —    
   //    и только после этого задача пойдёт с новыми параметрами.    
   if (!fm_save_inflight() && !rt.config_pending) {    
+    // 0.5. Очередь пакетов KISS TNC (в режиме АПРС)
+    if (sysmode_aprs_mode() && s_kiss_cnt > 0 && !rt.is_transmitting) {
+      s_kiss_cur = s_kiss_q[s_kiss_tail];
+      s_kiss_tail = (uint8_t)((s_kiss_tail + 1u) & 3u);
+      s_kiss_cnt--;
+      s_kiss_tx_active = true;
+      g_tx_mode_override = MODE_AX25;
+      g_tx_freq_override = hw_cfg.aprs_freq_hz ? hw_cfg.aprs_freq_hz : 144800000UL;
+      g_tx_submode = hw_cfg.aprs_baud ? hw_cfg.aprs_baud : 1200u;
+      s_tx_task = -1;
+      s_idle_enter_ms = 0;
+      beacon_set_state(ST_TX_PREPARE);
+      return;
+    }
     // 1. Расписание — высший приоритет      
     int8_t task = scheduler_check();      
+ 
     if (task >= 0) {      
       s_tx_task = task;      
       s_idle_enter_ms = 0;    
@@ -312,7 +356,7 @@ static void st_tx_prepare() {
   char msg[1024];  
   msg[0] = 0;
   static char task_tpl[512];
-  if (mode_id != MODE_RSID) {  
+  if (mode_id != MODE_RSID && !s_kiss_tx_active) {  
     const char* tpl = nullptr;
     if (g_tx_text[0]) {
       tpl = g_tx_text;
@@ -378,7 +422,14 @@ static void st_tx_prepare() {
           break;
       case MODE_HELL: load_ok = hell_load_message(msg); break;
       case MODE_WHELL: load_ok = whell_load_message(msg); break;
-      case MODE_AX25: load_ok = ax25_load_message(msg); break;
+      case MODE_AX25:
+        if (s_kiss_tx_active) {
+          load_ok = ax25_load_raw_frame(s_kiss_cur.data, s_kiss_cur.len);
+          s_kiss_tx_active = false;
+        } else {
+          load_ok = ax25_load_message(msg);
+        }
+        break;
       case MODE_OLIVIA:    load_ok = olivia_load_message(msg); break;
       case MODE_CONTESTIA: load_ok = contestia_load_message(msg); break;
       case MODE_MFSK16:    load_ok = mfsk16_load_message(msg); break;

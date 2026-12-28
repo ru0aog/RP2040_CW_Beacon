@@ -401,11 +401,44 @@ static void ax25_abort(void) {
 static bool ax25_is_finished(void) { return s_finished; }
 
 // ----------------------------------------------------------------------------
-// Внешний стык: загрузка сообщения и подготовка частот
+// Внешний стык: загрузка сообщения, сырого KISS-кадра и подготовка частот
 // ----------------------------------------------------------------------------
 bool ax25_load_message(const char* payload) {
   if (!payload || !*payload) return false;
   return ax25_encode(payload, nullptr, 0) > 0;
+}
+
+bool ax25_load_raw_frame(const uint8_t* frame, uint16_t len) {
+  // Минимальный кадр AX.25: 14 байт адресов + 1 байт Control = 15 байт; максимум ~140 байт
+  if (!frame || len < 15u || len > 145u) return false;
+
+  s_n = 0;
+  s_ones = 0;
+  s_nrzi_mark = true;
+  s_g3ruh_sr = 0x1FFFFUL;
+  s_msg_cp[0] = 0;
+  s_cur_ci = 0;
+
+  int nflags = (s_ax25_line_code == AX25_LC_MANCHESTER) ? 20 :
+               (s_ax25_baud >= 19200u) ? 100 :
+               (s_ax25_baud >= 9600u)  ? 80 :
+               (s_ax25_baud >= 1200u)  ? 45 : 12;
+  for (int i = 0; i < nflags; ++i) ax25_put_byte_raw(0x7E);
+
+  uint16_t fcs = 0xFFFFu;
+  for (uint16_t i = 0; i < len; ++i) {
+    ax25_put_byte(frame[i], &fcs);
+  }
+
+  uint16_t fcs_out = fcs ^ 0xFFFFu;
+  ax25_put_byte((uint8_t)(fcs_out & 0xFFu), nullptr);
+  ax25_put_byte((uint8_t)((fcs_out >> 8) & 0xFFu), nullptr);
+
+  ax25_put_byte_raw(0x7E);
+  ax25_put_byte_raw(0x7E);
+
+  s_total = s_n;
+  return s_n > 0;
 }
 
 void ax25_prepare_frequencies(uint32_t center_hz, bool invert) {

@@ -14,6 +14,10 @@ const Mode* mode_ax25(void);
 // Возвращает false, если payload пуст или не влез в AX25_MAX_PAYLOAD.
 bool ax25_load_message(const char* payload);
 
+// Загрузка готового сырого кадра AX.25 (без флагов 0x7E и без FCS), принятого по KISS TNC.
+// Добавляет преамбулу 0x7E, bit-stuffing, контрольную сумму FCS и завершающие флаги.
+bool ax25_load_raw_frame(const uint8_t* frame, uint16_t len);
+
 // Подрежимы AX.25:
 //   300, 600, 1200, 2400             -> классический AFSK + NRZI
 //   94800, 99600, 919200             -> спутниковый FSK G3RUH (4800 / 9600 / 19200 бод, скремблер X^17+X^12+1)

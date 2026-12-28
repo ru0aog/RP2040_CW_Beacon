@@ -20,10 +20,11 @@
 #include "vfo/vfo_dds.h"            // DDS-тонгенератор на PLL_USB + CLOCK_GPOUT
 #include "vfo/vfo_pdds.h"           // PIO-DDS: pll_sys автотюн + MASH на sm.clkdiv
 #include "ui/gui_cmd.h"             // GTX/STMON — машинный интерфейс для панели
+#include "ui/gui_status.h"          // gui_status_set_mon
 #include "sensors/sensors.h"
 #include "gps/gps.h"
 #include "bt/bt_uart.h"
-
+#include "keyer.h"
 #include <hardware/flash.h>    
 #include <pico/platform.h>          // XIP_BASE   
 #include "tusb.h"                   // tud_cdc_available, tud_cdc_read_char
@@ -45,6 +46,8 @@ extern uint8_t  g_cw_wpm;           // скорость CW, WPM (главный 
 extern uint8_t  g_tx_wpm_override;  // WPM из CWTX/GTX — одноразовый (главный файл)  
 extern uint16_t g_rtty_baud_x100; // RTTYTX baud x100 (главный файл)  
 extern int16_t  g_rtty_shift_hz;  // RTTYTX разнос, <0 = INV (главный файл)  
+extern bool kiss_enqueue_frame(const uint8_t* frame, uint16_t len);
+extern void kiss_clear_queue(void);
 
 static void cmd_fmap(void);         // определение в конце файла    
 
@@ -899,6 +902,49 @@ static void cmd_pdds(const char* arg) {
                 (unsigned long long)pdds_current_clk_sys_hz);    
 }
 
+static const char* sysmode_name_str(SysOpMode m) {
+  switch (m) {
+    case SYS_MODE_CW:   return "CW";
+    case SYS_MODE_APRS: return "APRS";
+    default:            return "BEACON";
+  }
+}
+
+static void cmd_sysmode(const char* args) {
+  if (!args || !*args) {
+    SysOpMode cur = sysmode_get();
+    g_cmd_io->printf("SYSMODE=%s locked=%d aprs_freq=%lu aprs_baud=%u\r\n",
+                     sysmode_name_str(cur),
+                     sysmode_is_hw_locked() ? 1 : 0,
+                     (unsigned long)hw_cfg.aprs_freq_hz,
+                     (unsigned)hw_cfg.aprs_baud);
+    return;
+  }
+  SysOpMode target;
+  if      (!strcasecmp(args, "BEACON") || !strcmp(args, "0")) target = SYS_MODE_BEACON;
+  else if (!strcasecmp(args, "CW")     || !strcmp(args, "1")) target = SYS_MODE_CW;
+  else if (!strcasecmp(args, "APRS")   || !strcmp(args, "2")) target = SYS_MODE_APRS;
+  else {
+    g_cmd_io->println(F("ERR SYSMODE: usage SYSMODE [BEACON|CW|APRS]"));
+    return;
+  }
+  if (!sysmode_set(target)) {
+    g_cmd_io->println(F("ERR SYSMODE: locked to CW by PIN_MODE_SW=LOW"));
+    return;
+  }
+  if (target == SYS_MODE_APRS) {
+    kiss_clear_queue();
+    g_cmd_io->printf("OK: SYSMODE=APRS (KISS TNC freq=%lu baud=%u; exit: 0xC0 0xFF 0xC0)\r\n",
+                     (unsigned long)hw_cfg.aprs_freq_hz,
+                     (unsigned)hw_cfg.aprs_baud);
+    g_cmd_io->flush();
+    gui_status_set_mon(false); // тихий бинарный канал для APRSdroid / PinPoint APRS
+  } else {
+    kiss_clear_queue();
+    g_cmd_io->printf("OK: SYSMODE=%s\r\n", sysmode_name_str(target));
+  }
+}
+
 static void serial_cmd_exec(char* cmd) {          
   // обрезка пробелов, верхний регистр    
   while (*cmd == ' ') cmd++;    
@@ -921,6 +967,10 @@ static void serial_cmd_exec(char* cmd) {
   
   if      (!strcmp(cmd, "HELP") || !strcmp(cmd, "?"))  cmd_help();  
   else if (!strcmp(cmd, "PING"))   g_cmd_io->println(F("PONG"));  // heartbeat панели  
+  else if (!strncmp(cmd, "SYSMODE", 7) && (cmd[7] == ' ' || cmd[7] == 0)) {
+            const char* a = cmd + 7;
+            while (*a == ' ') a++;
+            cmd_sysmode(a); }
   else if (!strcmp(cmd, "STATS"))  cmd_status();
   else if (!strcmp(cmd, "SENSORS")) sensors_print_stats();
   else if (!strcmp(cmd, "GPS"))    gps_print_stats();
@@ -1082,7 +1132,58 @@ void serial_cmd_init() {
   g_cmd_io->println(F("HELP — список команд"));  
 }  
 
+static void feed_kiss_byte(uint8_t b) {
+  static uint8_t  s_kiss_buf[160];
+  static uint16_t s_kiss_len = 0;
+  static bool     s_in_frame = false;
+  static bool     s_escape   = false;
+
+  if (b == 0xC0u) { // FEND — граница KISS-фрейма
+    if (s_in_frame && s_kiss_len >= 1u) {
+      uint8_t kcmd = s_kiss_buf[0] & 0x0Fu;
+      if (s_kiss_buf[0] == 0xFFu) {
+        // Стандартный KISS Return (0xC0 0xFF 0xC0) — выход из режима АПРС в МАЯК
+        kiss_clear_queue();
+        sysmode_set(SYS_MODE_BEACON);
+        s_in_frame = false;
+        s_kiss_len = 0;
+        s_escape   = false;
+        g_cmd_io->println(F("OK: SYSMODE=BEACON (KISS exit)"));
+        return;
+      } else if (kcmd == 0x00u && s_kiss_len > 1u) {
+        // Данные AX.25 (порт 0, команда 0x00) -> в очередь передачи
+        kiss_enqueue_frame(s_kiss_buf + 1, (uint16_t)(s_kiss_len - 1u));
+      }
+      // Команды 0x01..0x06 (TXDELAY, P, SLOTTIME, FULLDUPLEX) принимаются молча
+    }
+    s_in_frame = true;
+    s_kiss_len = 0;
+    s_escape   = false;
+    return;
+  }
+
+  if (!s_in_frame) return;
+
+  if (b == 0xDBu) { // FESC
+    s_escape = true;
+    return;
+  }
+  if (s_escape) {
+    s_escape = false;
+    if      (b == 0xDCu) b = 0xC0u; // TFEND
+    else if (b == 0xDDu) b = 0xDBu; // TFESC
+  }
+  if (s_kiss_len < sizeof(s_kiss_buf)) {
+    s_kiss_buf[s_kiss_len++] = b;
+  }
+}
+
 static void feed_cmd_char(char c) {
+  if (sysmode_aprs_mode()) {
+    feed_kiss_byte((uint8_t)c);
+    return;
+  }
+
   static uint8_t s_upload_mode = 0; // 0 = нет, 1 = TX.TXT, 2 = SET.TXT
   uint8_t* const s_upload_buf = (uint8_t*)g_txt_work_buf;
   const uint16_t s_upload_cap = 4076u;

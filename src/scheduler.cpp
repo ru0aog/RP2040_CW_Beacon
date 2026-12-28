@@ -78,7 +78,7 @@ static bool due_now(const TaskItem* t, uint32_t now_sec) {
   
 // ----------------------------------------------------------------------------  
 int8_t scheduler_check() {  
-  if (rt.is_transmitting || keyer_cw_tx_mode()) return -1;
+  if (rt.is_transmitting || sysmode_get() != SYS_MODE_BEACON) return -1;
 
   // 1. Активное звено цепочки NEXT имеет приоритет и не требует ожидания минуты
   if (s_chain_next_idx >= 0 && s_chain_next_idx < MAX_SCHEDULE_TASKS) {

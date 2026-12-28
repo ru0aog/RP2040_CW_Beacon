@@ -19,11 +19,22 @@ bool    keyer_paddle(void);      // педаль/ключ нажат (для т�
 bool    keyer_tx(void);          // кейер владеет трактом (key_tx=)    
 void    keyer_note_cw_freq(uint32_t hz);  // запомнить частоту CW-задачи    
 
-// Режим аппаратного тумблера [PIN_MODE_SW]:
-// true  = режим CW-передатчика (LOW на GND): расписание заморожено, ключ активен
-// false = режим Маяка (HIGH или пин=-1): при пине>=0 ключ заблокирован
-bool     keyer_cw_tx_mode(void);
-bool     keyer_locked_by_beacon_mode(void);
+// Системные режимы работы устройства (МАЯК / ТЛГ / АПРС KISS TNC)
+enum SysOpMode : uint8_t {
+  SYS_MODE_BEACON = 0, // МАЯК: расписание TX.TXT + телеметрия + консоль
+  SYS_MODE_CW     = 1, // ТЛГ:  ручной телеграфный передатчик (расписание остановлено)
+  SYS_MODE_APRS   = 2  // АПРС: KISS TNC модем на частоте [APRS_FREQ] (расписание остановлено)
+};
+
+// Текущий действующий режим с учётом аппаратного приоритета [PIN_MODE_SW]=LOW -> CW
+SysOpMode sysmode_get(void);
+bool      sysmode_is_hw_locked(void);
+bool      sysmode_set(SysOpMode m);
+
+// Совместимые хелперы для планировщика, дисплея и кейера:
+bool      keyer_cw_tx_mode(void);            // true, если активен режим ТЛГ (аппаратно или программно)
+bool      keyer_locked_by_beacon_mode(void); // true, если ключ заблокирован режимом МАЯК или АПРС
+bool      sysmode_aprs_mode(void);           // true, если активен режим АПРС (KISS TNC)
 
 // Рабочая частота ключа + валкодер: перестройка «на лету»
 uint32_t keyer_get_freq_hz(void);

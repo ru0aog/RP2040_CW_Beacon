@@ -99,7 +99,6 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->pin_pwr_gps    = -1;
   hw->pin_bt_rx      = -1;
   hw->pin_bt_tx      = -1;
-
   hw->pwr_si_mode    = 1;           // 1 = авто по требованию
   hw->pwr_ds_mode    = 1;
   hw->pwr_bm_mode    = 1;
@@ -119,7 +118,6 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->si5351_xtal_hz  = 25000000UL;  // кварц Si5351 по умолчанию 25 МГц
   hw->si5351_corr_ppb = 0;           // независимая коррекция частоты Si5351, ppb
   hw->panel_freq_hz   = 14075300UL;  // рабочая частота панели по умолчанию
-
   hw->debug_flag     = true;  
   hw->pin_rgb        = 23;          // 16 = RP2040-Zero, 23 = YD-RP2040, -1 = выкл
   hw->xosc_corr_ppb  = 0;  
@@ -145,10 +143,11 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->key_tone_hz    = DEF_KEY_TONE_HZ;  
   hw->key_wd_s       = DEF_KEY_WD_S;    
   hw->key_freq_hz    = DEF_KEY_FREQ_HZ;    
+  hw->aprs_freq_hz   = 144800000UL; // 144.800 МГц УКВ APRS по умолчанию
+  hw->aprs_baud      = 1200;        // 1200 бод AFSK Bell 202 по умолчанию
   hw->ax25_dest_call = DEF_AX25_DEST_CALL;
   hw->ax25_dest_ssid = DEF_AX25_DEST_SSID;
   hw->ax25_invert    = (DEF_AX25_INVERT != 0);
-
   tx->callsign     = "NOCALL";    
   tx->qth          = "XX00XX";    
   tx->msg_template = "DE {CALL}/B {LOC}";   // дефолт = старое поведение build_tx_message    
@@ -310,7 +309,15 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
     hw->key_mode = 0;    
   } 
 
-  // --- AX.25 / APRS ---
+  // --- AX.25 / APRS (KISS TNC) ---
+  if (find_tag(t, len, "APRS_FREQ", &s)) {
+    unsigned long f = strtoul(s.c_str(), NULL, 10);
+    if (f >= 8000UL && f <= 256000000UL) hw->aprs_freq_hz = (uint32_t)f;
+  }
+  if (find_tag(t, len, "APRS_BAUD", &s)) {
+    int b = s.toInt();
+    if (b == 300 || b == 600 || b == 1200 || b == 2400) hw->aprs_baud = (uint16_t)b;
+  }
   if (find_tag(t, len, "AX25_DEST_CALL", &s)) {
     s.toUpperCase();
     if (s.length() > 6) s = s.substring(0, 6);   // AX.25 callsign — до 6 символов
@@ -570,6 +577,9 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[SCAN_EXCLUDE]=16,25\r\n"
     "[LOG_FORMAT]=0\r\n"
     "[DEBUG]=1\r\n"
+    "; APRS_FREQ: частота АПРС / KISS TNC, Гц (144800000=УКВ, 10147600=КВ); APRS_BAUD: 1200 или 300\r\n"
+    "[APRS_FREQ]=144800000\r\n"
+    "[APRS_BAUD]=1200\r\n"
     "[AX25_DEST_CALL]=APRS\r\n"
     "[AX25_DEST_SSID]=0\r\n"
     "[AX25_INVERT]=0\r\n"
