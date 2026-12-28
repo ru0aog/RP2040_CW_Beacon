@@ -39,6 +39,7 @@ data class PanelState(
     val txEcho: String = "",
     val txLastSymIdx: Int? = null,
     val rtcTime: String = "—",
+    val gpsInfo: String = "—",
     val bannerMsg: String = "",
     val schedLines: List<String> = emptyList(),
     val statsLines: List<String> = emptyList(),
@@ -51,6 +52,7 @@ data class PanelState(
 fun PanelScreen(
     state: PanelState,
     onSend: (String) -> Unit,
+    onSendPhoneGps: () -> Unit,
     onUploadPic: suspend (slot: Int, bmpBytes: ByteArray, onProgress: (Int) -> Unit) -> Result<Int>,
     onDownloadPic: suspend (slot: Int, onProgress: (Int) -> Unit) -> Result<ByteArray>,
     onStartTx: (rsidCmd: String?, mainCmd: String, isLoop: Boolean) -> Unit,
@@ -174,6 +176,7 @@ fun PanelScreen(
                 0 -> AirTab(
                     state = state,
                     onSend = onSend,
+                    onSendPhoneGps = onSendPhoneGps,
                     onStartTx = onStartTx,
                     onStopTx = onStopTx,
                     onToggleRev = onToggleRev,
@@ -208,6 +211,7 @@ fun PanelScreen(
 private fun AirTab(
     state: PanelState,
     onSend: (String) -> Unit,
+    onSendPhoneGps: () -> Unit,
     onStartTx: (rsidCmd: String?, mainCmd: String, isLoop: Boolean) -> Unit,
     onStopTx: () -> Unit,
     onToggleRev: () -> Unit,
@@ -422,14 +426,6 @@ private fun AirTab(
                 label = { Text(if (state.revOn) "REV*" else "REV", maxLines = 1, softWrap = false) },
                 modifier = Modifier.weight(1f)
             )
-            OutlinedButton(
-                onClick = {
-                    onSend(Protocol.buildSetTimeUtc())
-                    onSend("TIME")
-                },
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 8.dp)
-            ) { Text("Время", maxLines = 1, softWrap = false) }
         }
 
         Button(
@@ -445,26 +441,59 @@ private fun AirTab(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9))
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            val isTxBusy = state.lampOn || state.rawState in listOf(6, 7, 8)
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val isTxBusy = state.lampOn || state.rawState in listOf(6, 7, 8)
-                val datePart = state.rtcTime.substringBefore(" ").takeIf { it.contains("-") } ?: ""
-                val displayClock = if (isTxBusy) {
-                    if (datePart.isNotEmpty()) "$datePart передача" else "передача"
-                } else {
-                    state.rtcTime
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onSendPhoneGps,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) { Text("GPS", maxLines = 1, softWrap = false) }
+                    Text(
+                        text = if (isTxBusy) "передача" else state.gpsInfo,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isTxBusy) Color(0xFFB91C1C) else Color.Unspecified,
+                        maxLines = 1
+                    )
                 }
-                Text("Часы маяка:", fontSize = 13.sp, color = Color.DarkGray)
-                Text(
-                    text = displayClock,
-                    fontSize = 14.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isTxBusy) Color(0xFFB91C1C) else Color.Unspecified
-                )
+
+                HorizontalDivider(color = Color(0xFFE2E8F0))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val datePart = state.rtcTime.substringBefore(" ").takeIf { it.contains("-") } ?: ""
+                    val displayClock = if (isTxBusy) {
+                        if (datePart.isNotEmpty()) "$datePart передача" else "передача"
+                    } else {
+                        state.rtcTime
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onSend(Protocol.buildSetTimeUtc())
+                            onSend("TIME")
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) { Text("Время", maxLines = 1, softWrap = false) }
+                    Text(
+                        text = displayClock,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isTxBusy) Color(0xFFB91C1C) else Color.Unspecified,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

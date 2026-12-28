@@ -1,10 +1,19 @@
 package ru0aog.beaconpanel
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru0aog.beaconpanel.proto.Protocol
@@ -12,6 +21,7 @@ import ru0aog.beaconpanel.proto.Protocol.STATE_NAMES
 import ru0aog.beaconpanel.serial.SerialWorker
 import ru0aog.beaconpanel.ui.PanelScreen
 import ru0aog.beaconpanel.ui.PanelState
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -155,11 +165,43 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(ui.connected, ui.lampOn, ui.rawState) {
+                fun sendPhoneLocationToBeacon() {
+                    if (!ui.connected) {
+                        ui = ui.copy(bannerMsg = "Маяк не подключён")
+                        return
+                    }
+                    val loc = readBestPhoneLocation(this@MainActivity)
+                    if (loc == null) {
+                        ui = ui.copy(bannerMsg = "GPS телефона: нет координат (включите геолокацию)")
+                        return
+                    }
+                    val latStr = String.format(Locale.US, "%.6f", loc.latitude)
+                    val lonStr = String.format(Locale.US, "%.6f", loc.longitude)
+                    worker.send("SETGPS $latStr $lonStr")
+                    ui = ui.copy(bannerMsg = "GPS телефона отправлен: $latStr, $lonStr")
+                }
+
+                val locPermLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) { grants ->
+                    val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                        grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                    if (granted) {
+                        sendPhoneLocationToBeacon()
+                    } else {
+                        ui = ui.copy(bannerMsg = "Нет разрешения на геолокацию телефона")
+                    }
+                }
+
+                val latestUi by rememberUpdatedState(ui)
+                LaunchedEffect(ui.connected) {
+                    delay(1000L)
                     while (ui.connected) {
-                        val isBusyTx = ui.lampOn || ui.rawState in listOf(6, 7, 8)
-                        if (!isBusyTx) {
+                        val cur = latestUi
+                        val isBusyTx = cur.lampOn || cur.rawState in listOf(6, 7, 8)
+                        if (cur.connected && !isBusyTx) {
                             worker.send("TIME")
+                            worker.send("GGPS")
                         }
                         delay(1000L)
                     }
@@ -172,6 +214,7 @@ class MainActivity : ComponentActivity() {
                             worker.send("GREV")
                             worker.send("GFREQ")
                             worker.send("TIME")
+                            worker.send("GGPS")
                             delay(250)
                             worker.send("GTXREAD")
                             delay(250)
@@ -184,6 +227,7 @@ class MainActivity : ComponentActivity() {
                             ui = ui.copy(
                                 connected = false, lampOn = false, rawState = null,
                                 statusText = "DISCONNECTED", stInfo = "—",
+                                rtcTime = "—", gpsInfo = "—",
                                 progMax = 0, progValue = 0, txEcho = "",
                                 pendingCmd = null, rsidSeenTx = false, txLoopOn = false,
                                 bannerMsg = "Ожидание подключения USB OTG..."
@@ -195,6 +239,24 @@ class MainActivity : ComponentActivity() {
                 PanelScreen(
                     state = ui,
                     onSend = { cmd -> worker.send(cmd) },
+                    onSendPhoneGps = {
+                        val hasFine = ContextCompat.checkSelfPermission(
+                            this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                        val hasCoarse = ContextCompat.checkSelfPermission(
+                            this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasFine || hasCoarse) {
+                            sendPhoneLocationToBeacon()
+                        } else {
+                            locPermLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    },
                     onUploadPic = { slot, bytes, onProg ->
                         worker.uploadPicSectors(slot, bytes, onProg)
                     },
@@ -271,7 +333,16 @@ class MainActivity : ComponentActivity() {
         if (mTime != null && !trimmed.startsWith("[")) {
             return ui.copy(rtcTime = "${mTime.groupValues[1]} UTC")
         }
-        if (trimmed.startsWith("OK:") || trimmed.startsWith("TX:") || trimmed.startsWith("GTX:") || trimmed.startsWith("GSET:")) {
+        val mGps = Regex("""^GGPS=(\d+)\s+coords="([^"]*)"\s+loc=([^\s]+)""").find(trimmed)
+        if (mGps != null) {
+            val fix = mGps.groupValues[1] == "1"
+            val coords = mGps.groupValues[2]
+            val loc = mGps.groupValues[3]
+            val info = if (fix && coords != "NA") "$coords [$loc]" else "нет фикса (NA)"
+            return ui.copy(gpsInfo = info)
+        }
+        if (trimmed.startsWith("OK:") || trimmed.startsWith("OK ") || trimmed.startsWith("ERR") ||
+            trimmed.startsWith("TX:") || trimmed.startsWith("GTX:") || trimmed.startsWith("GSET:")) {
             return ui.copy(bannerMsg = trimmed)
         }
         if (trimmed.startsWith("[SCAN]") || trimmed.startsWith("[INIT]")) {
@@ -332,6 +403,28 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         worker.stop()
         super.onDestroy()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readBestPhoneLocation(context: Context): Location? {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        val providers = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER
+        )
+        var best: Location? = null
+        for (prov in providers) {
+            val loc = try {
+                if (lm.isProviderEnabled(prov)) lm.getLastKnownLocation(prov) else null
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            if (best == null || loc.time > best.time) {
+                best = loc
+            }
+        }
+        return best
     }
 }
 
