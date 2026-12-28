@@ -25,6 +25,9 @@ struct HwConfig {
   int8_t  pin_gps_rx;         // UART RX GPS-модуля        [PIN_GPS_RX]
   int8_t  pin_gps_pps;        // импульс 1PPS GPS-модуля   [PIN_GPS_PPS]
   int8_t  pin_pwr_gps;        // ключ питания GPS-модуля   [PIN_PWR_GPS]
+  int8_t  pin_bt_rx;          // UART RX модуля Bluetooth  [PIN_BT_RX]
+  int8_t  pin_bt_tx;          // UART TX модуля Bluetooth  [PIN_BT_TX]
+
   uint8_t pwr_si_mode;        // 0=выкл, 1=авто, 2=всегда вкл [PWR_SI_MODE]
   uint8_t pwr_ds_mode;        // 0=выкл, 1=авто, 2=всегда вкл [PWR_DS_MODE]
   uint8_t pwr_bm_mode;        // 0=выкл, 1=авто, 2=всегда вкл [PWR_BM_MODE]

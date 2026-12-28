@@ -5,6 +5,7 @@
 #include "gui_status.h"    
 #include "../beacon_state.h"    
 #include "../trx/tx_seq.h"    
+#include "../bt/bt_uart.h"
 #include "pico/stdlib.h"    
 #include <Arduino.h>    
     
@@ -45,7 +46,7 @@ void gui_status_set_state(int st) {
     s_rep_idx  = 0xFFFF;               // новая посылка — репортим с нуля  
     s_rep_wait = 0xFFFFFFFFUL;
     if (s_mon)      
-        Serial.printf("\n[ST] state=%d\n", st);  
+        g_cmd_io->printf("\n[ST] state=%d\n", st);  
 }      
     
 void gui_status_poll(void) {        
@@ -57,7 +58,7 @@ void gui_status_poll(void) {
     uint8_t key_tx = (rt.tx_owner == TX_OWNER_KEY);  
     if (key_tx != s_key_rep) {  
         s_key_rep = key_tx;  
-        Serial.printf("\n[ST] state=%d mode=KEY\n",  
+        g_cmd_io->printf("\n[ST] state=%d mode=KEY\n",  
                       key_tx ? ST_TX_ACTIVE : ST_IDLE);  
     }  
   
@@ -67,7 +68,7 @@ void gui_status_poll(void) {
     if (s_wait_sec > 0) {
         if (s_wait_sec == s_rep_wait) return;
         s_rep_wait = s_wait_sec;
-        Serial.printf("\n[ST] state=6 mode=%s freq=%lu wait=%02lu:%02lu\n",
+        g_cmd_io->printf("\n[ST] state=6 mode=%s freq=%lu wait=%02lu:%02lu\n",
                       tx_seq_mode_name(),
                       (unsigned long)tx_seq_freq_hz(),
                       (unsigned long)(s_wait_sec / 60UL),
@@ -86,7 +87,7 @@ void gui_status_poll(void) {
         if ((int32_t)(now - s_next_ms) < 0) return;      
         s_next_ms = now + 2000u;      
     }  
-    Serial.printf("\n[ST] state=%d mode=%s freq=%lu sym=%u/%u ch=U+%04X\n",  
+    g_cmd_io->printf("\n[ST] state=%d mode=%s freq=%lu sym=%u/%u ch=U+%04X\n",  
                   s_state,      
                   tx_seq_mode_name(),      
                   (unsigned long)tx_seq_freq_hz(),      

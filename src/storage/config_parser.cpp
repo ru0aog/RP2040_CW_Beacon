@@ -97,6 +97,9 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->pin_gps_rx     = -1;
   hw->pin_gps_pps    = -1;
   hw->pin_pwr_gps    = -1;
+  hw->pin_bt_rx      = -1;
+  hw->pin_bt_tx      = -1;
+
   hw->pwr_si_mode    = 1;           // 1 = авто по требованию
   hw->pwr_ds_mode    = 1;
   hw->pwr_bm_mode    = 1;
@@ -182,6 +185,8 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
   if (find_tag(t, len, "PIN_GPS_RX",   &s)) hw->pin_gps_rx   = parse_pin(s, hw->pin_gps_rx);
   if (find_tag(t, len, "PIN_GPS_PPS",  &s)) hw->pin_gps_pps  = parse_pin(s, hw->pin_gps_pps);
   if (find_tag(t, len, "PIN_PWR_GPS",  &s)) hw->pin_pwr_gps  = parse_pin(s, hw->pin_pwr_gps);
+  if (find_tag(t, len, "PIN_BT_RX",    &s)) hw->pin_bt_rx    = parse_pin(s, hw->pin_bt_rx);
+  if (find_tag(t, len, "PIN_BT_TX",    &s)) hw->pin_bt_tx    = parse_pin(s, hw->pin_bt_tx);
   if (find_tag(t, len, "PWR_SI_MODE",  &s)) hw->pwr_si_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
   if (find_tag(t, len, "PWR_DS_MODE",  &s)) hw->pwr_ds_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
   if (find_tag(t, len, "PWR_BM_MODE",  &s)) hw->pwr_bm_mode  = (uint8_t)constrain(s.toInt(), 0, 2);
@@ -528,10 +533,12 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[SUBBAND_F2]=11000000\r\n"
     "[SUBBAND_F3]=22000000\r\n"
     "\r\n"
-    ";=== 4. Датчики и GPS ===\r\n"
+    ";=== 4. Датчики, GPS и Bluetooth (JDY-33) ===\r\n"
     "[PIN_1WIRE]=-1\r\n"
     "[PIN_GPS_RX]=-1\r\n"
     "[PIN_GPS_PPS]=-1\r\n"
+    "[PIN_BT_RX]=-1\r\n"
+    "[PIN_BT_TX]=-1\r\n"
     "\r\n"
     ";=== 5. Индикация, тумблер и валкодер ===\r\n"
     "; PIN_RGB: 16=RP2040-Zero, 23=YD-RP2040, -1=выкл; ENC_DIV: 4=мех, 32..128=оптический\r\n"

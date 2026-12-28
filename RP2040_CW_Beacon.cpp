@@ -53,6 +53,7 @@
 #include "src/ui/enc_ui.h"
 #include "src/sensors/sensors.h"
 #include "src/gps/gps.h"          // NMEA GPS-модуль (NEO-6M/7M/8M) + 1PPS
+#include "src/bt/bt_uart.h"       // Bluetooth UART (JDY-33 SPP/BLE)
 #include "src/keyer.h"            // внешний телеграфный ключ (keyer_init/poll)  
 #include "src/vfo/vfo_iface.h"    
 #include "src/vfo/vfo.h"
@@ -157,6 +158,7 @@ static void st_config_update() {
   power_init();                                   // ключи питания, УМ и ФНЧ без ребута
   sensors_init();                                 // переинициализация 1-Wire/DS18B20 без ребута
   gps_init();                                     // переинициализация GPS UART/PPS/питания без ребута
+  bt_uart_init();                                 // переинициализация Bluetooth UART (JDY-33) без ребута
   keyer_init();                                   // пины/режим/WPM/сидетон ключа — без ребута
   enc_ui_init();                          // пины энкодера A/B/BTN — без ребута
   vfo_set_reverse(hw_cfg.vfo_reverse);    // [REVERSE] применяется без ребута
@@ -543,7 +545,9 @@ static void st_tx_stop() {
 }    
   
 static void st_sleep() {  
+  bt_uart_sleep(true);   // перевести JDY-33 в сон AT+SLEEP
   power_enter_sleep();   // блокируется до пробуждения или отказа  
+  bt_uart_sleep(false);  // разбудить JDY-33 при выходе из сна
   beacon_set_state(ST_IDLE);  
 }  
   
@@ -671,6 +675,7 @@ void setup() {
   rtc_dev_init(&Wire);          // после board_init — шина жива  
   sensors_init();               // после rtc_dev_init — опрос DS18B20 (1-Wire) и резерв RTC
   gps_init();                   // запуск NMEA GPS (UART RX + 1PPS + ключ питания)
+  bt_uart_init();               // запуск Bluetooth UART (JDY-33 SPP/BLE)
   led_set(0, 100, 100);
 
   vfo_init();                   // после cfg_parse — hw_cfg.vfo_backend известен    

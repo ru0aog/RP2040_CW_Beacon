@@ -14,6 +14,7 @@
 #include "../disp/oled.h"
 #include "../gps/gps.h"
 #include "../watchdog.h"
+#include "../bt/bt_uart.h"
 
 #include <Adafruit_TinyUSB.h>
 #include "pico/stdlib.h"  
@@ -42,7 +43,7 @@ char g_txt_work_buf[4096];
 void gui_cmd_stmon(char* arg) {  
     if (arg && *arg)  
         gui_status_set_mon(atoi(arg) != 0);  
-    printf("STMON=%d\n", gui_status_mon() ? 1 : 0);  
+    g_cmd_io->printf("STMON=%d\r\n", gui_status_mon() ? 1 : 0);  
 }  
 
 // Обновить произвольный тег [TAG]=val_str в буфере SET.TXT и запланировать запись во Flash
@@ -96,7 +97,7 @@ static void save_tag_to_set(const char* tag_with_eq, const char* val_str) {
 void gui_cmd_grev(char* arg) {  
     if (arg && *arg) {  
         if (rt.state != ST_IDLE) {  
-            Serial.printf("ERR GREV: busy (state=%d) — send TXSTOP first\r\n", rt.state);  
+            g_cmd_io->printf("ERR GREV: busy (state=%d) — send TXSTOP first\r\n", rt.state);  
             return;  
         }  
         bool rev = (atoi(arg) != 0);
@@ -106,7 +107,7 @@ void gui_cmd_grev(char* arg) {
             save_tag_to_set("[REVERSE]=", rev ? "1" : "0");
         }
     }  
-    Serial.printf("GREV=%d\r\n", vfo_get_reverse() ? 1 : 0);  
+    g_cmd_io->printf("GREV=%d\r\n", vfo_get_reverse() ? 1 : 0);  
 }  
 
 // --- GFREQ ------------------------------------------------------------------  
@@ -114,11 +115,11 @@ void gui_cmd_gfreq(char* arg) {
     if (arg && *arg) {  
         unsigned long f = strtoul(arg, NULL, 10);  
         if (f < 8000UL || f > 256000000UL) {  
-            Serial.printf("ERR GFREQ: freq '%s'\r\n", arg);  
+            g_cmd_io->printf("ERR GFREQ: freq '%s'\r\n", arg);  
             return;  
         }  
         if (rt.state != ST_IDLE) {  
-            Serial.printf("ERR GFREQ: busy (state=%d) — send TXSTOP first\r\n", rt.state);  
+            g_cmd_io->printf("ERR GFREQ: busy (state=%d) — send TXSTOP first\r\n", rt.state);  
             return;  
         }  
         if ((uint32_t)f != hw_cfg.panel_freq_hz) {  
@@ -128,7 +129,7 @@ void gui_cmd_gfreq(char* arg) {
             save_tag_to_set("[FREQ_PANEL]=", fbuf);  
         }  
     }  
-    Serial.printf("GFREQ=%lu\r\n", (unsigned long)hw_cfg.panel_freq_hz);  
+    g_cmd_io->printf("GFREQ=%lu\r\n", (unsigned long)hw_cfg.panel_freq_hz);  
 }  
 
 
@@ -141,13 +142,13 @@ void gui_cmd_gfreq(char* arg) {
 // Прямая команда имеет приоритет: при занятом автомате панель шлёт  
 // TXSTOP -> ждёт state=IDLE -> повторяет GTX.  
 void gui_cmd_gtx(char* arg) {  
-    if (!arg) { printf("ERR GTX: args\n"); return; }  
+    if (!arg) { g_cmd_io->printf("ERR GTX: args\n"); return; }  
     while (*arg == ' ') arg++;  
   
     // мода  
     char* mode_s = arg;  
     while (*arg && *arg != ' ') arg++;  
-    if (!*arg) { printf("ERR GTX: usage GTX <mode> <freq> [param] <text>\n"); return; }  
+    if (!*arg) { g_cmd_io->printf("ERR GTX: usage GTX <mode> <freq> [param] <text>\n"); return; }  
     *arg++ = 0;  
     for (char* p = mode_s; *p; p++) *p = toupper((unsigned char)*p);  
     while (*arg == ' ') arg++;  
@@ -159,7 +160,7 @@ void gui_cmd_gtx(char* arg) {
     while (*arg == ' ') arg++;  
     unsigned long f = strtoul(freq_s, NULL, 10);  
     if (f < 8000UL || f > 256000000UL) {  
-        printf("ERR GTX: freq '%s'\n", freq_s);  
+        g_cmd_io->printf("ERR GTX: freq '%s'\n", freq_s);  
         return;  
     }  
   
@@ -181,12 +182,12 @@ void gui_cmd_gtx(char* arg) {
     // текст обязателен для всех мод, кроме RSID, WSPR, FT8/FT4 и SSTV (без наложения)
     if (!*arg && strcmp(mode_s, "RSID") && strcmp(mode_s, "WSPR") &&
         strcmp(mode_s, "FT8") && strcmp(mode_s, "FT4") && strcmp(mode_s, "SSTV")) {   
-        Serial.printf("ERR GTX: empty text\n"); return;   
+        g_cmd_io->printf("ERR GTX: empty text\n"); return;   
     }
 
   
     if (rt.state != ST_IDLE) {  
-        printf("ERR GTX: busy (state=%d) — send TXSTOP first\n", rt.state);  
+        g_cmd_io->printf("ERR GTX: busy (state=%d) — send TXSTOP first\n", rt.state);  
         return;  
     }  
   
@@ -216,14 +217,14 @@ void gui_cmd_gtx(char* arg) {
     else if (!strcmp(mode_s, "JS8"))    { mode = MODE_FT8;  param = 10; }
     else if (!strcmp(mode_s, "PSK31"))    mode = MODE_PSK31;
     else if (!strcmp(mode_s, "SSTV"))     mode = MODE_SSTV;
-    else { printf("ERR GTX: unknown mode '%s'\n", mode_s); return; }  
+    else { g_cmd_io->printf("ERR GTX: unknown mode '%s'\n", mode_s); return; }  
 
   
     // параметры по моде  
     switch (mode) {  
     case MODE_CW:    
         if (param >= 0) {    
-            if (param < 5 || param > 40) { printf("ERR GTX: wpm 5..40\n"); return; }    
+            if (param < 5 || param > 40) { g_cmd_io->printf("ERR GTX: wpm 5..40\n"); return; }    
             g_tx_wpm_override = (uint8_t)param;   // одноразовый — расписание не наследует    
         }    
         break;    
@@ -232,13 +233,13 @@ void gui_cmd_gtx(char* arg) {
         // который ставит RTTYTX. Без парама — текущие g_rtty_* не трогаем.    
         if (param >= 0) {    
             if (param < 1000 || param > 30000) {    
-                printf("ERR GTX: rtty baud_x100 1000..30000\n"); return;    
+                g_cmd_io->printf("ERR GTX: rtty baud_x100 1000..30000\n"); return;    
             }    
             g_rtty_baud_x100 = (uint16_t)param;    
         }    
         break;    
     case MODE_RSID:  
-        if (param < 0 || param > 0x0FFF) { printf("ERR GTX: rsid code 0..4095\n"); return; }  
+        if (param < 0 || param > 0x0FFF) { g_cmd_io->printf("ERR GTX: rsid code 0..4095\n"); return; }  
         g_rsid_code = (uint16_t)param;  
         break;  
     case MODE_FSQ:
@@ -311,7 +312,7 @@ void gui_cmd_gtx(char* arg) {
                    g_tx_wpm_override ? g_tx_wpm_override : g_cw_wpm,    
                    auto_rsid, mode, 0, 0, g_tx_submode);    
   
-    printf("OK GTX: %s f=%lu Hz text='%s'\n", mode_s, f, g_tx_text);  
+    g_cmd_io->printf("OK GTX: %s f=%lu Hz text='%s'\n", mode_s, f, g_tx_text);  
     beacon_set_state(ST_TX_PREPARE);  
 }
 
@@ -319,15 +320,16 @@ static bool cdc_write_chunked(const uint8_t* data, uint32_t len) {
     if (!data && len) return false;
     uint32_t off = 0;
     uint32_t last_progress = millis();
+    bool is_usb = (g_cmd_io == &Serial);
     while (off < len) {
         TinyUSBDevice.task();
         wd_report(WD_CH_MAIN_LOOP);
-        int avail = Serial.availableForWrite();
+        int avail = is_usb ? Serial.availableForWrite() : 64;
         if (avail > 0) {
             uint32_t n = len - off;
             if (n > 64u) n = 64u;
             if (n > (uint32_t)avail) n = (uint32_t)avail;
-            size_t written = Serial.write(data + off, n);
+            size_t written = g_cmd_io->write(data + off, n);
             if (written > 0) {
                 off += (uint32_t)written;
                 last_progress = millis();
@@ -337,7 +339,7 @@ static bool cdc_write_chunked(const uint8_t* data, uint32_t len) {
             return false;
         }
         if (off < len) {
-            delay(1);
+            delay(is_usb ? 1 : 3);
         }
     }
     return true;
@@ -347,19 +349,19 @@ static bool cdc_write_chunked(const uint8_t* data, uint32_t len) {
 void gui_cmd_gtxread(void) {
     const uint8_t* data = fm_file_data(FM_TX);
     uint32_t len = fm_file_size(FM_TX);
-    Serial.println(F("<<TX_BEGIN>>"));
+    g_cmd_io->println(F("<<TX_BEGIN>>"));
     TinyUSBDevice.task();
     if (data && len > 0) {
         if (!cdc_write_chunked(data, len)) return;
-        if (data[len - 1] != '\n') Serial.println();
+        if (data[len - 1] != '\n') g_cmd_io->println();
     }
-    Serial.println(F("<<TX_END>>"));
+    g_cmd_io->println(F("<<TX_END>>"));
     TinyUSBDevice.task();
 }
 
 bool gui_cmd_gtxwrite_commit(const uint8_t* data, uint32_t len) {
     if (!data || len == 0 || len > 4076u) {
-        Serial.println(F("ERR GTXWRITE: invalid size (1..4076 B)"));
+        g_cmd_io->println(F("ERR GTXWRITE: invalid size (1..4076 B)"));
         return false;
     }
     if (rt.state == ST_TX_ACTIVE) {
@@ -370,7 +372,7 @@ bool gui_cmd_gtxwrite_commit(const uint8_t* data, uint32_t len) {
     cfg_parse_tx(fm_file_data(FM_TX), fm_file_size(FM_TX), &tx_cfg);
     flash_store_request(FREQ_CONFIG);
     rt.config_pending = true;
-    Serial.printf("OK GTXWRITE: %lu bytes saved & parsed\r\n", (unsigned long)len);
+    g_cmd_io->printf("OK GTXWRITE: %lu bytes saved & parsed\r\n", (unsigned long)len);
     return true;
 }
 
@@ -378,14 +380,14 @@ bool gui_cmd_gtxwrite_commit(const uint8_t* data, uint32_t len) {
 void gui_cmd_gsetread(void) {
     const uint8_t* data = fm_file_data(FM_SET);
     uint32_t len = fm_file_size(FM_SET);
-    Serial.println(F("<<SET_BEGIN>>"));
+    g_cmd_io->println(F("<<SET_BEGIN>>"));
     TinyUSBDevice.task();
     if (data && len > 0) {
         if (!cdc_write_chunked(data, len)) return;
-        if (data[len - 1] != '\n') Serial.println();
+        if (data[len - 1] != '\n') g_cmd_io->println();
     }
     // Передаём панели список пинов, занятых обнаруженными на плате устройствами
-    Serial.print(F(";SYS_USED="));
+    g_cmd_io->print(F(";SYS_USED="));
     bool first = true;
     const uint8_t* dt = board_devices_table();
     static const char* kDevNames[6] = { "Si5351", "DS3231", "BMP280", "AHT20", "AT24C32", "OLED" };
@@ -393,23 +395,23 @@ void gui_cmd_gsetread(void) {
         for (uint8_t i = 0; i < 6; i++) {
             const uint8_t* d = dt + i * 5;
             if (d[0] == 0) continue;
-            if (!first) Serial.print(',');
-            Serial.printf("%u:%s(SDA),%u:%s(SCL)", (unsigned)d[2], kDevNames[i], (unsigned)d[3], kDevNames[i]);
+            if (!first) g_cmd_io->print(',');
+            g_cmd_io->printf("%u:%s(SDA),%u:%s(SCL)", (unsigned)d[2], kDevNames[i], (unsigned)d[3], kDevNames[i]);
             first = false;
         }
     }
     uint8_t osda = 0, oscl = 0;
     if (oled_get_pins(&osda, &oscl)) {
-        if (!first) Serial.print(',');
-        Serial.printf("%u:OLED(SDA),%u:OLED(SCL)", (unsigned)osda, (unsigned)oscl);
+        if (!first) g_cmd_io->print(',');
+        g_cmd_io->printf("%u:OLED(SDA),%u:OLED(SCL)", (unsigned)osda, (unsigned)oscl);
     }
-    Serial.println();
-    Serial.println(F("<<SET_END>>"));
+    g_cmd_io->println();
+    g_cmd_io->println(F("<<SET_END>>"));
 }
 
 bool gui_cmd_gsetwrite_commit(const uint8_t* data, uint32_t len) {
     if (!data || len == 0 || len > 4076u) {
-        Serial.println(F("ERR GSETWRITE: invalid size (1..4076 B)"));
+        g_cmd_io->println(F("ERR GSETWRITE: invalid size (1..4076 B)"));
         return false;
     }
     if (rt.state == ST_TX_ACTIVE) {
@@ -420,13 +422,13 @@ bool gui_cmd_gsetwrite_commit(const uint8_t* data, uint32_t len) {
     cfg_parse_set(fm_file_data(FM_SET), fm_file_size(FM_SET), &hw_cfg);
     flash_store_request(FREQ_CONFIG);
     rt.config_pending = true;
-    Serial.printf("OK GSETWRITE: %lu bytes saved & parsed\r\n", (unsigned long)len);
+    g_cmd_io->printf("OK GSETWRITE: %lu bytes saved & parsed\r\n", (unsigned long)len);
     return true;
 }
 
 // --- GGPS -------------------------------------------------------------------
 void gui_cmd_ggps(void) {
-    Serial.printf("GGPS=%d coords=\"%s\" loc=%s pps=%lu\r\n",
+    g_cmd_io->printf("GGPS=%d coords=\"%s\" loc=%s pps=%lu\r\n",
                   gps_has_fix() ? 1 : 0,
                   gps_coords_str(),
                   gps_locator_str(),
@@ -479,29 +481,29 @@ static void b64_encode_block(const uint8_t* src, uint32_t len, char* dst) {
 }
 
 void gui_cmd_gpic(char* arg) {
-    if (!arg) { Serial.println(F("ERR GPIC: args")); return; }
+    if (!arg) { g_cmd_io->println(F("ERR GPIC: args")); return; }
     while (*arg == ' ') arg++;
     char op = (char)toupper((unsigned char)*arg++);
     while (*arg == ' ') arg++;
 
     if (op == 'I') {
         uint8_t cnt = flash_pic_slot_count();
-        Serial.printf("GPIC_INFO slots=%u", (unsigned)cnt);
+        g_cmd_io->printf("GPIC_INFO slots=%u", (unsigned)cnt);
         for (uint8_t s = 0; s < cnt; s++) {
             uint16_t w = 320, h = 256;
             uint32_t sz = FS_PIC_DEF_BMP_SZ;
             bool ok = flash_pic_get_info(s, &w, &h, &sz);
-            Serial.printf(" #%u:%s:%ux%u:%lu", (unsigned)(s + 1), ok ? "USR" : "DEF",
+            g_cmd_io->printf(" #%u:%s:%ux%u:%lu", (unsigned)(s + 1), ok ? "USR" : "DEF",
                           (unsigned)w, (unsigned)h, (unsigned long)sz);
         }
-        Serial.println();
+        g_cmd_io->println();
         return;
     }
 
     int slot_in = 0, sec = 0;
     if (sscanf(arg, "%d %d", &slot_in, &sec) < 2 || slot_in < 0 || slot_in > 3 ||
         sec < 0 || sec >= (int)FS_PIC_SECTORS) {
-        Serial.println(F("ERR GPIC: slot 0..3, sec 0..233"));
+        g_cmd_io->println(F("ERR GPIC: slot 0..3, sec 0..233"));
         return;
     }
     uint8_t slot = 0; // пользовательский слот PIC_00.BMP для записи
@@ -512,13 +514,13 @@ void gui_cmd_gpic(char* arg) {
             beacon_set_state(ST_TX_STOP);
         }
         if (sec < 1 || sec > (int)FS_PIC_SECTORS) {
-            Serial.println(F("ERR_ERASE: count"));
+            g_cmd_io->println(F("ERR_ERASE: count"));
             return;
         }
         if (flash_pic_erase_sectors(slot, (uint16_t)sec)) {
-            Serial.printf("OK_ERASE %d\r\n", sec);
+            g_cmd_io->printf("OK_ERASE %d\r\n", sec);
         } else {
-            Serial.println(F("ERR_ERASE: flash"));
+            g_cmd_io->println(F("ERR_ERASE: flash"));
         }
         return;
     }
@@ -530,7 +532,7 @@ void gui_cmd_gpic(char* arg) {
         }
         uint8_t* buf = (uint8_t*)g_txt_work_buf;
         memset(buf, 0xFF, FS_SECTOR_SIZE);
-        Serial.println(F("READY_SEC"));
+        g_cmd_io->println(F("READY_SEC"));
 
         char line[160];
         uint16_t lpos = 0;
@@ -538,12 +540,12 @@ void gui_cmd_gpic(char* arg) {
         uint32_t t0 = millis();
         bool done = false;
 
-        Serial.flush();
+        g_cmd_io->flush();
         while (!done) {
             TinyUSBDevice.task();
             wd_report(WD_CH_MAIN_LOOP);
-            while (Serial.available() > 0) {
-                int c = Serial.read();
+            while (g_cmd_io->available() > 0) {
+                int c = g_cmd_io->read();
                 if (c < 0) break;
                 char ch = (char)c;
                 t0 = millis();
@@ -563,20 +565,20 @@ void gui_cmd_gpic(char* arg) {
                 }
             }
             if (!done && (uint32_t)(millis() - t0) > 3500u) {
-                Serial.printf("ERR_SEC %d timeout (%lu/4096)\r\n", sec, (unsigned long)got);
+                g_cmd_io->printf("ERR_SEC %d timeout (%lu/4096)\r\n", sec, (unsigned long)got);
                 return;
             }
         }
 
         if (got != FS_SECTOR_SIZE) {
-            Serial.printf("ERR_SEC %d len=%lu\r\n", sec, (unsigned long)got);
+            g_cmd_io->printf("ERR_SEC %d len=%lu\r\n", sec, (unsigned long)got);
             return;
         }
         if (flash_pic_write_sector(slot, (uint16_t)sec, buf)) {
             if (sec == 0) fm_refresh_pic_sizes();
-            Serial.printf("OK_SEC %d\r\n", sec);
+            g_cmd_io->printf("OK_SEC %d\r\n", sec);
         } else {
-            Serial.printf("ERR_SEC %d flash\r\n", sec);
+            g_cmd_io->printf("ERR_SEC %d flash\r\n", sec);
         }
     }
 
@@ -603,21 +605,21 @@ void gui_cmd_gpic(char* arg) {
         }
 
         char b64[132];
-        Serial.printf("<<PIC_SEC %d>>\r\n", sec);
-        Serial.flush();
+        g_cmd_io->printf("<<PIC_SEC %d>>\r\n", sec);
+        g_cmd_io->flush();
         delay(2);
         for (uint32_t off = 0; off < FS_SECTOR_SIZE; off += 96u) {
             uint32_t chunk = FS_SECTOR_SIZE - off;
             if (chunk > 96u) chunk = 96u;
             b64_encode_block(sec_buf + off, chunk, b64);
-            Serial.println(b64);
+            g_cmd_io->println(b64);
             TinyUSBDevice.task();
             wd_report(WD_CH_MAIN_LOOP);
             delay(1);
         }
-        Serial.println(F("<<PIC_SEC_END>>"));
+        g_cmd_io->println(F("<<PIC_SEC_END>>"));
     } else {
-        Serial.println(F("ERR GPIC: use W|R|I"));
+        g_cmd_io->println(F("ERR GPIC: use W|R|I"));
     }
 }
 
