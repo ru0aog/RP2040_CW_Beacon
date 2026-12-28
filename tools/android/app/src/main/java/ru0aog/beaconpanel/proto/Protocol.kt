@@ -187,7 +187,13 @@ object Protocol {
 
     val CW_WPM_PRESETS = listOf("12", "15", "18", "20", "25", "30", "35", "40")
     val RTTY_BAUD_PRESETS = listOf("45.45", "50", "75", "100", "110", "150", "300")
-    val RTTY_SHIFT_PRESETS = listOf("170", "-170", "850", "-850")
+    val RTTY_SHIFT_PRESETS = listOf("170", "850", "200", "425", "450")
+
+    fun defaultRttyShiftForBaud(baudStr: String): String {
+        val b = baudStr.replace(",", ".").toDoubleOrNull() ?: 45.45
+        return if (b >= 70.0) "850" else "170"
+    }
+
     val WHELL_PRESETS = listOf(
         SubmodeOption("7×14: 50 Гц, 50 мс", 5050, 0),
         SubmodeOption("7×14: 25 Гц, 30 мс", 2530, 0),

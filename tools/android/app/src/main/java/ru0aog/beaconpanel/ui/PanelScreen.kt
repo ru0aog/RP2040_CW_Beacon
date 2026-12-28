@@ -401,7 +401,15 @@ private fun AirTab(
                                 else -> ""
                             }
                         }
-                        onAirChange(state.copy(airMode = m, airSubLabel = newSubLabel, airParam = newParam))
+                        val newShift = if (m == "RTTY") Protocol.defaultRttyShiftForBaud(newParam) else state.airRttyShift
+                        onAirChange(
+                            state.copy(
+                                airMode = m,
+                                airSubLabel = newSubLabel,
+                                airParam = newParam,
+                                airRttyShift = newShift
+                            )
+                        )
                         modeExpanded = false
                     })
                 }
@@ -440,6 +448,7 @@ private fun AirTab(
                 }
             }
         } else if (mode == "RTTY") {
+            var shiftExpanded by remember { mutableStateOf(false) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ExposedDropdownMenuBox(
                     expanded = paramExpanded,
@@ -448,27 +457,50 @@ private fun AirTab(
                 ) {
                     OutlinedTextField(
                         value = param,
-                        onValueChange = { v -> onAirChange(state.copy(airParam = v.filter { c -> c.isDigit() || c == '.' })) },
+                        onValueChange = { v ->
+                            val cleanB = v.filter { c -> c.isDigit() || c == '.' }
+                            onAirChange(
+                                state.copy(
+                                    airParam = cleanB,
+                                    airRttyShift = Protocol.defaultRttyShiftForBaud(cleanB)
+                                )
+                            )
+                        },
                         label = { Text("Бод") },
                         singleLine = true,
                         modifier = Modifier.menuAnchor().fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = paramExpanded, onDismissRequest = { paramExpanded = false }) {
                         Protocol.RTTY_BAUD_PRESETS.forEach { b ->
-                            DropdownMenuItem(text = { Text(b) }, onClick = {
-                                onAirChange(state.copy(airParam = b))
+                            val autoSh = Protocol.defaultRttyShiftForBaud(b)
+                            DropdownMenuItem(text = { Text("$b (${autoSh} Гц)") }, onClick = {
+                                onAirChange(state.copy(airParam = b, airRttyShift = autoSh))
                                 paramExpanded = false
                             })
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = rttyShift,
-                    onValueChange = { v -> onAirChange(state.copy(airRttyShift = v.filter(Char::isDigit))) },
-                    label = { Text("Разнос") },
-                    singleLine = true,
-                    modifier = Modifier.width(90.dp)
-                )
+                ExposedDropdownMenuBox(
+                    expanded = shiftExpanded,
+                    onExpandedChange = { shiftExpanded = it },
+                    modifier = Modifier.width(96.dp)
+                ) {
+                    OutlinedTextField(
+                        value = rttyShift,
+                        onValueChange = { v -> onAirChange(state.copy(airRttyShift = v.filter(Char::isDigit))) },
+                        label = { Text("Разнос") },
+                        singleLine = true,
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(expanded = shiftExpanded, onDismissRequest = { shiftExpanded = false }) {
+                        Protocol.RTTY_SHIFT_PRESETS.forEach { sh ->
+                            DropdownMenuItem(text = { Text("$sh Гц") }, onClick = {
+                                onAirChange(state.copy(airRttyShift = sh))
+                                shiftExpanded = false
+                            })
+                        }
+                    }
+                }
                 FilterChip(
                     selected = rttyInv,
                     onClick = { onAirChange(state.copy(airRttyInv = !rttyInv)) },
