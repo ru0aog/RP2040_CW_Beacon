@@ -255,6 +255,10 @@ class KissMessengerApp(tk.Tk):
         ttk.Button(
             top, text="Выход из KISS (0xFF)", width=18,
             command=self._send_kiss_exit
+        ).pack(side="right", padx=(4, 0))
+        ttk.Button(
+            top, text="Вход в KISS", width=13,
+            command=self._send_kiss_enter
         ).pack(side="right")
 
         # 2. Блок адресации AX.25
@@ -299,7 +303,7 @@ class KissMessengerApp(tk.Tk):
         ttk.Button(row_k1, text="Применить KISS TNC", command=self._send_kiss_params).pack(side="right")
 
         row_k2 = ttk.Frame(kiss_fr)
-        row_k2.pack(fill="x")
+        row_k2.pack(fill="x", pady=(0, 4))
 
         ttk.Label(row_k2, text="Макс. Info (байт):").pack(side="left")
         self.max_info_var = tk.StringVar(value="100")
@@ -315,6 +319,25 @@ class KissMessengerApp(tk.Tk):
 
         self.hex_dump_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(row_k2, text="Показывать HEX KISS-фреймов", variable=self.hex_dump_var).pack(side="right")
+
+        row_k3 = ttk.Frame(kiss_fr)
+        row_k3.pack(fill="x")
+
+        ttk.Label(row_k3, text="Частота эфира (Гц):").pack(side="left")
+        self.rf_freq_var = tk.StringVar(value="144800000")
+        ttk.Entry(row_k3, textvariable=self.rf_freq_var, width=11).pack(side="left", padx=(3, 10))
+
+        ttk.Label(row_k3, text="Скорость эфира (бод):").pack(side="left")
+        self.rf_baud_var = tk.StringVar(value="1200")
+        ttk.Combobox(
+            row_k3, textvariable=self.rf_baud_var, width=6, state="readonly",
+            values=["1200", "300", "600", "2400"]
+        ).pack(side="left", padx=(3, 10))
+
+        ttk.Button(
+            row_k3, text="Применить частоту/скорость к модему",
+            command=self._apply_rf_to_beacon
+        ).pack(side="right")
 
         # 4. Вкладки: Сообщения / Передача файла / Сборка принятого файла
         nb = ttk.Notebook(self)
@@ -501,6 +524,51 @@ class KissMessengerApp(tk.Tk):
             self.ui_q.put(("log", f"KISS TX [{len(frame_bytes)} B]: {frame_bytes.hex(' ').upper()}", "sys"))
         self.ui_q.put(("status", None, None))
 
+    def _send_kiss_enter(self):
+        if not (self.ser and self.ser.is_open):
+            messagebox.showwarning("Нет подключения", "Сначала подключите COM-порт.")
+            return
+        try:
+            self.ser.write(b"\r\nSYSMODE APRS\r\n")
+            self.ser.flush()
+            self._log("Отправлена команда входа в режим АПРС (SYSMODE APRS)", "sys")
+        except Exception as e:
+            self._log(f"Ошибка отправки: {e}", "err")
+
+    def _apply_rf_to_beacon(self):
+        if not (self.ser and self.ser.is_open):
+            messagebox.showwarning("Нет подключения", "Сначала подключите COM-порт.")
+            return
+        freq_s = self.rf_freq_var.get().strip()
+        baud_s = self.rf_baud_var.get().strip()
+        try:
+            f = int(freq_s)
+            b = int(baud_s)
+            if not (8000 <= f <= 256000000) or b not in (300, 600, 1200, 2400):
+                raise ValueError("Недопустимая частота (8000..256000000 Гц) или скорость")
+        except Exception as e:
+            messagebox.showerror("Ошибка параметров", str(e))
+            return
+
+        def _worker():
+            try:
+                # 1. Стандартный выход из KISS (0xC0 0xFF 0xC0)
+                self.ser.write(kiss_encode(KISS_CMD_RETURN) + b"\r\n")
+                self.ser.flush()
+                time.sleep(0.12)
+                # 2. Установка частоты и скорости в ОЗУ (без износа Flash)
+                self.ser.write(f"GAPRS {f} {b}\r\n".encode("ascii"))
+                self.ser.flush()
+                time.sleep(0.12)
+                # 3. Возврат в режим KISS TNC
+                self.ser.write(b"SYSMODE APRS\r\n")
+                self.ser.flush()
+                self.ui_q.put(("log", f"Модем перестроен: {f} Гц, {b} бод (KISS активен)", "sys"))
+            except Exception as ex:
+                self.ui_q.put(("log", f"Ошибка перестройки модема: {ex}", "err"))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def _send_kiss_exit(self):
         if not (self.ser and self.ser.is_open):
             messagebox.showwarning("Нет подключения", "Сначала подключите COM-порт.")
@@ -623,9 +691,11 @@ class KissMessengerApp(tk.Tk):
             fsize = os.path.getsize(p)
             chunks = self._build_file_chunks(p)
             gap = max(0.2, float(self.gap_var.get() or "2.0"))
-            est_sec = int(len(chunks) * (gap + 0.9))
+            air_b = int(self.rf_baud_var.get() or "1200")
+            pkt_dur = 3.2 if air_b <= 300 else 0.9
+            est_sec = int(len(chunks) * (gap + pkt_dur))
             self.file_info_lbl.config(
-                text=f"Размер файла: {fsize} Б | Пакетов AX.25: {len(chunks)} (до {self._get_max_info()} Б) | Оценка времени (1200 бод): ~{est_sec} с"
+                text=f"Размер файла: {fsize} Б | Пакетов AX.25: {len(chunks)} (до {self._get_max_info()} Б) | Оценка времени ({air_b} бод): ~{est_sec} с"
             )
         except Exception as e:
             self.file_info_lbl.config(text=f"Ошибка чтения файла: {e}")
