@@ -2144,8 +2144,8 @@ class PinSettingsEditor(tk.Toplevel):
         win_w = min(1320, max(1120, scr_w - 60))    # стартовая ширина окна
         win_h = min(760, max(620, scr_h - 80))      # стартовая высота окна
         # self.geometry(f"{win_w}x{win_h}")
-        self.geometry("1120x820")                   # задать размер окна жёстко
-        self.minsize(1120, 820)                     # минимальные размеры окна
+        self.geometry("1120x770")                   # задать размер окна жёстко
+        self.minsize(1120, 770)                     # минимальные размеры окна
 
 
         self.vars = {}          # tag -> tk.StringVar
@@ -2160,20 +2160,8 @@ class PinSettingsEditor(tk.Toplevel):
             self._arm_read_timeout()
 
     def _build_ui(self):
-        top = ttk.Frame(self)
-        top.pack(fill="x", padx=8, pady=6)
-        ttk.Button(top, text="📥 Прочитать с маяка", command=self._read_from_beacon).pack(side="left", padx=(0, 4))
-        ttk.Button(top, text="💾 Записать на маяк", command=self._write_to_beacon).pack(side="left", padx=4)
-        ttk.Separator(top, orient="vertical").pack(side="left", fill="y", padx=8)
-        ttk.Button(top, text="📂 Открыть SET.TXT...", command=self._open_file).pack(side="left", padx=4)
-        ttk.Button(top, text="💾 Сохранить в файл...", command=self._save_file).pack(side="left", padx=4)
-
-        self.warn_var = tk.StringVar(value="Конфликтов пинов не обнаружено")
-        self.warn_lbl = ttk.Label(self, textvariable=self.warn_var, foreground="darkgreen", font=("Segoe UI", 9, "bold"))
-        self.warn_lbl.pack(fill="x", padx=10, pady=(0, 4))
-
         cols_fr = ttk.Frame(self)
-        cols_fr.pack(fill="both", expand=True, padx=8, pady=4)
+        cols_fr.pack(fill="both", expand=True, padx=8, pady=6)
         cols_fr.columnconfigure(0, weight=1)
         cols_fr.columnconfigure(1, weight=1)
 
@@ -2181,6 +2169,18 @@ class PinSettingsEditor(tk.Toplevel):
         left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
         right_col = ttk.Frame(cols_fr)
         right_col.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+
+        top = ttk.Frame(left_col)
+        top.pack(fill="x", pady=(0, 4))
+        ttk.Button(top, text="📥 Прочитать с маяка", command=self._read_from_beacon).pack(side="left", padx=(0, 4))
+        ttk.Button(top, text="💾 Записать на маяк", command=self._write_to_beacon).pack(side="left", padx=4)
+        ttk.Separator(top, orient="vertical").pack(side="left", fill="y", padx=6)
+        ttk.Button(top, text="📂 Открыть SET.TXT...", command=self._open_file).pack(side="left", padx=4)
+        ttk.Button(top, text="💾 Сохранить в файл...", command=self._save_file).pack(side="left", padx=4)
+
+        self.warn_var = tk.StringVar(value="Конфликтов пинов не обнаружено")
+        self.warn_lbl = ttk.Label(left_col, textvariable=self.warn_var, foreground="darkgreen", font=("Segoe UI", 9, "bold"))
+        self.warn_lbl.pack(fill="x", padx=2, pady=(0, 4))
 
         # Секция системных пинов, занятых обнаруженными на плате устройствами (только чтение)
         self.sys_lf = ttk.LabelFrame(left_col, text="Занятые пины (устройства на плате — только просмотр)")
