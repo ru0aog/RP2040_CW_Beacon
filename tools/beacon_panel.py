@@ -2003,8 +2003,10 @@ class PinSettingsEditor(tk.Toplevel):
     # Левая колонка групп
     LEFT_GROUPS = [
         ("ВЧ-выход, индикация и управление", [
-            ("PIN_FREQ_OUT", "ВЧ-выход DDS (21/23/24/25=GPOUT, прочие=PIO)", "2", PIN_CHOICES),
-            ("PIN_RGB",      "Адресный RGB WS2812 (23=YD, 16=Zero, -1=выкл)", "23", PIN_CHOICES),
+            ("VFO",            "Активный генератор (AUTO / DDS / SI5351)", "AUTO", ["AUTO", "DDS", "SI5351"]),
+            ("PIN_FREQ_OUT",   "ВЧ-выход DDS (21/23/24/25=GPOUT, прочие=PIO)", "2", PIN_CHOICES),
+            ("SI5351_CLK_OUT", "Выход Si5351 (0=CLK0, 1=CLK1, 2=CLK2)", "0: CLK0", ["0: CLK0", "1: CLK1", "2: CLK2"]),
+            ("PIN_RGB",        "Адресный RGB WS2812 (23=YD, 16=Zero, -1=выкл)", "23", PIN_CHOICES),
             ("PIN_LED",      "Внешний светодиод индикации TX (-1 = выкл)", "25", PIN_CHOICES),
             ("LED_INV",      "Полярность индикатора TX [PIN_LED]", "0: Прямой (HIGH)", INV_CHOICES),
             ("PIN_MODE_SW",  "Тумблер режима на GND (LOW=CW-TX, HIGH=Маяк)", "-1", PIN_CHOICES),
@@ -2262,18 +2264,120 @@ class PinSettingsEditor(tk.Toplevel):
         self.destroy()
 
     def build_raw_text(self):
-        lines = ["; Конфигурация оборудования RP2040_CW_Beacon (SET.TXT)"]
+        dflts = {}
         for grp in (self.LEFT_GROUPS, self.RIGHT_GROUPS):
-            for grp_title, items in grp:
-                lines.append(f";--- {grp_title} ---")
-                for tag, desc, dflt, _ in items:
-                    d_num = dflt.split(":", 1)[0].strip() if ":" in dflt else dflt
-                    val = self._raw_val(tag, d_num)
-                    lines.append(f"[{tag}]={val}")
-        if self.extra_lines:
-            lines.append(";--- Прочие системные параметры ---")
-            lines.extend(self.extra_lines)
-        return "\r\n".join(lines) + "\r\n"
+            for _, items in grp:
+                for tag, _, dflt, _ in items:
+                    dflts[tag] = dflt.split(":", 1)[0].strip() if ":" in dflt else dflt
+        extra_map = {}
+        other_extras = []
+        for ln in self.extra_lines:
+            m = re.match(r"^\[([A-Za-z0-9_]+)\]\s*=\s*(.*)$", ln.strip())
+            if m:
+                extra_map[m.group(1).upper()] = m.group(2).strip()
+            else:
+                other_extras.append(ln)
+
+        def get_v(tag, fallback=""):
+            if tag in self.vars:
+                return self._raw_val(tag, dflts.get(tag, fallback))
+            return extra_map.pop(tag, fallback)
+
+        blocks = [
+            ("1. ВЧ-тракт, синтезатор и калибровка",
+             "; VFO: AUTO | DDS | SI5351; PIN_FREQ_OUT: 21/23/24/25=GPOUT, иные=PIO, -1=выкл", [
+                ("VFO", get_v("VFO", "AUTO")),
+                ("PIN_FREQ_OUT", get_v("PIN_FREQ_OUT", "5")),
+                ("SI5351_CLK_OUT", get_v("SI5351_CLK_OUT", "0")),
+                ("SI5351_XTAL", get_v("SI5351_XTAL", "25000000")),
+                ("SI5351_PPB", get_v("SI5351_PPB", "0")),
+                ("XOSC_PPB", get_v("XOSC_PPB", "0")),
+                ("REVERSE", get_v("REVERSE", "0")),
+                ("FREQ_PANEL", get_v("FREQ_PANEL", "14065000")),
+                ("PDDS_CLEAN_SNAP", get_v("PDDS_CLEAN_SNAP", "1")),
+                ("PDDS_SNAP_RANGE", get_v("PDDS_SNAP_RANGE", "500")),
+            ]),
+            ("2. Усилитель мощности и ключи питания",
+             "; PWR_*_MODE: 0=выкл, 1=авто по требованию, 2=всегда вкл; PWR_INV: 0=HIGH, 1=LOW", [
+                ("PIN_AMP_ACT", get_v("PIN_AMP_ACT", "-1")),
+                ("PWR_INV", get_v("PWR_INV", "0")),
+                ("PIN_PWR_SI", get_v("PIN_PWR_SI", "-1")),
+                ("PWR_SI_MODE", get_v("PWR_SI_MODE", "1")),
+                ("PIN_PWR_DS", get_v("PIN_PWR_DS", "-1")),
+                ("PWR_DS_MODE", get_v("PWR_DS_MODE", "1")),
+                ("PIN_PWR_BM", get_v("PIN_PWR_BM", "-1")),
+                ("PWR_BM_MODE", get_v("PWR_BM_MODE", "1")),
+                ("PIN_PWR_GPS", get_v("PIN_PWR_GPS", "-1")),
+                ("PWR_GPS_MODE", get_v("PWR_GPS_MODE", "1")),
+            ]),
+            ("3. Коммутация поддиапазонов ФНЧ / ДПФ",
+             "; SUBBAND_BIN: 0=1 из 4, 1=двоичный 1..4; SUBBAND_INV: 0=HIGH, 1=LOW", [
+                ("PIN_SUBBAND_1", get_v("PIN_SUBBAND_1", "-1")),
+                ("PIN_SUBBAND_2", get_v("PIN_SUBBAND_2", "-1")),
+                ("PIN_SUBBAND_3", get_v("PIN_SUBBAND_3", "-1")),
+                ("PIN_SUBBAND_4", get_v("PIN_SUBBAND_4", "-1")),
+                ("SUBBAND_BIN", get_v("SUBBAND_BIN", "0")),
+                ("SUBBAND_INV", get_v("SUBBAND_INV", "0")),
+                ("SUBBAND_F1", get_v("SUBBAND_F1", "4000000")),
+                ("SUBBAND_F2", get_v("SUBBAND_F2", "11000000")),
+                ("SUBBAND_F3", get_v("SUBBAND_F3", "22000000")),
+            ]),
+            ("4. Датчики и GPS", None, [
+                ("PIN_1WIRE", get_v("PIN_1WIRE", "-1")),
+                ("PIN_GPS_RX", get_v("PIN_GPS_RX", "-1")),
+                ("PIN_GPS_PPS", get_v("PIN_GPS_PPS", "-1")),
+            ]),
+            ("5. Индикация, тумблер и валкодер",
+             "; PIN_RGB: 16=RP2040-Zero, 23=YD-RP2040, -1=выкл; ENC_DIV: 4=мех, 32..128=оптический", [
+                ("PIN_RGB", get_v("PIN_RGB", "23")),
+                ("PIN_LED", get_v("PIN_LED", "25")),
+                ("LED_INV", get_v("LED_INV", "0")),
+                ("PIN_MODE_SW", get_v("PIN_MODE_SW", "-1")),
+                ("PIN_ENC_A", get_v("PIN_ENC_A", "-1")),
+                ("PIN_ENC_B", get_v("PIN_ENC_B", "-1")),
+                ("PIN_ENC_BTN", get_v("PIN_ENC_BTN", "-1")),
+                ("ENC_DIV", get_v("ENC_DIV", "4")),
+            ]),
+            ("6. Внешний телеграфный ключ",
+             "; KEY_MODE: 0=off, 1=iambicA, 2=iambicB, 3=straight, 4=bug, 5=ultimatic, 6=plain", [
+                ("PIN_KEY_DIT", get_v("PIN_KEY_DIT", "-1")),
+                ("PIN_KEY_DAH", get_v("PIN_KEY_DAH", "-1")),
+                ("PIN_KEY_SPEED", get_v("PIN_KEY_SPEED", "-1")),
+                ("PIN_KEY_TONE", get_v("PIN_KEY_TONE", "-1")),
+                ("KEY_MODE", get_v("KEY_MODE", "1")),
+                ("KEY_WPM", get_v("KEY_WPM", "20")),
+                ("KEY_WPM_MIN", get_v("KEY_WPM_MIN", "10")),
+                ("KEY_WPM_MAX", get_v("KEY_WPM_MAX", "40")),
+                ("KEY_WEIGHT", get_v("KEY_WEIGHT", "100")),
+                ("KEY_TONE_HZ", get_v("KEY_TONE_HZ", "700")),
+                ("KEY_WD_S", get_v("KEY_WD_S", "60")),
+                ("KEY_FREQ", get_v("KEY_FREQ", "0")),
+            ]),
+            ("7. Система и AX.25 / APRS", None, [
+                ("SCAN_EXCLUDE", get_v("SCAN_EXCLUDE", "16,25")),
+                ("LOG_FORMAT", get_v("LOG_FORMAT", "0")),
+                ("DEBUG", get_v("DEBUG", "1")),
+                ("AX25_DEST_CALL", get_v("AX25_DEST_CALL", "APRS")),
+                ("AX25_DEST_SSID", get_v("AX25_DEST_SSID", "0")),
+                ("AX25_INVERT", get_v("AX25_INVERT", "0")),
+            ]),
+        ]
+
+        lines = ["; RP2040_CW_Beacon — конфигурация оборудования (SET.TXT)"]
+        for title, hint, pairs in blocks:
+            lines.append("")
+            lines.append(f";=== {title} ===")
+            if hint:
+                lines.append(hint)
+            for k, v in pairs:
+                lines.append(f"[{k}]={v}")
+        if extra_map or other_extras:
+            lines.append("")
+            lines.append(";=== Прочие параметры ===")
+            for k, v in extra_map.items():
+                lines.append(f"[{k}]={v}")
+            lines.extend(other_extras)
+        return "\n".join(lines) + "\n"
 
     def _read_from_beacon(self):
         if self.panel.conn_btn["text"] != "Отключить":

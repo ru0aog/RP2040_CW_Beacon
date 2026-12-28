@@ -418,7 +418,9 @@ object Protocol {
 
     val SET_GROUPS: List<Pair<String, List<SetParamDef>>> = listOf(
         "ВЧ-выход, индикация и датчики" to listOf(
+            SetParamDef("VFO", "Активный генератор (AUTO / DDS / SI5351)", "AUTO", false, listOf("AUTO", "DDS", "SI5351")),
             SetParamDef("PIN_FREQ_OUT", "ВЧ-выход DDS (21/23/24/25=GPOUT, прочие=PIO)", "21", true, PIN_CHOICES),
+            SetParamDef("SI5351_CLK_OUT", "Выход Si5351 (0=CLK0, 1=CLK1, 2=CLK2)", "0", false, listOf("0", "1", "2")),
             SetParamDef("PIN_RGB", "Адресный RGB WS2812 (-1 = выкл)", "16", true, PIN_CHOICES),
             SetParamDef("PIN_LED", "Внешний светодиод TX (-1 = выкл)", "25", true, PIN_CHOICES),
             SetParamDef("LED_INV", "Полярность индикатора TX (0=HIGH, 1=LOW)", "0", false, INV_CHOICES),
@@ -536,24 +538,154 @@ object Protocol {
     }
 
     fun buildSetWriteCommands(data: SetFileData): List<String> {
+        val dflts = SET_GROUPS.flatMap { it.second }.associate { it.tag to it.defaultVal }
+        val extraMap = linkedMapOf<String, String>()
+        val otherExtras = mutableListOf<String>()
+        for (ln in data.extraLines) {
+            val m = Regex("""^\[([A-Za-z0-9_]+)\]\s*=\s*(.*)$""").find(ln.trim())
+            if (m != null) {
+                extraMap[m.groupValues[1].uppercase()] = m.groupValues[2].trim()
+            } else {
+                otherExtras.add(ln)
+            }
+        }
+
+        fun getV(tag: String, fallback: String): String {
+            val fromUi = data.values[tag]?.trim()?.takeIf { it.isNotEmpty() }
+            if (fromUi != null) {
+                extraMap.remove(tag)
+                return fromUi
+            }
+            return extraMap.remove(tag) ?: dflts[tag] ?: fallback
+        }
+
+        val blocks = listOf(
+            Triple(
+                "1. ВЧ-тракт, синтезатор и калибровка",
+                "; VFO: AUTO | DDS | SI5351; PIN_FREQ_OUT: 21/23/24/25=GPOUT, иные=PIO, -1=выкл",
+                listOf(
+                    "VFO" to getV("VFO", "AUTO"),
+                    "PIN_FREQ_OUT" to getV("PIN_FREQ_OUT", "5"),
+                    "SI5351_CLK_OUT" to getV("SI5351_CLK_OUT", "0"),
+                    "SI5351_XTAL" to getV("SI5351_XTAL", "25000000"),
+                    "SI5351_PPB" to getV("SI5351_PPB", "0"),
+                    "XOSC_PPB" to getV("XOSC_PPB", "0"),
+                    "REVERSE" to getV("REVERSE", "0"),
+                    "FREQ_PANEL" to getV("FREQ_PANEL", "14065000"),
+                    "PDDS_CLEAN_SNAP" to getV("PDDS_CLEAN_SNAP", "1"),
+                    "PDDS_SNAP_RANGE" to getV("PDDS_SNAP_RANGE", "500")
+                )
+            ),
+            Triple(
+                "2. Усилитель мощности и ключи питания",
+                "; PWR_*_MODE: 0=выкл, 1=авто по требованию, 2=всегда вкл; PWR_INV: 0=HIGH, 1=LOW",
+                listOf(
+                    "PIN_AMP_ACT" to getV("PIN_AMP_ACT", "-1"),
+                    "PWR_INV" to getV("PWR_INV", "0"),
+                    "PIN_PWR_SI" to getV("PIN_PWR_SI", "-1"),
+                    "PWR_SI_MODE" to getV("PWR_SI_MODE", "1"),
+                    "PIN_PWR_DS" to getV("PIN_PWR_DS", "-1"),
+                    "PWR_DS_MODE" to getV("PWR_DS_MODE", "1"),
+                    "PIN_PWR_BM" to getV("PIN_PWR_BM", "-1"),
+                    "PWR_BM_MODE" to getV("PWR_BM_MODE", "1"),
+                    "PIN_PWR_GPS" to getV("PIN_PWR_GPS", "-1"),
+                    "PWR_GPS_MODE" to getV("PWR_GPS_MODE", "1")
+                )
+            ),
+            Triple(
+                "3. Коммутация поддиапазонов ФНЧ / ДПФ",
+                "; SUBBAND_BIN: 0=1 из 4, 1=двоичный 1..4; SUBBAND_INV: 0=HIGH, 1=LOW",
+                listOf(
+                    "PIN_SUBBAND_1" to getV("PIN_SUBBAND_1", "-1"),
+                    "PIN_SUBBAND_2" to getV("PIN_SUBBAND_2", "-1"),
+                    "PIN_SUBBAND_3" to getV("PIN_SUBBAND_3", "-1"),
+                    "PIN_SUBBAND_4" to getV("PIN_SUBBAND_4", "-1"),
+                    "SUBBAND_BIN" to getV("SUBBAND_BIN", "0"),
+                    "SUBBAND_INV" to getV("SUBBAND_INV", "0"),
+                    "SUBBAND_F1" to getV("SUBBAND_F1", "4000000"),
+                    "SUBBAND_F2" to getV("SUBBAND_F2", "11000000"),
+                    "SUBBAND_F3" to getV("SUBBAND_F3", "22000000")
+                )
+            ),
+            Triple(
+                "4. Датчики и GPS",
+                null,
+                listOf(
+                    "PIN_1WIRE" to getV("PIN_1WIRE", "-1"),
+                    "PIN_GPS_RX" to getV("PIN_GPS_RX", "-1"),
+                    "PIN_GPS_PPS" to getV("PIN_GPS_PPS", "-1")
+                )
+            ),
+            Triple(
+                "5. Индикация, тумблер и валкодер",
+                "; PIN_RGB: 16=RP2040-Zero, 23=YD-RP2040, -1=выкл; ENC_DIV: 4=мех, 32..128=оптический",
+                listOf(
+                    "PIN_RGB" to getV("PIN_RGB", "23"),
+                    "PIN_LED" to getV("PIN_LED", "25"),
+                    "LED_INV" to getV("LED_INV", "0"),
+                    "PIN_MODE_SW" to getV("PIN_MODE_SW", "-1"),
+                    "PIN_ENC_A" to getV("PIN_ENC_A", "-1"),
+                    "PIN_ENC_B" to getV("PIN_ENC_B", "-1"),
+                    "PIN_ENC_BTN" to getV("PIN_ENC_BTN", "-1"),
+                    "ENC_DIV" to getV("ENC_DIV", "4")
+                )
+            ),
+            Triple(
+                "6. Внешний телеграфный ключ",
+                "; KEY_MODE: 0=off, 1=iambicA, 2=iambicB, 3=straight, 4=bug, 5=ultimatic, 6=plain",
+                listOf(
+                    "PIN_KEY_DIT" to getV("PIN_KEY_DIT", "-1"),
+                    "PIN_KEY_DAH" to getV("PIN_KEY_DAH", "-1"),
+                    "PIN_KEY_SPEED" to getV("PIN_KEY_SPEED", "-1"),
+                    "PIN_KEY_TONE" to getV("PIN_KEY_TONE", "-1"),
+                    "KEY_MODE" to getV("KEY_MODE", "1"),
+                    "KEY_WPM" to getV("KEY_WPM", "20"),
+                    "KEY_WPM_MIN" to getV("KEY_WPM_MIN", "10"),
+                    "KEY_WPM_MAX" to getV("KEY_WPM_MAX", "40"),
+                    "KEY_WEIGHT" to getV("KEY_WEIGHT", "100"),
+                    "KEY_TONE_HZ" to getV("KEY_TONE_HZ", "700"),
+                    "KEY_WD_S" to getV("KEY_WD_S", "60"),
+                    "KEY_FREQ" to getV("KEY_FREQ", "0")
+                )
+            ),
+            Triple(
+                "7. Система и AX.25 / APRS",
+                null,
+                listOf(
+                    "SCAN_EXCLUDE" to getV("SCAN_EXCLUDE", "16,25"),
+                    "LOG_FORMAT" to getV("LOG_FORMAT", "0"),
+                    "DEBUG" to getV("DEBUG", "1"),
+                    "AX25_DEST_CALL" to getV("AX25_DEST_CALL", "APRS"),
+                    "AX25_DEST_SSID" to getV("AX25_DEST_SSID", "0"),
+                    "AX25_INVERT" to getV("AX25_INVERT", "0")
+                )
+            )
+        )
+
         val cmds = mutableListOf(
             "GSETWRITE",
             "<<SET_BEGIN>>",
-            "; Конфигурация оборудования RP2040_CW_Beacon (SET.TXT)"
+            "; RP2040_CW_Beacon — конфигурация оборудования (SET.TXT)"
         )
-        for ((grpTitle, items) in SET_GROUPS) {
-            cmds.add(";--- $grpTitle ---")
-            for (def in items) {
-                val v = data.values[def.tag]?.trim()?.ifEmpty { def.defaultVal } ?: def.defaultVal
-                cmds.add("[${def.tag}]=$v")
+        for ((title, hint, pairs) in blocks) {
+            cmds.add("")
+            cmds.add(";=== $title ===")
+            if (hint != null) cmds.add(hint)
+            for ((k, v) in pairs) {
+                cmds.add("[$k]=$v")
             }
         }
-        if (data.extraLines.isNotEmpty()) {
-            cmds.add(";--- Прочие системные параметры ---")
-            cmds.addAll(data.extraLines)
+        if (extraMap.isNotEmpty() || otherExtras.isNotEmpty()) {
+            cmds.add("")
+            cmds.add(";=== Прочие параметры ===")
+            for ((k, v) in extraMap) {
+                cmds.add("[$k]=$v")
+            }
+            cmds.addAll(otherExtras)
         }
         cmds.add("<<SET_END>>")
         return cmds
     }
+
 }
 

@@ -103,6 +103,8 @@ static double   dds_tone_hz[DDS_MAX_TONES];
 #define DDS_GRID_CACHE_SLOTS  14
 typedef struct {  
     bool     valid;  
+    bool     snap_on;
+    uint16_t snap_range;
     uint64_t base_mHz, step_mHz, xosc;  
     int32_t  xosc_ppb;  
     uint8_t  ntones;  
@@ -462,8 +464,9 @@ DdsPlan vfo_dds_find_nearest(uint32_t freq_hz) {
         }  
     }  
   
+    int64_t max_clean_err = hw_cfg.pdds_clean_snap ? (int64_t)hw_cfg.pdds_snap_range_hz : -1;
     if (best_clean.valid && best_clean.pll.dither_step == 0 &&  
-        llabs(best_clean.err_hz) <= DDS_CLEAN_ERR_HZ)  
+        llabs(best_clean.err_hz) <= max_clean_err)  
         return best_clean;  
     return best;  
 }  
@@ -679,12 +682,14 @@ static bool dds_eng_init(void) {
 static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
                                  bool allow_snap) {
     if (ntones == 0 || ntones > DDS_MAX_TONES) return false;  
-    // Для одиночного тона CW с allow_snap притягиваемся к чистому узлу в пределах ±400 Гц
-    if (allow_snap && ntones == 1) {
+    bool do_snap = allow_snap && hw_cfg.pdds_clean_snap;
+    uint16_t snap_rng = hw_cfg.pdds_snap_range_hz;
+    // Для одиночного тона CW с включённым PDDS_CLEAN_SNAP притягиваемся к чистому узлу в пределах ±PDDS_SNAP_RANGE
+    if (do_snap && ntones == 1) {
         uint32_t f_hz = (uint32_t)((base_mHz + 500ULL) / 1000ULL);
         DdsPlan cp = vfo_dds_find_nearest(f_hz);
         if (cp.valid && cp.clean && cp.pll.dither_step == 0 &&
-            llabs(cp.err_hz) <= 400) {
+            llabs(cp.err_hz) <= (int64_t)snap_rng) {
             dds_tone_div_q8[0] = cp.pll.gpout_div_q8;
             dds_tone_step[0]   = 0;
             dds_tone_hz[0]     = (double)cp.f_act_hz;
@@ -706,6 +711,8 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
     for (uint8_t s = 0; s < DDS_GRID_CACHE_SLOTS; ++s) {    
         const DdsGridCacheSlot* sl = &dds_grid_cache[s];    
         if (sl->valid &&    
+            sl->snap_on == do_snap &&
+            sl->snap_range == snap_rng &&
             sl->base_mHz == base_mHz &&    
             sl->step_mHz == step_mHz &&    
             sl->ntones == ntones &&    
@@ -929,6 +936,8 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
         DdsGridCacheSlot* sl = &dds_grid_cache[dds_grid_cache_head];
         dds_grid_cache_head = (dds_grid_cache_head + 1u) % DDS_GRID_CACHE_SLOTS;
         sl->valid = true;
+        sl->snap_on = do_snap;
+        sl->snap_range = snap_rng;
         sl->base_mHz = base_mHz;
         sl->step_mHz = step_mHz;
         sl->ntones = ntones;
