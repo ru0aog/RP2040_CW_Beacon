@@ -1004,6 +1004,10 @@ static void serial_cmd_exec(char* cmd) {
             const char* a = cmd + 5;  
             while (*a == ' ') a++;  
             gui_cmd_gfreq((char*)a); }
+  else if (!strncmp(cmd, "GAPRS", 5) && (cmd[5] == ' ' || cmd[5] == 0)) {
+            const char* a = cmd + 5;
+            while (*a == ' ') a++;
+            gui_cmd_gaprs((char*)a); }
   else if (!strcmp(cmd, "SCAN"))    { board_init(BI_FULL_SCAN); cmd_devtable(); }    
   else if (!strcmp(cmd, "DEVTABLE")) cmd_devtable();    
   else if (!strcmp(cmd, "DEVICES")) cmd_devices();  

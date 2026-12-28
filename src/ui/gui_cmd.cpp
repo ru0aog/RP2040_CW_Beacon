@@ -132,6 +132,36 @@ void gui_cmd_gfreq(char* arg) {
     g_cmd_io->printf("GFREQ=%lu\r\n", (unsigned long)hw_cfg.panel_freq_hz);  
 }  
 
+// --- GAPRS ------------------------------------------------------------------
+// GAPRS [freq_hz] [baud] — чтение или быстрая смена частоты/скорости KISS TNC в ОЗУ (без износа Flash)
+void gui_cmd_gaprs(char* arg) {
+    if (arg) {
+        while (*arg == ' ') arg++;
+        if (*arg) {
+            if (rt.state != ST_IDLE) {
+                g_cmd_io->printf("ERR GAPRS: busy (state=%d) — send TXSTOP first\r\n", rt.state);
+                return;
+            }
+            unsigned long f = 0;
+            unsigned b = 0;
+            int n = sscanf(arg, "%lu %u", &f, &b);
+            if (n < 1 || f < 8000UL || f > 256000000UL) {
+                g_cmd_io->printf("ERR GAPRS: freq '%s'\r\n", arg);
+                return;
+            }
+            if (n >= 2 && b != 300u && b != 600u && b != 1200u && b != 2400u) {
+                g_cmd_io->printf("ERR GAPRS: baud %u (allowed 300/600/1200/2400)\r\n", b);
+                return;
+            }
+            hw_cfg.aprs_freq_hz = (uint32_t)f;
+            if (n >= 2) hw_cfg.aprs_baud = (uint16_t)b;
+        }
+    }
+    g_cmd_io->printf("GAPRS=%lu %u\r\n",
+                     (unsigned long)hw_cfg.aprs_freq_hz,
+                     (unsigned)hw_cfg.aprs_baud);
+}
+
 
 // --- GTX --------------------------------------------------------------------  
 // GTX <мода> <freq_hz> [парам] <текст>  

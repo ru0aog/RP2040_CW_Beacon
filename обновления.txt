@@ -50,7 +50,7 @@ C:\VSCodePortable\android-sdk\platform-tools\adb.exe uninstall ru0aog.beaconpane
 C:\VSCodePortable\android-sdk\platform-tools\adb.exe install app\build\outputs\apk\debug\app-debug.apk
 
 
-
+cd C:\VSCodePortable\my_projects\RP2040_CW_Beacon
 python tools/kiss_messenger.py
 
 сетка чистых узлов

@@ -13,6 +13,8 @@ void gui_cmd_stmon(char* arg);
 void gui_cmd_grev(char* arg);
 // GFREQ [freq_hz] — чтение/сохранение рабочей частоты [FREQ_PANEL] в SET.TXT
 void gui_cmd_gfreq(char* arg);
+// GAPRS [freq_hz] [baud] — чтение/оперативная установка частоты и скорости модема АПРС (KISS TNC) в ОЗУ
+void gui_cmd_gaprs(char* arg);
 // GTXREAD — выдача содержимого TX.TXT между <<TX_BEGIN>> и <<TX_END>>
 void gui_cmd_gtxread(void);
 // GTXWRITE — запись нового содержимого TX.TXT в RAM + парсер + Flash
