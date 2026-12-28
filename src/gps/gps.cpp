@@ -26,6 +26,8 @@ static uint32_t        s_pwr_on_ms    = 0;
 static uint32_t        s_next_wake_ms = 0;
 
 static bool            s_fix_valid    = false;
+static bool            s_ext_fix      = false;
+static uint32_t        s_hw_fix_ms    = 0;
 static double          s_lat_deg      = 0.0;
 static double          s_lon_deg      = 0.0;
 static char            s_coords[28]   = "NA";
@@ -131,6 +133,8 @@ static void parse_rmc(char* line) {
   s_lat_deg = lat;
   s_lon_deg = lon;
   s_fix_valid = true;
+  s_ext_fix = false;
+  s_hw_fix_ms = millis();
   s_sats_or_fix = 1;
 
   snprintf(s_coords, sizeof(s_coords), "%.4f%c %.4f%c",
@@ -262,23 +266,48 @@ void gps_poll(void) {
   }
 }
 
+bool gps_set_external(double lat_deg, double lon_deg) {
+  if (isnan(lat_deg) || isnan(lon_deg) ||
+      lat_deg < -90.0 || lat_deg > 90.0 ||
+      lon_deg < -180.0 || lon_deg > 180.0) {
+    return false;
+  }
+  // Приоритет у аппаратного GPS-модуля, если он выдавал фикс в последние 5 минут
+  if (s_fix_valid && !s_ext_fix && s_hw_fix_ms != 0 &&
+      (uint32_t)(millis() - s_hw_fix_ms) < 300000UL) {
+    return true;
+  }
+  s_lat_deg = lat_deg;
+  s_lon_deg = lon_deg;
+  s_fix_valid = true;
+  s_ext_fix = true;
+  s_sats_or_fix = 1;
+  snprintf(s_coords, sizeof(s_coords), "%.4f%c %.4f%c",
+           fabs(lat_deg), (lat_deg >= 0.0 ? 'N' : 'S'),
+           fabs(lon_deg), (lon_deg >= 0.0 ? 'E' : 'W'));
+  calc_maidenhead(lat_deg, lon_deg, s_locator);
+  return true;
+}
+
 bool        gps_has_fix(void)     { return s_fix_valid; }
 const char* gps_coords_str(void)  { return s_fix_valid ? s_coords  : "NA"; }
 const char* gps_locator_str(void) { return s_fix_valid ? s_locator : "NA"; }
 uint32_t    gps_pps_count(void)   { return s_pps_cnt; }
 
 void gps_print_stats(void) {
-  Serial.println(F("--- Навигация GPS (NEO) ---"));
-  if (hw_cfg.pin_gps_rx < 0) {
+  Serial.println(F("--- Навигация GPS ---"));
+  if (hw_cfg.pin_gps_rx < 0 && !s_ext_fix) {
     Serial.println(F(" GPS RX         : отключён ([PIN_GPS_RX]=-1)"));
     return;
   }
-  Serial.printf(" Пины (RX/PPS)  : GP%d / %d (PWR=%d, mode=%u)\r\n",
-                (int)hw_cfg.pin_gps_rx, (int)hw_cfg.pin_gps_pps,
-                (int)hw_cfg.pin_pwr_gps, (unsigned)hw_cfg.pwr_gps_mode);
-  Serial.printf(" Фиксация / Пит : %s / %s (PPS=%lu)\r\n",
+  if (hw_cfg.pin_gps_rx >= 0) {
+    Serial.printf(" Пины (RX/PPS)  : GP%d / %d (PWR=%d, mode=%u)\r\n",
+                  (int)hw_cfg.pin_gps_rx, (int)hw_cfg.pin_gps_pps,
+                  (int)hw_cfg.pin_pwr_gps, (unsigned)hw_cfg.pwr_gps_mode);
+  }
+  Serial.printf(" Источник / Фикс: %s / %s (PPS=%lu)\r\n",
+                s_ext_fix ? "Внешний (Панель)" : "NEO UART",
                 s_fix_valid ? "VALID (A)" : "ПОИСК (V)",
-                s_powered ? "ВКЛ" : "СОН",
                 (unsigned long)s_pps_cnt);
   Serial.printf(" Координаты     : %s\r\n", gps_coords_str());
   Serial.printf(" QTH-локатор    : %s\r\n", gps_locator_str());

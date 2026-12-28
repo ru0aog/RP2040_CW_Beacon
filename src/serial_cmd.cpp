@@ -368,6 +368,32 @@ static void cmd_time() {
                 rt.rtc_time_valid ? "" : " (INVALID)");  
 }  
 
+// SETGPS <lat> <lon> — запись координат со смартфона/панели в активный буфер GPS
+static void cmd_setgps(const char* args) {
+  if (!args || !*args) {
+    Serial.println(F("ERR SETGPS: usage SETGPS <lat> <lon>"));
+    return;
+  }
+  char* end1 = nullptr;
+  double lat = strtod(args, &end1);
+  if (end1 == args || !end1) {
+    Serial.println(F("ERR SETGPS: invalid lat"));
+    return;
+  }
+  while (*end1 == ' ' || *end1 == ',') end1++;
+  char* end2 = nullptr;
+  double lon = strtod(end1, &end2);
+  if (end2 == end1) {
+    Serial.println(F("ERR SETGPS: invalid lon"));
+    return;
+  }
+  if (!gps_set_external(lat, lon)) {
+    Serial.println(F("ERR SETGPS: out of range"));
+    return;
+  }
+  gui_cmd_ggps();
+}
+
 // CARRIER <clk> <freq_hz> — непрерывная несущая на CLK0..CLK2    
 // CARRIER OFF — погасить все выходы    
 // Пример: CARRIER 0 14097000    
@@ -898,6 +924,10 @@ static void serial_cmd_exec(char* cmd) {
   else if (!strcmp(cmd, "SENSORS")) sensors_print_stats();
   else if (!strcmp(cmd, "GPS"))    gps_print_stats();
   else if (!strcmp(cmd, "GGPS"))   gui_cmd_ggps();
+  else if (!strncmp(cmd, "SETGPS", 6) && (cmd[6] == ' ' || cmd[6] == 0)) {
+            const char* a = cmd + 6;
+            while (*a == ' ') a++;
+            cmd_setgps(a); }
   else if (!strncmp(cmd, "GPIC", 4) && (cmd[4] == ' ' || cmd[4] == 0)) {
             const char* a = cmd + 4;
             while (*a == ' ') a++;
