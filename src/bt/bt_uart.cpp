@@ -51,6 +51,8 @@ void bt_uart_init(void) {
     return;
   }
 
+  pinMode((pin_size_t)rx, INPUT_PULLUP); // защита от наводок на RX при отключённом JDY-33
+
   HardwareSerial* port = nullptr;
   if (is_uart0_rx(rx) && is_uart0_tx(tx)) {
     Serial1.setRX((pin_size_t)rx);
