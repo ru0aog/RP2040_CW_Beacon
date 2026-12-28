@@ -47,7 +47,17 @@ data class PanelState(
     val schedLines: List<String> = emptyList(),
     val statsLines: List<String> = emptyList(),
     val txData: Protocol.TxFileData = Protocol.TxFileData(),
-    val setData: Protocol.SetFileData = Protocol.SetFileData()
+    val setData: Protocol.SetFileData = Protocol.SetFileData(),
+    // Сохраняемое состояние вкладки «Эфир»
+    val airFreq: String = "14075000",
+    val airMode: String = "CW",
+    val airParam: String = "20",
+    val airSubLabel: String? = null,
+    val airRttyShift: String = "170",
+    val airRttyInv: Boolean = false,
+    val airSstvSlot: Int = 0,
+    val airUseRsid: Boolean = false,
+    val airText: String = "VVV DE {CALL}/B {LOC}"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,6 +77,7 @@ fun PanelScreen(
     onToggleRev: () -> Unit,
     onSetSysMode: (String) -> Unit,
     onSetKeyFreq: (String) -> Unit,
+    onAirChange: (PanelState) -> Unit,
     onTxDataChange: (Protocol.TxFileData) -> Unit,
     onWriteTx: (Protocol.TxFileData) -> Unit,
     onSetDataChange: (Protocol.SetFileData) -> Unit,
@@ -266,7 +277,8 @@ fun PanelScreen(
                     onStartTx = onStartTx,
                     onStopTx = onStopTx,
                     onToggleRev = onToggleRev,
-                    onSetKeyFreq = onSetKeyFreq
+                    onSetKeyFreq = onSetKeyFreq,
+                    onAirChange = onAirChange
                 )
                 1 -> ScheduleTab(
                     schedLines = state.schedLines,
@@ -292,6 +304,7 @@ fun PanelScreen(
         }
     }
 }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AirTab(
@@ -301,34 +314,25 @@ private fun AirTab(
     onStartTx: (rsidCmd: String?, mainCmd: String, isLoop: Boolean) -> Unit,
     onStopTx: () -> Unit,
     onToggleRev: () -> Unit,
-    onSetKeyFreq: (String) -> Unit
+    onSetKeyFreq: (String) -> Unit,
+    onAirChange: (PanelState) -> Unit
 ) {
-    var freq by remember { mutableStateOf("14065000") }
-    var mode by remember { mutableStateOf("CW") }
-    var param by remember { mutableStateOf("20") }
-    var selectedSub by remember { mutableStateOf<Protocol.SubmodeOption?>(null) }
-    var rttyShift by remember { mutableStateOf("170") }
-    var rttyInv by remember { mutableStateOf(false) }
-    var sstvSlot by remember { mutableIntStateOf(0) }
-    var useRsid by remember { mutableStateOf(false) }
-    var text by remember { mutableStateOf("VVV DE RU0AOG/B NO66AA") }
+    val freq = state.airFreq
+    val mode = state.airMode
+    val param = state.airParam
+    val rttyShift = state.airRttyShift
+    val rttyInv = state.airRttyInv
+    val sstvSlot = state.airSstvSlot
+    val useRsid = state.airUseRsid
+    val text = state.airText
 
     var modeExpanded by remember { mutableStateOf(false) }
     var paramExpanded by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.beaconFreq) {
-        if (!state.beaconFreq.isNullOrBlank()) {
-            freq = state.beaconFreq
-        }
-    }
-
     val subList = Protocol.SUBMODE_MAP[mode] ?: if (mode == "WHELL") Protocol.WHELL_PRESETS else emptyList()
+    val selectedSub = subList.firstOrNull { it.label == state.airSubLabel } ?: subList.firstOrNull()
     val rsidCode = Protocol.rsidCodeFor(mode, param, selectedSub)
     val canUseRsid = mode != "RSID" && rsidCode > 0
-
-    LaunchedEffect(canUseRsid) {
-        if (!canUseRsid) useRsid = false
-    }
 
     fun launch(loop: Boolean) {
         val f = freq.toLongOrNull() ?: return
@@ -346,7 +350,7 @@ private fun AirTab(
             sstvSlot = sstvSlot,
             text = text
         )
-        val rsidCmd = if (useRsid && rsidCode > 0) "GTX RSID $f $rsidCode" else null
+        val rsidCmd = if (canUseRsid && useRsid && rsidCode > 0) "GTX RSID $f $rsidCode" else null
         onStartTx(rsidCmd, mainCmd, loop)
     }
 
@@ -360,7 +364,7 @@ private fun AirTab(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = freq,
-                onValueChange = { freq = it.filter(Char::isDigit) },
+                onValueChange = { v -> onAirChange(state.copy(airFreq = v.filter(Char::isDigit))) },
                 label = { Text("Частота, Гц") },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
@@ -385,20 +389,19 @@ private fun AirTab(
             ExposedDropdownMenu(expanded = modeExpanded, onDismissRequest = { modeExpanded = false }) {
                 Protocol.MODES.forEach { m ->
                     DropdownMenuItem(text = { Text(m) }, onClick = {
-                        mode = m
                         val subs = Protocol.SUBMODE_MAP[m] ?: if (m == "WHELL") Protocol.WHELL_PRESETS else emptyList()
-                        if (subs.isNotEmpty()) {
-                            selectedSub = subs.first()
-                            param = subs.first().label
+                        val newSubLabel = subs.firstOrNull()?.label
+                        val newParam = if (subs.isNotEmpty()) {
+                            subs.first().label
                         } else {
-                            selectedSub = null
-                            param = when (m) {
+                            when (m) {
                                 "CW" -> "20"
                                 "RTTY" -> "45.45"
                                 "RSID" -> "143"
                                 else -> ""
                             }
                         }
+                        onAirChange(state.copy(airMode = m, airSubLabel = newSubLabel, airParam = newParam))
                         modeExpanded = false
                     })
                 }
@@ -423,8 +426,7 @@ private fun AirTab(
                     ExposedDropdownMenu(expanded = paramExpanded, onDismissRequest = { paramExpanded = false }) {
                         subList.forEach { opt ->
                             DropdownMenuItem(text = { Text(opt.label) }, onClick = {
-                                selectedSub = opt
-                                param = opt.label
+                                onAirChange(state.copy(airSubLabel = opt.label, airParam = opt.label))
                                 paramExpanded = false
                             })
                         }
@@ -432,7 +434,7 @@ private fun AirTab(
                 }
                 if (mode == "SSTV") {
                     OutlinedButton(
-                        onClick = { sstvSlot = (sstvSlot + 1) % 4 },
+                        onClick = { onAirChange(state.copy(airSstvSlot = (sstvSlot + 1) % 4)) },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
                     ) { Text("Слот #$sstvSlot", maxLines = 1, softWrap = false) }
                 }
@@ -446,27 +448,30 @@ private fun AirTab(
                 ) {
                     OutlinedTextField(
                         value = param,
-                        onValueChange = { param = it.filter { c -> c.isDigit() || c == '.' } },
+                        onValueChange = { v -> onAirChange(state.copy(airParam = v.filter { c -> c.isDigit() || c == '.' })) },
                         label = { Text("Бод") },
                         singleLine = true,
                         modifier = Modifier.menuAnchor().fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = paramExpanded, onDismissRequest = { paramExpanded = false }) {
                         Protocol.RTTY_BAUD_PRESETS.forEach { b ->
-                            DropdownMenuItem(text = { Text(b) }, onClick = { param = b; paramExpanded = false })
+                            DropdownMenuItem(text = { Text(b) }, onClick = {
+                                onAirChange(state.copy(airParam = b))
+                                paramExpanded = false
+                            })
                         }
                     }
                 }
                 OutlinedTextField(
                     value = rttyShift,
-                    onValueChange = { rttyShift = it.filter(Char::isDigit) },
+                    onValueChange = { v -> onAirChange(state.copy(airRttyShift = v.filter(Char::isDigit))) },
                     label = { Text("Разнос") },
                     singleLine = true,
                     modifier = Modifier.width(90.dp)
                 )
                 FilterChip(
                     selected = rttyInv,
-                    onClick = { rttyInv = !rttyInv },
+                    onClick = { onAirChange(state.copy(airRttyInv = !rttyInv)) },
                     label = { Text("INV") }
                 )
             }
@@ -476,7 +481,7 @@ private fun AirTab(
                 val rsidHint = if (mode == "RSID") (Protocol.RSID_NAMES[param.toIntOrNull()]?.let { " ($it)" } ?: "") else ""
                 OutlinedTextField(
                     value = param,
-                    onValueChange = { param = it.filter(Char::isDigit) },
+                    onValueChange = { v -> onAirChange(state.copy(airParam = v.filter(Char::isDigit))) },
                     label = { Text(if (mode == "CW") "Скорость (WPM)" else "Код RSID$rsidHint") },
                     singleLine = true,
                     modifier = Modifier.menuAnchor().fillMaxWidth()
@@ -484,7 +489,10 @@ private fun AirTab(
                 ExposedDropdownMenu(expanded = paramExpanded, onDismissRequest = { paramExpanded = false }) {
                     presets.forEach { p ->
                         val lbl = if (mode == "RSID") "$p (${Protocol.RSID_NAMES[p.toInt()] ?: ""})" else "$p WPM"
-                        DropdownMenuItem(text = { Text(lbl) }, onClick = { param = p; paramExpanded = false })
+                        DropdownMenuItem(text = { Text(lbl) }, onClick = {
+                            onAirChange(state.copy(airParam = p))
+                            paramExpanded = false
+                        })
                     }
                 }
             }
@@ -492,7 +500,7 @@ private fun AirTab(
 
         OutlinedTextField(
             value = text,
-            onValueChange = { text = it },
+            onValueChange = { v -> onAirChange(state.copy(airText = v)) },
             label = { Text("Текст посылки (поддержка кириллицы)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -500,8 +508,8 @@ private fun AirTab(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             FilterChip(
-                selected = useRsid,
-                onClick = { if (canUseRsid) useRsid = !useRsid },
+                selected = canUseRsid && useRsid,
+                onClick = { if (canUseRsid) onAirChange(state.copy(airUseRsid = !useRsid)) },
                 enabled = canUseRsid,
                 label = { Text("RSID", maxLines = 1, softWrap = false) },
                 modifier = Modifier.weight(1f)
@@ -542,7 +550,7 @@ private fun AirTab(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) { Text("GPS", maxLines = 1, softWrap = false) }
                     Text(
-                        text = if (isTxBusy) "передача" else state.gpsInfo,
+                        text = state.gpsInfo,
                         fontSize = 13.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,

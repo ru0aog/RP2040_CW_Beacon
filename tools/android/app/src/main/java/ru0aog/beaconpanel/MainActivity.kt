@@ -41,7 +41,21 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme {
-                var ui by remember { mutableStateOf(PanelState()) }
+                var ui by remember {
+                    mutableStateOf(
+                        PanelState(
+                            airFreq = prefs.getString("air_freq", "14075000") ?: "14075000",
+                            airMode = prefs.getString("air_mode", "CW") ?: "CW",
+                            airParam = prefs.getString("air_param", "20") ?: "20",
+                            airSubLabel = prefs.getString("air_sub_label", null),
+                            airRttyShift = prefs.getString("air_rtty_shift", "170") ?: "170",
+                            airRttyInv = prefs.getBoolean("air_rtty_inv", false),
+                            airSstvSlot = prefs.getInt("air_sstv_slot", 0),
+                            airUseRsid = prefs.getBoolean("air_use_rsid", false),
+                            airText = prefs.getString("air_text", "VVV DE {CALL}/B {LOC}") ?: "VVV DE {CALL}/B {LOC}"
+                        )
+                    )
+                }
                 var btDevices by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
                 val scope = rememberCoroutineScope()
 
@@ -397,6 +411,20 @@ class MainActivity : ComponentActivity() {
                             worker.send("GSETREAD")
                         }
                     },
+                    onAirChange = { nextState ->
+                        ui = nextState
+                        prefs.edit()
+                            .putString("air_freq", nextState.airFreq)
+                            .putString("air_mode", nextState.airMode)
+                            .putString("air_param", nextState.airParam)
+                            .putString("air_sub_label", nextState.airSubLabel)
+                            .putString("air_rtty_shift", nextState.airRttyShift)
+                            .putBoolean("air_rtty_inv", nextState.airRttyInv)
+                            .putInt("air_sstv_slot", nextState.airSstvSlot)
+                            .putBoolean("air_use_rsid", nextState.airUseRsid)
+                            .putString("air_text", nextState.airText)
+                            .apply()
+                    },
                     onTxDataChange = { updated -> ui = ui.copy(txData = updated) },
                     onWriteTx = { data ->
                         worker.sendLines(Protocol.buildTxWriteCommands(data))
@@ -429,7 +457,8 @@ class MainActivity : ComponentActivity() {
         }
         val mFreq = Regex("^GFREQ=(\\d+)$").find(trimmed)
         if (mFreq != null) {
-            return ui.copy(beaconFreq = mFreq.groupValues[1])
+            val f = mFreq.groupValues[1]
+            return ui.copy(beaconFreq = f, airFreq = f)
         }
         val mSys = Regex("""^(?:OK:\s*)?SYSMODE=(BEACON|CW|APRS)\b""").find(trimmed)
         if (mSys != null) {
