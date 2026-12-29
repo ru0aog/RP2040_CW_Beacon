@@ -36,7 +36,7 @@
 // Обходочка: 0 = дизер выключен, частота притягивается к ближайшему    
 // узлу div_q8 (округление ideal до целого, step=0).    
 // 1 = MASH-1-1 активен.    
-#define DDS_DITHER_EN  0
+#define DDS_DITHER_EN  1
 
 #define DDS_GRID_TIMING 0
 
@@ -807,6 +807,7 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
         uint32_t worst = 0;    
         bool cand_ok = true;
         bool pruned = false;
+        uint64_t dq8_first = 0;
         for (uint8_t i = 0; i < ntones; i++) {    
             double f_i = (double)(base_mHz + step_mHz * i) / 1000.0;    
             double ideal = (double)c_out * 256.0 / f_i;    
@@ -842,7 +843,9 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
             if (d_min > 2)  d_min -= 1;      
             if (d_min < 2)  d_min = 2;      
             if (dq8 < d_min * 256u) { cand_ok = false; break; }      
+            if (i == 0) dq8_first = dq8;
             uint32_t dist = (st < (0xFFFFFFFFu - st)) ? st : (0xFFFFFFFFu - st);    
+            if (ntones > 1 && dq8 != dq8_first && dist < 0x80000000u) dist += 0x40000000u;
             // Не допускаем пересечения целочисленного узла div (dq8 % 256 == 0) внутри многотоновой сетки
             if ((dq8 & 0xFFu) == 0u && dist < 0x80000000u) dist += 0x40000000u;
             if (dist > worst) worst = dist;
@@ -857,6 +860,51 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
             if (best_worst == 0) break;
         }  
     }  
+
+    // Для узкополосных многотоновых мод (FT8, WSPR, RTTY: ширина полосы < 1000 Гц)
+    // подбираем pll_out так, чтобы вся сетка легла в середину одного div_q8 (rem ~ 0.5, без перехода 0/1)
+    uint64_t span_mHz = (ntones > 1) ? ((uint64_t)(ntones - 1u) * step_mHz) : 0ULL;
+    if (ntones > 1 && span_mHz > 0ULL && span_mHz < 1000000ULL) {
+        double f_mid = (double)(base_mHz + span_mHz / 2ULL) / 1000.0;
+        uint32_t best_mid_pen = 0xFFFFFFFFu;
+        for (uint32_t refdiv = 1; refdiv <= 4; refdiv++) {
+            uint64_t ref_hz = xosc / refdiv;
+            for (uint32_t p1 = 2; p1 <= 5; p1++) {
+                for (uint32_t p2 = 1; p2 <= p1; p2++) {
+                    uint32_t pd = p1 * p2;
+                    uint64_t fb_lo = (DDS_VCO_MIN_HZ + ref_hz - 1) / ref_hz;
+                    uint64_t fb_hi = DDS_VCO_MAX_HZ / ref_hz;
+                    if (fb_hi > 320) fb_hi = 320;
+                    if (fb_lo < 16) fb_lo = 16;
+                    for (uint32_t fb = (uint32_t)fb_lo; fb <= (uint32_t)fb_hi; fb++) {
+                        uint64_t c_out = (xosc * fb) / ((uint64_t)refdiv * pd);
+                        if (c_out > DDS_PLL_OUT_MAX || c_out < 500000000ULL) continue;
+                        double ideal_mid = (double)c_out * 256.0 / f_mid;
+                        uint64_t dq_mid = (uint64_t)ideal_mid;
+                        if (dq_mid < 512 || dq_mid > 0xFFFFFFULL || (dq_mid & 0xFFu) == 0u) continue;
+                        double rem_mid = ideal_mid - (double)dq_mid;
+                        // Ищем rem_mid максимально близкий к 0.50 (далеко от границ 0 и 1)
+                        uint32_t pen = (uint32_t)(fabs(rem_mid - 0.5) * 1000000.0);
+                        // Проверяем, что крайние тоны не выходят за пределы dq_mid
+                        uint64_t dq0 = (uint64_t)((double)c_out * 256.0 / ((double)base_mHz / 1000.0));
+                        uint64_t dqN = (uint64_t)((double)c_out * 256.0 / ((double)(base_mHz + span_mHz) / 1000.0));
+                        if (dq0 != dq_mid || dqN != dq_mid) continue;
+                        if (pen < best_mid_pen) {
+                            best_mid_pen = pen;
+                            pll_out = c_out;
+                            plan.valid = true;
+                            plan.pll.refdiv = refdiv;
+                            plan.pll.fbdiv = fb;
+                            plan.pll.p1 = p1;
+                            plan.pll.p2 = p2;
+                            plan.pll.gpout_div_q8 = (uint32_t)dq_mid;
+                            plan.pll.dither_step = (uint32_t)(rem_mid * 4294967296.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
     if (!plan.valid) return false;  
   
     Serial.printf("[1T] grid: base=%lu Hz pll_out=%lu worst_step=%lu\n",  

@@ -963,8 +963,12 @@ class BeaconPanel(tk.Tk):
         """TIME: записать в RTC платы время ПК.  
         SETTIME YYYY-MM-DD HH:MM:SS DOW; DOW 1=Пн..7=Вс = isoweekday()."""  
         import datetime  
+        # Ждём начала новой секунды (.000), чтобы погрешность RTC не превышала ±15 мс
+        t_frac = time.time() % 1.0
+        if t_frac > 0.02:
+            time.sleep(max(0.0, 1.0 - t_frac))
         now = datetime.datetime.now()  
-        self._send(now.strftime("SETTIME %Y-%m-%d %H:%M:%S ") + str(now.isoweekday()))  
+        self._send(now.strftime("SETTIME %Y-%m-%d %H:%M:%S ") + str(now.isoweekday()))
 
     def _send(self, cmd, from_entry=False):  
         cmd = (cmd or "").strip()  

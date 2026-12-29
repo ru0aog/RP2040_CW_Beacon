@@ -184,7 +184,7 @@ static bool ft8_pack_cq_grid(const char* call, const char* grid4, uint8_t payloa
   n28_2 = n28_2 * 10u + (uint32_t)v[2];
   n28_2 = n28_2 * 27u + (uint32_t)v[3];
   n28_2 = n28_2 * 27u + (uint32_t)v[4];
-  n28_2 = n28_2 * 27u + (uint32_t)v[5] + 2063592u;
+  n28_2 = n28_2 * 27u + (uint32_t)v[5] + 6257896u; // NTOKENS (2063592) + MAX22 (4194304)
 
   uint32_t n28_1 = 2u; // токен "CQ"
   char g[4];
@@ -296,12 +296,25 @@ bool ft8_load_message(const char* msg, bool wait_slot) {
   char buf[14] = {0};
 
   if (s_ft_variant != 10u && (!msg || !*msg || strncasecmp(msg, "CQ ", 3) == 0)) {
+    char call_buf[16] = {0};
+    char grid_buf[8]  = {0};
+    if (msg && strncasecmp(msg, "CQ ", 3) == 0) {
+      const char* p = msg + 3;
+      while (*p == ' ') p++;
+      size_t ci = 0;
+      while (*p && *p != ' ' && ci < sizeof(call_buf) - 1) call_buf[ci++] = *p++;
+      while (*p == ' ') p++;
+      size_t gi = 0;
+      while (*p && *p != ' ' && gi < 4) grid_buf[gi++] = *p++;
+    }
+    const char* use_call = call_buf[0] ? call_buf : tx_cfg.callsign.c_str();
+    const char* use_grid = (strlen(grid_buf) >= 4) ? grid_buf : loc;
     // Стандартный маяковый вызов "CQ <CALL> <GRID4>"
-    if (!ft8_pack_cq_grid(tx_cfg.callsign.c_str(), loc, p77)) {
-      snprintf(buf, sizeof(buf), "CQ %s %.4s", tx_cfg.callsign.c_str(), loc);
+    if (!ft8_pack_cq_grid(use_call, use_grid, p77)) {
+      snprintf(buf, sizeof(buf), "CQ %s %.4s", use_call, use_grid);
       ft8_pack_free_text(buf, p77);
     } else {
-      snprintf(buf, sizeof(buf), "CQ %s %.4s", tx_cfg.callsign.c_str(), loc);
+      snprintf(buf, sizeof(buf), "CQ %s %.4s", use_call, use_grid);
     }
   } else {
     const char* src = (msg && *msg) ? msg : tx_cfg.callsign.c_str();
@@ -333,15 +346,28 @@ static void ft8_start(uint64_t t0_us) {
   if (!s_finished && s_wait_slot) {
     uint16_t y; uint8_t mo, d, h, mi, sec, wd;
     if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {
+      // Измеряем остаток текущей секунды до перехода sec -> sec+1 по реальному RTC (точность ~2 мс)
+      uint8_t sec0 = sec;
+      uint64_t t_spin0 = time_us_64();
+      uint64_t sub_us = 0;
+      while ((time_us_64() - t_spin0) < 1050000ULL) {
+        uint8_t s_now = 0;
+        if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &s_now, &wd) && s_now != sec0) {
+          sec = s_now;
+          break;
+        }
+        sleep_us(2000);
+      }
+      uint64_t now_sync = time_us_64();
       if (s_ft_variant == 4u) {
-        // FT4: слот каждые 7.5 с (15 с = 2 слота по 7500 мс)
         uint32_t ms_in_15 = (uint32_t)(sec % 15u) * 1000UL;
         uint32_t rem_ms = (ms_in_15 == 0) ? 0 : (ms_in_15 < 7500UL ? (7500UL - ms_in_15) : (15000UL - ms_in_15));
-        if (rem_ms > 0) s_t0 = t0_us + (uint64_t)rem_ms * 1000ULL;
+        s_t0 = now_sync + (uint64_t)rem_ms * 1000ULL + 100000ULL; // +0.1 с стандартный старт
       } else {
-        uint8_t rem = (uint8_t)(15u - (sec % 15u));
-        if (rem < 15u) s_t0 = t0_us + (uint64_t)rem * 1000000ULL;
+        uint8_t rem = (uint8_t)((15u - (sec % 15u)) % 15u);
+        s_t0 = now_sync + (uint64_t)rem * 1000000ULL + 100000ULL; // +0.1 с стандартный старт FT8
       }
+      t0_us = now_sync;
       if (s_t0 > t0_us) {
         uint32_t rem_s = (uint32_t)((s_t0 - t0_us + 999999ULL) / 1000000ULL);
         gui_status_set_wait(rem_s);
