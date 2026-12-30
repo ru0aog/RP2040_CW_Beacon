@@ -343,12 +343,6 @@ static void ft8_start(uint64_t t0_us) {
   s_finished = (s_total == 0);
   s_t0 = t0_us;
 
-  // Гасим несущую до начала первого символа (чтобы не было 1-сек вспышки при ожидании секунды/слота)
-  if (vfo_is_keyed()) {
-    vfo_key(false);
-    led_tx(false);
-  }
-
   if (!s_finished && s_wait_slot) {
     uint16_t y; uint8_t mo, d, h, mi, sec, wd;
     if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {
@@ -368,7 +362,7 @@ static void ft8_start(uint64_t t0_us) {
       if (s_ft_variant == 4u) {
         uint32_t ms_in_15 = (uint32_t)(sec % 15u) * 1000UL;
         uint32_t rem_ms = (ms_in_15 == 0) ? 0 : (ms_in_15 < 7500UL ? (7500UL - ms_in_15) : (15000UL - ms_in_15));
-        s_t0 = now_sync + (uint64_t)rem_ms * 1000ULL + 100000ULL; // +0.1 с стандартный старт
+        s_t0 = now_sync + (uint64_t)rem_ms * 1000ULL + 500000ULL; // +0.5 с стандартный старт FT4
       } else {
         uint8_t rem = (uint8_t)((15u - (sec % 15u)) % 15u);
         s_t0 = now_sync + (uint64_t)rem * 1000000ULL + 100000ULL; // +0.1 с стандартный старт FT8
