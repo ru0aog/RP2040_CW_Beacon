@@ -439,6 +439,11 @@ class BeaconPanel(tk.Tk):
         ttk.Button(top, text="Обновить", command=self._refresh_ports).pack(side="left")    
         ttk.Button(top, text="Очистить лог", command=self._log_clear).pack(side="left", padx=4)  
         ttk.Button(top, text="Копировать", command=self._log_copy_all).pack(side="left", padx=4)  
+        self.utc_var = tk.StringVar(value="UTC --:--:--")
+        self.utc_lbl = tk.Label(top, textvariable=self.utc_var,
+                                font=("Consolas", 12, "bold"), fg="#1a3a6c")
+        self.utc_lbl.pack(side="right", padx=(4, 2))
+        self._tick_utc_clock()
         self._refresh_ports()  
         # автоподключение: если порт один — берём его; если несколько — первый  
         self.after(500, self._auto_connect)  
@@ -959,15 +964,27 @@ class BeaconPanel(tk.Tk):
             self._last_loop_cmd = None
             self._loop_seen_tx = False
   
+    def _tick_utc_clock(self):
+        """Обновление живых часов UTC в верхней панели (каждые 200 мс)."""
+        try:
+            if not self.winfo_exists():
+                return
+            now_utc = datetime.datetime.now(datetime.timezone.utc)
+            self.utc_var.set(now_utc.strftime("UTC %H:%M:%S"))
+            # Подсветка начала 15-секундных слотов FT8/WSPR (:00, :15, :30, :45)
+            self.utc_lbl.config(fg="#008800" if (now_utc.second % 15 == 0) else "#1a3a6c")
+            self.after(200, self._tick_utc_clock)
+        except tk.TclError:
+            pass
+
     def _sync_time(self):  
-        """TIME: записать в RTC платы время ПК.  
+        """SETTIME: записать в RTC платы точное время UTC с ПК (без зависимости от часового пояса).  
         SETTIME YYYY-MM-DD HH:MM:SS DOW; DOW 1=Пн..7=Вс = isoweekday()."""  
-        import datetime  
         # Ждём начала новой секунды (.000), чтобы погрешность RTC не превышала ±15 мс
         t_frac = time.time() % 1.0
         if t_frac > 0.02:
             time.sleep(max(0.0, 1.0 - t_frac))
-        now = datetime.datetime.now()  
+        now = datetime.datetime.now(datetime.timezone.utc)  
         self._send(now.strftime("SETTIME %Y-%m-%d %H:%M:%S ") + str(now.isoweekday()))
 
     def _send(self, cmd, from_entry=False):  
