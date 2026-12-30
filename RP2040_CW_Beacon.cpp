@@ -483,7 +483,9 @@ static void st_tx_prepare() {
   wd_resume(WD_CH_TX);
   diag_event(EV_TX_START, (uint8_t)s_tx_task);
 
-  bool is_ook_start = (mode_id == MODE_CW || mode_id == MODE_QRSS || s_mode == mode_seq());
+  bool is_ook_start = (mode_id == MODE_CW || mode_id == MODE_QRSS ||
+                       mode_id == MODE_FT8 || mode_id == MODE_WSPR ||
+                       s_mode == mode_seq());
   if (!is_ook_start) {
     if (!vfo_key(true)) {
       diag_event(EV_TX_ABORT, 0xE2);
