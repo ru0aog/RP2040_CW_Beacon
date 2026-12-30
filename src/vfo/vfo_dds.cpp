@@ -589,16 +589,20 @@ void __not_in_flash_func(vfo_dds_poll)(void) {
         return;    
     }    
 
-    // 1 шаг MASH-1-1 2-го порядка за период обновления (без потери переносов)
-    uint32_t c1 = __builtin_add_overflow(l_acc1, step, &l_acc1) ? 1u : 0u;
-    uint32_t c2 = __builtin_add_overflow(l_acc2, l_acc1, &l_acc2) ? 1u : 0u;
-    int32_t corr = (int32_t)c1 + (int32_t)c2 - (int32_t)l_carry2_prv;
-    l_carry2_prv = c2;
+    // Пакет из 128 быстрых шагов MASH-1-1 прямо в RAM (~12-14 МГц обновления):
+    // выносит спуры дизера с +-250 кГц на +-5 МГц за пределы ДПФ и ФНЧ
+    for (uint32_t iter = 0; iter < 128u; ++iter) {
+        if (__builtin_expect(dds_tone_seq != l_seq, 0)) break;
+        uint32_t c1 = __builtin_add_overflow(l_acc1, step, &l_acc1) ? 1u : 0u;
+        uint32_t c2 = __builtin_add_overflow(l_acc2, l_acc1, &l_acc2) ? 1u : 0u;
+        int32_t corr = (int32_t)c1 + (int32_t)c2 - (int32_t)l_carry2_prv;
+        l_carry2_prv = c2;
 
-    int32_t div = (int32_t)base_div + corr;
-    if (div < 512) div = 512;
-    else if (div > 0xFFFFFF) div = 0xFFFFFF;
-    *reg = (uint32_t)div;
+        int32_t div = (int32_t)base_div + corr;
+        if (div < 512) div = 512;
+        else if (div > 0xFFFFFF) div = 0xFFFFFF;
+        *reg = (uint32_t)div;
+    }
 
 }    
 
@@ -881,10 +885,15 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
                         if (c_out > DDS_PLL_OUT_MAX || c_out < 500000000ULL) continue;
                         double ideal_mid = (double)c_out * 256.0 / f_mid;
                         uint64_t dq_mid = (uint64_t)ideal_mid;
-                        if (dq_mid < 512 || dq_mid > 0xFFFFFFULL || (dq_mid & 0xFFu) == 0u) continue;
+                        uint8_t frac_mid = (uint8_t)(dq_mid & 0xFFu);
+                        if (dq_mid < 512 || dq_mid > 0xFFFFFFULL || frac_mid == 0u) continue;
+                        // Избегаем кратных 16 и простых дробей в аппаратном FRAC (они дают крупные палки +-250/500 кГц)
+                        if ((frac_mid & 0x0Fu) == 0u || dds_is_simple_frac(frac_mid)) continue;
                         double rem_mid = ideal_mid - (double)dq_mid;
                         // Ищем rem_mid максимально близкий к 0.50 (далеко от границ 0 и 1)
                         uint32_t pen = (uint32_t)(fabs(rem_mid - 0.5) * 1000000.0);
+                        // Бонус за нечётный frac (максимальный период 256 аппаратного делителя -> минимальные спуры)
+                        if ((frac_mid & 1u) == 0u) pen += 150000u;
                         // Проверяем, что крайние тоны не выходят за пределы dq_mid
                         uint64_t dq0 = (uint64_t)((double)c_out * 256.0 / ((double)base_mHz / 1000.0));
                         uint64_t dqN = (uint64_t)((double)c_out * 256.0 / ((double)(base_mHz + span_mHz) / 1000.0));

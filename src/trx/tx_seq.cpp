@@ -507,10 +507,9 @@ static bool seg_begin(uint8_t i) {
       if (!vfo_prepare_grid((uint64_t)s_freq_hz * 1000ull + d->base_offset_mHz,    
                             d->step_mHz, d->ntones, false)) return false;    
       vfo_set_narrowband(d->narrowband);
-      s_sub = m;    
-      s_sub->start(time_us_64());    
-      led_tx(true);                    // RSID-маркер — несущая есть  
-      return true;    
+      if (s_text_mode != MODE_FT8 && s_text_mode != MODE_WSPR) vfo_key(true);
+      s_sub->start(time_us_64());  
+      return true;  
     }
   
     case SEG_CAR: {  

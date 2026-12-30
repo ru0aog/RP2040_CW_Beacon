@@ -343,6 +343,12 @@ static void ft8_start(uint64_t t0_us) {
   s_finished = (s_total == 0);
   s_t0 = t0_us;
 
+  // Гасим несущую до начала первого символа (чтобы не было 1-сек вспышки при ожидании секунды/слота)
+  if (vfo_is_keyed()) {
+    vfo_key(false);
+    led_tx(false);
+  }
+
   if (!s_finished && s_wait_slot) {
     uint16_t y; uint8_t mo, d, h, mi, sec, wd;
     if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {
