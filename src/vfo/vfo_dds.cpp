@@ -282,7 +282,52 @@ bool vfo_dds_enter(void) {
     dds_inited = true;    
     return true;    
 }    
-  
+
+static bool dds_is_idle_clk = false;
+
+void vfo_dds_set_idle_clock(bool idle_on) {
+    if (!dds_inited || dds_running || dds_is_idle_clk == idle_on) return;
+    bool parked = core_sync_park_core1(0);
+
+    // Временно переводим clk_usb и clk_adc на pll_usb (48 МГц) на время смены частоты pll_sys,
+    // чтобы не было ни микросекунды просадки или выброса тактовой частоты USB (12 МГц / 192 МГц)
+    pll_init(pll_usb, 1, 1200000000u, DDS_USB_NOM_P1, DDS_USB_NOM_P2);
+    clock_configure(clk_usb, 0, CLOCKS_CLK_USB_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB, 48000000u, 48000000u);
+    clock_configure(clk_adc, 0, CLOCKS_CLK_ADC_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB, 48000000u, 48000000u);
+    clock_configure(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_XOSC_CLKSRC, 12000000u, 12000000u);
+
+    if (idle_on) {
+        // Сначала снижаем частоту до 48 МГц (12*48/(6*2) = 48 МГц), затем снижаем VREG
+        uint32_t ints = save_and_disable_interrupts();
+        bool ok = dds_set_pll_sys(48u, 6u, 2u, 48000000u);
+        if (ok) {
+            clock_configure(clk_usb, 0, CLOCKS_CLK_USB_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS, 48000000u, 48000000u);
+            clock_configure(clk_adc, 0, CLOCKS_CLK_ADC_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS, 48000000u, 48000000u);
+            clock_configure(clk_rtc, 0, CLOCKS_CLK_RTC_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS, 48000000u, 46875u);
+        }
+        restore_interrupts(ints);
+        if (ok) {
+            vreg_set_voltage(VREG_VOLTAGE_DEFAULT);
+            dds_is_idle_clk = true;
+        }
+    } else {
+        // Сначала поднимаем VREG до 1.15 В, затем возвращаем 192 МГц
+        vreg_set_voltage(DDS_SYS_VSEL);
+        busy_wait_us(500);
+        uint32_t ints = save_and_disable_interrupts();
+        bool ok = dds_set_pll_sys(DDS_SYS_FBDIV, DDS_SYS_P1, DDS_SYS_P2, DDS_SYS_HZ);
+        if (ok) {
+            clock_configure(clk_usb, 0, CLOCKS_CLK_USB_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS, DDS_SYS_HZ, DDS_USB_HZ);
+            clock_configure(clk_adc, 0, CLOCKS_CLK_ADC_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS, DDS_SYS_HZ, DDS_ADC_HZ);
+            clock_configure(clk_rtc, 0, CLOCKS_CLK_RTC_CTRL_AUXSRC_VALUE_CLKSRC_PLL_SYS, DDS_SYS_HZ, DDS_RTC_HZ);
+        }
+        restore_interrupts(ints);
+        if (ok) dds_is_idle_clk = false;
+    }
+
+    if (parked) core_sync_unpark_core1();
+}
+
 // ----------------------------------------------------------------------------  
 // DDSNEAR — гибридный поиск (тот же перебор, что vfo_gp_find_nearest)  
 // ----------------------------------------------------------------------------  

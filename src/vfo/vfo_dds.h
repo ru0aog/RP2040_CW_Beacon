@@ -126,3 +126,6 @@ bool     vfo_dds_pin_valid(uint8_t pin);
 bool     vfo_dds_grid_is_cached(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones, bool allow_snap);
 bool     vfo_dds_precache_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones, bool allow_snap);
 
+// Энергосберегающий профиль в ST_IDLE (48 МГц / 1.10 В <-> 192 МГц / 1.15 В без обрыва USB)
+void     vfo_dds_set_idle_clock(bool idle_on);
+

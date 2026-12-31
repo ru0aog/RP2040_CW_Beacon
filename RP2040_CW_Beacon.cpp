@@ -142,7 +142,9 @@ static void vfo_precache_schedule_tick(void) {
   if (!vfo_dds_grid_is_cached(base_mHz, step_mHz, ntones, allow_snap)) {
     Serial.printf("[VFO] предрасчёт сетки TASK_%02u (%lu Гц)...\n",
                   (unsigned)(s_precache_idx - 1u), (unsigned long)t->freq_hz);
+    vfo_dds_set_idle_clock(false);
     vfo_dds_precache_grid(base_mHz, step_mHz, ntones, allow_snap);
+    vfo_dds_set_idle_clock(true);
   }
 }
 
@@ -299,6 +301,10 @@ static void st_tx_prepare() {
   } else {      
     freq_hz = 14097000;                // тестовая частота без задачи      
   }      
+  if (vfo_active_backend() == VFO_BACKEND_DDS) {
+    vfo_dds_set_idle_clock(false);
+  }
+
   // Мода: override из CLI (RTTYTX/RSIDTX) > задача расписания > JTTY  
   uint8_t mode_id = (g_tx_mode_override != 0xFF) ? g_tx_mode_override      
                   : (t->active ? t->mode : MODE_JTTY);      
@@ -491,6 +497,7 @@ static void st_tx_prepare() {
     msg_printf("[TX] encode FAIL mode=%u len=%u msg='%s'\n",  
                   (unsigned)mode_id, (unsigned)strlen(msg), msg);  
     diag_event(EV_TX_ABORT, 0xE1);        // encode fail — битый позывной/сообщение  
+    if (vfo_active_backend() == VFO_BACKEND_DDS) vfo_dds_set_idle_clock(true);
     s_tx_task = -1;  
     beacon_tx_release(TX_OWNER_SCHED);  
     beacon_set_state(ST_IDLE);  
@@ -570,6 +577,7 @@ static void st_tx_stop() {
 
   vfo_set_narrowband(false);  // вернуть штатный дизер
   vfo_dds_release();          // gpout off + running=false (no-op, если DDS не бежал)
+  if (vfo_active_backend() == VFO_BACKEND_DDS) vfo_dds_set_idle_clock(true);
   vfo_pdds_release();         // SM off + running=false (no-op, если PIO-DDS не бежал)
   vfo_pdds_clk_boost_exit();  // pll_sys -> 133 МГц, vsel -> default 
   rt.is_transmitting = false;    
@@ -783,9 +791,9 @@ void setup() {
   wd_init(8000);                // watchdog — последним, всё уже живо  
   diag_event(EV_SELFTEST_OK, 0);  
   beacon_set_state(ST_IDLE);
+  if (active_topology == DDS_TOPO_GPOUT) vfo_dds_set_idle_clock(true);
   led_set(0, 0, 0);
 }  
-
 
 void loop() {      
   // TX — высший приоритет: символы JTTY 32 мс, просадка loop()      
@@ -845,6 +853,9 @@ void loop() {
   keyer_poll();                 // после тяжёлых веток — до wd_service  
       
   wd_service();      
+  if (rt.state == ST_IDLE && !rt.is_transmitting && !keyer_paddle() && !fm_save_inflight()) {
+    sleep_ms(5);
+  }
 }      
 
 // ============================================================================    
@@ -864,6 +875,6 @@ void loop1()  {
     if ((++sync_div & 0xFFu) == 0u) core_sync_core1_poll();
   }
   vfo_pdds_poll();          // обработка смены тона при key_up
-  if (!vfo_dds_running() && !vfo_pdds_running()) sleep_ms(1);
+  if (!vfo_dds_running() && !vfo_pdds_running()) sleep_ms(10);
 }
 
