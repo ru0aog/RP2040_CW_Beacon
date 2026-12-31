@@ -268,10 +268,12 @@ static void flush_autosave_to_flash(void) {
   }
   if (s_dirty_set) {
     s_dirty_set = false;
-    set_txt_update_u32("KEY_FREQ",    keyer_get_freq_hz());
-    set_txt_update_u32("KEY_WPM",     keyer_wpm());
-    set_txt_update_u32("KEY_TONE_HZ", keyer_tone_hz());
-    set_txt_update_u32("KEY_MODE",    keyer_mode());
+    uint32_t kf = keyer_get_freq_hz();
+    if (kf > 0) hw_cfg.key_freq_hz = kf;
+    set_txt_update_u32("KEY_FREQ",    hw_cfg.key_freq_hz);
+    set_txt_update_u32("KEY_WPM",     hw_cfg.key_wpm);
+    set_txt_update_u32("KEY_TONE_HZ", hw_cfg.key_tone_hz);
+    set_txt_update_u32("KEY_MODE",    hw_cfg.key_mode);
     set_txt_update_u32("KEY_WEIGHT",  hw_cfg.key_weight);
   }
   if (s_dirty_tx) {
@@ -451,7 +453,7 @@ static void handle_rotate(int32_t steps) {
         break;
       }
       case M_CW_MODE: {
-        uint8_t m = (uint8_t)(wrap_idx((int)keyer_mode() - 1, (int)steps, 6) + 1);
+        uint8_t m = (uint8_t)(wrap_idx((int)hw_cfg.key_mode - 1, (int)steps, 6) + 1);
         hw_cfg.key_mode = m; keyer_set_mode(m); touch_set_save();
         break;
       }
@@ -558,6 +560,7 @@ static void handle_rotate(int32_t steps) {
 static void on_single_click(void) {
   if (s_screen == UI_CW_WPM_BIG) {
     s_screen = UI_NORMAL;
+    if (s_dirty_set) s_save_due_ms = millis(); // сохраняем сразу при выходе
     return;
   }
   if (s_screen == UI_NORMAL) {
@@ -579,6 +582,7 @@ static void on_single_click(void) {
     s_screen = UI_CW_EDIT;
   } else if (s_screen == UI_CW_EDIT) {
     s_screen = UI_CW_LIST;
+    if (s_dirty_set) s_save_due_ms = millis(); // подтвердили правку -> сразу пишем в SET.TXT
   } else if (s_screen == UI_BCN_ROOT) {
     if (s_menu_idx == M_BCN_TASKS) { s_menu_idx = 0; s_screen = UI_BCN_TASKS; }
     else if (s_menu_idx == M_BCN_RTC) {
@@ -894,7 +898,7 @@ void enc_ui_render_menu(char lines[4][48]) {
       char m = (idx == s_menu_idx) ? ((s_screen == UI_CW_EDIT) ? '*' : '>') : ' ';
       if (idx == M_CW_WPM)    snprintf(lines[r + 1], 48, "%cСкорость: %u WPM", m, (unsigned)keyer_wpm());
       if (idx == M_CW_TONE)   snprintf(lines[r + 1], 48, "%cТон: %u Hz", m, (unsigned)keyer_tone_hz());
-      if (idx == M_CW_MODE)   snprintf(lines[r + 1], 48, "%cРежим: %s", m, key_mode_label(keyer_mode()));
+      if (idx == M_CW_MODE)   snprintf(lines[r + 1], 48, "%cРежим: %s", m, key_mode_label(hw_cfg.key_mode));
       if (idx == M_CW_WEIGHT) snprintf(lines[r + 1], 48, "%cВес: %u%%", m, (unsigned)hw_cfg.key_weight);
       if (idx == M_CW_BAND)   snprintf(lines[r + 1], 48, "%cДиапаз: %s", m, kQrpBands[s_band_idx].name);
     }

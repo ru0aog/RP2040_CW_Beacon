@@ -298,16 +298,8 @@ bool cfg_parse_set(const uint8_t* data, uint32_t len, HwConfig* hw) {
     hw->pin_key_speed = -1;  
   }  
   if (hw->key_mode != 0 && hw->pin_key_dit < 0 && hw->pin_key_dah < 0) {    
-    Serial.println(F("[CFG] KEY_MODE>0, но пины ключа не заданы — ключ отключён"));    
-    hw->key_mode = 0;    
+    Serial.println(F("[CFG] KEY_MODE>0, но пины ключа не заданы — ожидание пинов"));    
   }    
-  // Ямбик/ультиматик/plain — двухпедальные: без второй педали бессмысленны    
-  if ((hw->key_mode == 1 || hw->key_mode == 2 ||    
-       hw->key_mode == 5 || hw->key_mode == 6) &&    
-      (hw->pin_key_dit < 0 || hw->pin_key_dah < 0)) {    
-    Serial.println(F("[CFG] режим требует обеих педалей (DIT+DAH) — ключ отключён"));    
-    hw->key_mode = 0;    
-  } 
 
   // --- AX.25 / APRS (KISS TNC) ---
   if (find_tag(t, len, "APRS_FREQ", &s)) {
