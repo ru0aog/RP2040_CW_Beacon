@@ -347,7 +347,7 @@ static void basic_verify() {
 // экспериментально (192 МГц рабочий, 240 — нет); при необходимости OCTEST  
 // переписывается на dds_set_pll_sys/dds_set_flash_div из vfo_dds.cpp.  
 void board_run_dds_cal(bool extreme) {  
-    Serial.printf("[OCTEST] калибровка разгона отключена (%s)\n",  
+    Serial.printf("[СТАРТ] Частота ядра: штатный режим 192 МГц (авторазгон %s отключён)\n",  
                   extreme ? "EXTREME" : "DDS_CAL");  
     Serial.flush();  
     diag_event(EV_SELFTEST_OK, extreme ? 12 : 11);  

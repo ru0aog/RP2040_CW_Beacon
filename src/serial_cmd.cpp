@@ -1132,8 +1132,12 @@ static void serial_cmd_exec(char* cmd) {
   
 // ----------------------------------------------------------------------------  
 void serial_cmd_init() {  
-  g_cmd_io->printf("\r\n%s %s (%s)\r\n", BCN_NAME, BCN_VER, BCN_DAT);
+  g_cmd_io->println();
+  g_cmd_io->println(F("=========================================="));
+  g_cmd_io->printf("   %s %s (%s)\r\n", BCN_NAME, BCN_VER, BCN_DAT);
+  g_cmd_io->println(F("=========================================="));
   uint16_t y; uint8_t mo, d, h, mi, s, wd;
+
   if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &s, &wd) && y >= 2024) {
     g_cmd_io->printf("UTC: %04u-%02u-%02u %02u:%02u:%02u%s\r\n",
                      (unsigned)y, (unsigned)mo, (unsigned)d,

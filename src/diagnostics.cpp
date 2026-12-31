@@ -70,6 +70,68 @@ static bool diag_flash_worthy(uint8_t event) {
   return event != EV_STATE_CHANGE;  
 }  
   
+static void diag_format_human(uint8_t event, uint8_t arg, char* out, size_t n) {
+  switch (event) {
+    case EV_BOOT:
+      snprintf(out, n, "Запуск системы (%s)",
+               arg == 1 ? "подача питания" : arg == 3 ? "программный рестарт" : "старт");
+      break;
+    case EV_WATCHDOG_RESET:
+      snprintf(out, n, "Сработал сторожевой таймер (Watchdog)");
+      break;
+    case EV_SELFTEST_OK:
+      if (arg == 10)      snprintf(out, n, "Полный скан I2C и таблица устройств обновлены");
+      else if (arg == 11) snprintf(out, n, "Самодиагностика шин и частот пройдена");
+      else if (arg == 0)  snprintf(out, n, "Загрузка завершена, все подсистемы готовы");
+      else                snprintf(out, n, "Самодиагностика ОК (этап %u)", (unsigned)arg);
+      break;
+    case EV_SELFTEST_FAIL:
+      snprintf(out, n, "Ошибка самодиагностики (устройство #%u не отвечает)", (unsigned)arg);
+      break;
+    case EV_VFO_DDS_READY:
+      snprintf(out, n, "Синтезатор частоты (прямой DDS) готов");
+      break;
+    case EV_VFO_SI5351_READY:
+      snprintf(out, n, "Синтезатор частоты (Si5351) готов");
+      break;
+    case EV_VFO_NONE:
+      snprintf(out, n, "ВНИМАНИЕ: ни один генератор ВЧ не готов, TX заблокирован");
+      break;
+    case EV_TX_START:
+      if (arg == 0xFF) snprintf(out, n, "Старт ручной передачи");
+      else             snprintf(out, n, "Старт задачи расписания #%u", (unsigned)arg);
+      break;
+    case EV_TX_FINISH:
+      if (arg == 0xFF) snprintf(out, n, "Ручная передача завершена");
+      else             snprintf(out, n, "Задача расписания #%u завершена", (unsigned)arg);
+      break;
+    case EV_TX_ABORT:
+      snprintf(out, n, "Передача прервана (код причины 0x%02X)", (unsigned)arg);
+      break;
+    case EV_CONFIG_CHANGED:
+      snprintf(out, n, "Конфигурация обновлена и сохранена во Flash");
+      break;
+    case EV_FLASH_ERROR:
+      snprintf(out, n, "Ошибка записи во Flash (код 0x%02X)", (unsigned)arg);
+      break;
+    case EV_RTC_ERROR:
+      snprintf(out, n, "Ошибка часов реального времени (RTC)");
+      break;
+    case EV_STATE_CHANGE: {
+      // Фильтруем промежуточные шаги автомата, оставляем ключевые состояния
+      uint8_t to_st = arg % 10;
+      if (to_st == 2)      snprintf(out, n, "Режим: ОЖИДАНИЕ (IDLE)");
+      else if (to_st == 6) snprintf(out, n, "Режим: ПОДГОТОВКА ТРАКТА (PREPARE)");
+      else if (to_st == 7) snprintf(out, n, "Режим: В ЭФИРЕ / ОЖИДАНИЕ СЛОТА (TX)");
+      else                 out[0] = 0; // остальные переходы не печатаем
+      break;
+    }
+    default:
+      snprintf(out, n, "%s (код=%u)", s_event_names[event], (unsigned)arg);
+      break;
+  }
+}
+
 void diag_event(uint8_t event, uint8_t arg) {      
   if (event >= EV_COUNT) return;      
       
@@ -81,22 +143,20 @@ void diag_event(uint8_t event, uint8_t arg) {
   s_log_head = (s_log_head + 1) % DIAG_LOG_SIZE;      
   if (s_log_count < DIAG_LOG_SIZE) s_log_count++;      
       
-  // Журнал во Flash: aux = uptime_s. До log_ring_init() — no-op      
-  // (s_inited=false внутри append_ev). Рекурсия EV_FLASH_ERROR      
-  // разорвана флагом s_lr_busy в log_ring.cpp.      
   if (diag_flash_worthy(event))  
     log_ring_append_ev(event, arg, rec->uptime_s);      
       
-  if (debug_flag && Serial) {              // guard: без хоста write блокируется → watchdog  
+  if (debug_flag && Serial) {
+    char msg[96];
+    diag_format_human(event, arg, msg, sizeof(msg));
+    if (msg[0] == 0) return;
     uint16_t y; uint8_t mo, d, h, mi, se, wd;
     if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd) && y >= 2024) {
-      Serial.printf("[DIAG %02u:%02u:%02u] %s arg=%u\n",
-                    (unsigned)h, (unsigned)mi, (unsigned)se,
-                    s_event_names[event], (unsigned)arg);
+      Serial.printf("[%02u:%02u:%02u] %s\n",
+                    (unsigned)h, (unsigned)mi, (unsigned)se, msg);
     } else {
-      Serial.printf("[DIAG %8lus] %s arg=%u\n",      
-                    (unsigned long)rec->uptime_s,      
-                    s_event_names[event], (unsigned)arg);      
+      Serial.printf("[+%4lus] %s\n",
+                    (unsigned long)rec->uptime_s, msg);
     }
   }      
 }

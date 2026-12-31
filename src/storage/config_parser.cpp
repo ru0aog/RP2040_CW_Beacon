@@ -143,8 +143,8 @@ void cfg_defaults(HwConfig* hw, TxConfig* tx) {
   hw->key_tone_hz    = DEF_KEY_TONE_HZ;  
   hw->key_wd_s       = DEF_KEY_WD_S;    
   hw->key_freq_hz    = DEF_KEY_FREQ_HZ;    
-  hw->aprs_freq_hz   = 144800000UL; // 144.800 МГц УКВ APRS по умолчанию
-  hw->aprs_baud      = 1200;        // 1200 бод AFSK Bell 202 по умолчанию
+  hw->aprs_freq_hz   = 10147600UL;  // 10.1476 МГц КВ APRS по умолчанию
+  hw->aprs_baud      = 300;         // 300 бод AFSK по умолчанию
   hw->ax25_dest_call = DEF_AX25_DEST_CALL;
   hw->ax25_dest_ssid = DEF_AX25_DEST_SSID;
   hw->ax25_invert    = (DEF_AX25_INVERT != 0);
@@ -569,9 +569,9 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[SCAN_EXCLUDE]=16,25\r\n"
     "[LOG_FORMAT]=0\r\n"
     "[DEBUG]=1\r\n"
-    "; APRS_FREQ: частота АПРС / KISS TNC, Гц (144800000=УКВ, 10147600=КВ); APRS_BAUD: 1200 или 300\r\n"
-    "[APRS_FREQ]=144800000\r\n"
-    "[APRS_BAUD]=1200\r\n"
+    "; APRS_FREQ: частота АПРС / KISS TNC, Гц (10147600=КВ, 144800000=УКВ); APRS_BAUD: 300 или 1200\r\n"
+    "[APRS_FREQ]=10147600\r\n"
+    "[APRS_BAUD]=300\r\n"
     "[AX25_DEST_CALL]=APRS\r\n"
     "[AX25_DEST_SSID]=0\r\n"
     "[AX25_INVERT]=0\r\n"

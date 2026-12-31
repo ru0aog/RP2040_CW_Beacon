@@ -260,8 +260,15 @@ void rtc_dev_init(TwoWire* pWire) {
   rt.rtc_time_valid            = s_st.time_valid;  
   
   if (debug_flag) {  
-    Serial.printf("[RTC] Тип=%d OSF/CH ok=%d time_valid=%d\n",  
-                  s_st.type, s_st.oscillator_status_ok, s_st.time_valid);  
+    if (s_st.type == RTC_INTERNAL) {
+      Serial.printf("[ЧАСЫ] Внутренний RTC RP2040: %s\n",
+                    s_st.time_valid ? "время достоверно" : "ожидание установки времени (SETTIME/GPS)");
+    } else {
+      Serial.printf("[ЧАСЫ] Внешний модуль %s: генератор %s, время %s\n",
+                    (s_st.type == RTC_DS3231) ? "DS3231" : "DS1307",
+                    s_st.oscillator_status_ok ? "исправен" : "остановлен (замените батарейку)",
+                    s_st.time_valid ? "синхронизировано" : "не установлено");
+    }
   }  
 }  
   

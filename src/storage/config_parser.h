@@ -86,8 +86,8 @@ struct HwConfig {
                               // 0 = последняя CW-частота расписания
 
   // AX.25 / APRS (включая режим KISS TNC)
-  uint32_t aprs_freq_hz;      // частота АПРС / KISS TNC, Гц [APRS_FREQ] (по умолч. 144800000)
-  uint16_t aprs_baud;         // скорость АПРС: 300/600/1200/2400 [APRS_BAUD] (по умолч. 1200)
+  uint32_t aprs_freq_hz;      // частота АПРС / KISS TNC, Гц [APRS_FREQ] (по умолч. 10147600)
+  uint16_t aprs_baud;         // скорость АПРС: 300/600/1200/2400 [APRS_BAUD] (по умолч. 300)
   String   ax25_dest_call;    // позывной назначения [AX25_DEST_CALL] (по умолч. "APRS")
   uint8_t  ax25_dest_ssid;    // SSID назначения 0..15 [AX25_DEST_SSID]
   bool     ax25_invert;       // инверсия mark/space [AX25_INVERT]

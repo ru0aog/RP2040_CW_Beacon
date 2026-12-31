@@ -1192,6 +1192,18 @@ class BeaconPanel(tk.Tk):
                         for m in ms:
                             self._update_status(m)
                         continue
+                    wm = re.search(r"старт через\s+(\d{2}):(\d{2})", text)
+                    if wm:
+                        rem_s = int(wm.group(1)) * 60 + int(wm.group(2))
+                        if rem_s > 5:
+                            continue
+                    text = re.sub(
+                        r"(через\s+)(\d+)\s*мс",
+                        lambda m: f"{m.group(1)}{int(m.group(2)) // 1000} с"
+                        if int(m.group(2)) % 1000 == 0
+                        else f"{m.group(1)}{int(m.group(2)) / 1000:.1f} с",
+                        text,
+                    )
 
                     if "<<TX_BEGIN>>" in stxt:
                         self._tx_reading = True

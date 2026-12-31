@@ -166,8 +166,8 @@ static void st_idle() {
       s_kiss_cnt--;
       s_kiss_tx_active = true;
       g_tx_mode_override = MODE_AX25;
-      g_tx_freq_override = hw_cfg.aprs_freq_hz ? hw_cfg.aprs_freq_hz : 144800000UL;
-      g_tx_submode = hw_cfg.aprs_baud ? hw_cfg.aprs_baud : 1200u;
+      g_tx_freq_override = hw_cfg.aprs_freq_hz ? hw_cfg.aprs_freq_hz : 10147600UL;
+      g_tx_submode = hw_cfg.aprs_baud ? hw_cfg.aprs_baud : 300u;
       s_tx_task = -1;
       s_idle_enter_ms = 0;
       beacon_set_state(ST_TX_PREPARE);
@@ -733,12 +733,17 @@ void setup() {
   while (!Serial && (millis() - t0) < 1000) { TinyUSBDevice.task(); }    
   gui_status_init();            // телеметрия [ST] выключена до STMON 1
     
-  Serial.printf("[BOOT] DDS topology: %s (PIN_FREQ_OUT=%d)\n",    
-                active_topology == DDS_TOPO_GPOUT ? "GPOUT (pll_sys=192, pll_usb=RF)" :    
-                active_topology == DDS_TOPO_PIO   ? "PIO (pll_usb=48, pll_sys=autotune)" :    
-                                                    "NONE (Si5351 only)",    
-                (int)hw_cfg.pin_freq_out);    
-  if (!dds_enter_ok) Serial.println(F("[BOOT] vfo_dds_enter failed")); 
+  Serial.println(F("\r\n=== Предстартовый контроль всех систем ==="));
+  if (active_topology == DDS_TOPO_GPOUT) {
+    Serial.printf("[СТАРТ] Синтезатор: прямой DDS на пине GP%d (pll_sys=192 МГц, pll_usb=ВЧ)\n",
+                  (int)hw_cfg.pin_freq_out);
+  } else if (active_topology == DDS_TOPO_PIO) {
+    Serial.printf("[СТАРТ] Синтезатор: программный PIO-DDS на пине GP%d\n",
+                  (int)hw_cfg.pin_freq_out);
+  } else {
+    Serial.println(F("[СТАРТ] Синтезатор DDS отключён (PIN_FREQ_OUT=-1)"));
+  }
+  if (!dds_enter_ok) Serial.println(F("[СТАРТ] Ошибка переключения тактовых генераторов DDS")); 
   
   diag_init();    
   beacon_init();    
@@ -765,7 +770,7 @@ void setup() {
   {    
     const HwPassport* pp = flash_store_passport();    
     if (!pp || pp->clk_sys_max_hz == 0) {    
-      Serial.println(F("[BOOT] Паспорт пуст — автодетект потолка (DDS_CAL)"));    
+      Serial.println(F("[СТАРТ] Проверка аппаратного паспорта и частот (DDS_CAL)..."));    
       Serial.flush();    
       board_init(BI_DDS_CAL);    
     }    
