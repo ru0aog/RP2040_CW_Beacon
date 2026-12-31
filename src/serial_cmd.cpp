@@ -1133,6 +1133,15 @@ static void serial_cmd_exec(char* cmd) {
 // ----------------------------------------------------------------------------  
 void serial_cmd_init() {  
   g_cmd_io->printf("\r\n%s %s (%s)\r\n", BCN_NAME, BCN_VER, BCN_DAT);
+  uint16_t y; uint8_t mo, d, h, mi, s, wd;
+  if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &s, &wd) && y >= 2024) {
+    g_cmd_io->printf("UTC: %04u-%02u-%02u %02u:%02u:%02u%s\r\n",
+                     (unsigned)y, (unsigned)mo, (unsigned)d,
+                     (unsigned)h, (unsigned)mi, (unsigned)s,
+                     rt.rtc_time_valid ? "" : " (НЕ СИНХР.)");
+  } else {
+    g_cmd_io->println(F("UTC: время RTC не задано"));
+  }
   g_cmd_io->println(F("HELP — список команд"));  
 }  
 

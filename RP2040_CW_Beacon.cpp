@@ -730,8 +730,7 @@ void setup() {
                   (unsigned long)octest_mhz);  
   }  
   uint32_t t0 = millis();    
-  while (!Serial && (millis() - t0) < 2000) { TinyUSBDevice.task(); }    
-  serial_cmd_init();
+  while (!Serial && (millis() - t0) < 1000) { TinyUSBDevice.task(); }    
   gui_status_init();            // телеметрия [ST] выключена до STMON 1
     
   Serial.printf("[BOOT] DDS topology: %s (PIN_FREQ_OUT=%d)\n",    

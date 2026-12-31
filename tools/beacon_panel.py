@@ -38,7 +38,7 @@ BAUD          = 115200          # USB CDC — baud формальный, но py
 READ_TIMEOUT  = 0.02            # с, короткий таймаут чтения без блокировки TX
 RECONNECT_S   = 2.0             # пауза между попытками переподключения    
 HB_PERIOD_MS  = 10000           # период PING (10 с)    
-HB_TIMEOUT_S  = 12.0            # нет PONG дольше — NO LINK (с запасом к 10 с)    
+HB_TIMEOUT_S  = 25.0            # нет PONG дольше — NO LINK (2.5 периода PING)    
 HB_FLASH_MS   = 120             # длительность вспышки лампы на PONG    
 
 APP_DIR       = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
@@ -1380,6 +1380,7 @@ class BeaconPanel(tk.Tk):
             self._prog_job = None    
 
     def _update_status(self, m):    
+        self._last_pong = time.monotonic()
         st = int(m.group(1))    
         name = STATE_NAMES.get(st, f"ST{st}")    
         mode = m.group(2) or "-"    
