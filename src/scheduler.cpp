@@ -279,6 +279,33 @@ int32_t scheduler_next_start_minute() {
   return best;   // минуты от полуночи сегодня; >1440 = завтра  
 }  
 
+// Выравнивание кандидатов обратного отсчёта (в секундах от now_sec_d) на сетку слотов UTC
+static int32_t align_slot_delta_sec(const TaskItem* t, uint32_t now_sec_d, int32_t delta_s) {
+  if (delta_s < 0) return delta_s;
+  uint32_t target_s = (now_sec_d + (uint32_t)delta_s) % 86400UL;
+  if (t->mode == MODE_WSPR) {
+    // WSPR: ближайшая чётная минута UTC (:00) + 1 с
+    uint32_t rem_to_min = (target_s % 60UL == 0) ? 0UL : (60UL - (target_s % 60UL));
+    uint32_t m_even = ((target_s + rem_to_min) / 60UL) % 1440UL;
+    uint32_t extra_min = (m_even % 2u != 0u) ? 60UL : 0UL;
+    return delta_s + (int32_t)(rem_to_min + extra_min + 1UL);
+  }
+  if (t->mode == MODE_FT8) {
+    if (t->param == 4u) {
+      // FT4: сетка 7.5 с (округлённо до 7/8 с в секундах)
+      uint32_t s15 = target_s % 15UL;
+      uint32_t add = (s15 == 0) ? 0UL : ((s15 <= 7UL) ? (8UL - s15) : (15UL - s15));
+      return delta_s + (int32_t)add;
+    } else {
+      // FT8 / JS8: сетка 15 с (:00, :15, :30, :45)
+      uint32_t s15 = target_s % 15UL;
+      uint32_t add = (s15 == 0) ? 0UL : (15UL - s15);
+      return delta_s + (int32_t)add;
+    }
+  }
+  return delta_s;
+}
+
 // ----------------------------------------------------------------------------    
 // Секунды до ближайшего срабатывания — для cmd_sched (точный обратный отсчёт).    
 // ----------------------------------------------------------------------------    
@@ -302,17 +329,15 @@ int32_t scheduler_next_due_sec() {
     if (t->interval_sec) {    
       // ---- S-режим: пауза от конца предыдущей TX ----    
       if (s_last_tx_end_s < 0) {    
-        // TX ещё не было → старт при входе в окно    
         if (in_window(t, now_min)) {    
-          cand = 0;                                   // уже пора    
+          cand = 0;
         } else {    
-          uint32_t open_s = (uint32_t)s * 60UL;       // открытие окна, сек суток    
+          uint32_t open_s = (uint32_t)s * 60UL;
           cand = (open_s > now_sec_d) ? (int32_t)(open_s - now_sec_d)    
                                       : (int32_t)(open_s + 86400UL - now_sec_d);    
         }    
       } else {    
         uint32_t due = ((uint32_t)s_last_tx_end_s + t->interval_sec) % 86400UL;  
-        // elapsed — та же формула, что в due_now (с переходом через полночь)  
         uint32_t elapsed = (now_sec_d >= (uint32_t)s_last_tx_end_s)  
                          ? (now_sec_d - (uint32_t)s_last_tx_end_s)  
                          : (now_sec_d + 86400UL - (uint32_t)s_last_tx_end_s);  
@@ -322,8 +347,7 @@ int32_t scheduler_next_due_sec() {
                              ? (s * 60UL - now_sec_d)    
                              : (s * 60UL + 86400UL - now_sec_d));    
         } else {      
-          uint32_t delta = t->interval_sec - elapsed;   // wrap-безопасно  
-          // истечение паузы должно попасть в окно — иначе ждём открытия      
+          uint32_t delta = t->interval_sec - elapsed;
           uint16_t due_min = (uint16_t)((due / 60UL) % 1440UL);      
           cand = in_window(t, due_min) ? (int32_t)delta      
                  : (int32_t)(((s * 60UL) > now_sec_d)      
@@ -337,7 +361,7 @@ int32_t scheduler_next_due_sec() {
         uint16_t off = (now_min >= s) ? (uint16_t)(now_min - s)    
                                     : (uint16_t)(now_min + 1440 - s);    
         if (t->interval_min == 0) {    
-          cand = (off == 0) ? 0 : -1;                 // разовая — только в start    
+          cand = (off == 0) ? 0 : -1;
         } else {    
           uint32_t next = (uint32_t)s + (uint32_t)(off / t->interval_min + 1)    
                                         * t->interval_min;    
@@ -348,12 +372,12 @@ int32_t scheduler_next_due_sec() {
         }    
       }    
       if (cand < 0) {    
-        // вне окна / окно исчерпано → ближайшее открытие    
         uint32_t open_s = (uint32_t)s * 60UL;    
         cand = (open_s > now_sec_d) ? (int32_t)(open_s - now_sec_d)    
                                     : (int32_t)(open_s + 86400UL - now_sec_d);    
       }    
     }    
+    cand = align_slot_delta_sec(t, now_sec_d, cand);
     if (best < 0 || cand < best) best = cand;    
   }    
   return best;    
