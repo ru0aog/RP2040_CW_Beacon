@@ -12,6 +12,7 @@
 #include "../beacon_state.h"
 #include "../disp/disp.h"
 #include "../led.h"
+#include "../power.h"
 #include "../rtc.h"
 #include "../ui/gui_status.h"
 #include "../storage/config_parser.h"
@@ -207,15 +208,12 @@ static uint16_t wspr_encode(const char* msg, uint8_t* tones, uint16_t buf_size) 
   return WSPR_NSYMS;
 }
 
-static bool     s_sync_pending = false;
-static uint8_t  s_sync_sec0    = 0;
 static uint32_t s_last_wait_s  = 0xFFFFFFFFUL;
 
 static void wspr_start(uint64_t t0_us) {
   s_pos          = 0;
   s_finished     = (s_total == 0);
   s_t0           = t0_us;
-  s_sync_pending = false;
   s_last_wait_s  = 0xFFFFFFFFUL;
 
   if (vfo_is_keyed()) { vfo_key(false); led_tx(false); }
@@ -223,33 +221,23 @@ static void wspr_start(uint64_t t0_us) {
   if (!s_finished && s_wait_even) {
     uint16_t y; uint8_t mo, d, h, mi, sec, wd;
     if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {
-      s_sync_sec0    = sec;
-      s_sync_pending = true;
+      uint32_t rem_s = ((mi % 2u) == 0 && sec == 0) ? 0u
+                     : ((mi % 2u) == 0 ? (120u - sec) : (60u - sec));
+      s_t0 = t0_us + (uint64_t)rem_s * 1000000ULL + 1000000ULL; // +1.0 с стандарт WSJT-X для WSPR
+    } else {
+      s_t0 = t0_us + 4000000ULL; // резерв при сбое чтения RTC
     }
   }
 
   if (!s_finished) {
     for (const char* p = s_info_str; *p; p++) disp_putc(*p);
-    if (!s_sync_pending) gui_status_set_char(0, 0, s_total);
+    if (s_t0 <= t0_us) gui_status_set_char(0, 0, s_total);
   }
 }
 
 static bool wspr_service(void) {
   if (s_finished) return true;
   uint64_t now = time_us_64();
-
-  // Неблокирующая фиксация точной миллисекунды перехода секунды RTC (sec0 -> sec)
-  if (s_sync_pending) {
-    uint16_t y; uint8_t mo, d, h, mi, sec, wd;
-    if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd) && sec != s_sync_sec0) {
-      s_sync_pending = false;
-      uint32_t rem_s = ((mi % 2u) == 0 && sec == 0) ? 0u
-                     : ((mi % 2u) == 0 ? (120u - sec) : (60u - sec));
-      s_t0 = now + (uint64_t)rem_s * 1000000ULL + 1000000ULL; // +1.0 с стандарт WSJT-X для WSPR
-    } else {
-      return true;
-    }
-  }
 
   // Ожидание начала чётной минуты (если s_t0 в будущем) — несущую на это время гасим
   if (now < s_t0) {
@@ -283,6 +271,7 @@ static bool wspr_service(void) {
       gui_status_set_wait(0);
       if (Serial) Serial.println(F("[WSPR] TX start"));
     }
+    power_set_amp(true);
     if (!vfo_is_keyed()) {
       if (!vfo_key(true)) {
         diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR);
