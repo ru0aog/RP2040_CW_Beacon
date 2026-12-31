@@ -1759,12 +1759,21 @@ class ScheduleEditor(tk.Toplevel):
 
     def _on_edit_mode(self, _=None):
         m = self.t_mode_var.get()
+        cur_num = self._extract_param_num(self.t_param_var.get())
         self.t_param_cb.config(state="normal")
         if m in SUBMODE_MAP:
             opts = [f"{k} ({v[0]})" for k, v in SUBMODE_MAP[m].items()]
             self.t_param_cb.config(values=opts)
-            dflt = SUBMODE_DEFAULTS[m]
-            self.t_param_var.set(f"{dflt} ({SUBMODE_MAP[m][dflt][0]})")
+            matched = None
+            for k, v in SUBMODE_MAP[m].items():
+                if str(v[0]) == str(cur_num):
+                    matched = f"{k} ({v[0]})"
+                    break
+            if matched:
+                self.t_param_var.set(matched)
+            else:
+                dflt = SUBMODE_DEFAULTS[m]
+                self.t_param_var.set(f"{dflt} ({SUBMODE_MAP[m][dflt][0]})")
         elif m == "CW":
             self.t_param_cb.config(values=CW_WPM_PRESETS)
             if not self.t_param_var.get().isdigit():
@@ -1820,11 +1829,17 @@ class ScheduleEditor(tk.Toplevel):
         for i, t in enumerate(self.tasks):
             trig_disp = f"↳ NEXT ({t['interval']})" if t.get("is_next") else t["days"]
             win_disp = "-" if t.get("is_next") else f"{t['start']}-{t['end']}"
+            mode_disp = t["mode"]
+            if mode_disp == "FT8":
+                if str(t["param"]) == "4":
+                    mode_disp = "FT4"
+                elif str(t["param"]) == "10":
+                    mode_disp = "JS8"
             self.tree.insert("", "end", iid=str(i), values=(
                 f"{i:02d}",
                 "ДА" if t["active"] else "нет",
                 trig_disp,
-                t["mode"],
+                mode_disp,
                 t["freq"],
                 self._format_param_display(t),
                 win_disp,
@@ -1891,10 +1906,13 @@ class ScheduleEditor(tk.Toplevel):
             is_nxt = False
             self.t_next_var.set(False)
             self._on_toggle_next()
+        mode_sel = self.t_mode_var.get()
+        en_sel = False if mode_sel == "OFF" else self.t_en_var.get()
+        self.t_en_var.set(en_sel)
         self.tasks[idx] = {
-            "active": self.t_en_var.get(),
+            "active": en_sel,
             "is_next": is_nxt,
-            "mode": self.t_mode_var.get(),
+            "mode": mode_sel,
             "days": "NEXT" if is_nxt else (self.t_days_var.get().strip() or "DAILY"),
             "start": self.t_start_var.get().strip() or "00:00",
             "end": self.t_end_var.get().strip() or "23:59",
@@ -1989,7 +2007,7 @@ class ScheduleEditor(tk.Toplevel):
                     "FSKCW": ("QRSS", "203"),
                 }
                 if not active:
-                    mode, forced_p = "CW", None
+                    mode, forced_p = "OFF", None
                 elif m_raw in alias_map:
                     mode, forced_p = alias_map[m_raw]
                 else:
