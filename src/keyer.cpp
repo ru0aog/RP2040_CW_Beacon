@@ -74,9 +74,10 @@ static repeating_timer_t s_key_timer;
 static int      s_tone_pin = -1;  
 static uint16_t s_tone_hz;  
   
-// последняя CW-частота и активная частота ключа (для валкодера)
+// последняя CW-частота, целевая частота ключа (для валкодера) и реальная частота чистого узла
 static uint32_t s_last_cw_freq = 0;  
 static uint32_t s_active_freq  = 0;
+static uint32_t s_actual_freq  = 0;
 static uint32_t s_grid_freq    = 0;  
 static uint32_t s_prep_due_ms  = 0; // дедлайн отложенного расчёта сетки VFO (10 с после остановки валкодера)
 
@@ -90,7 +91,7 @@ static SysOpMode s_prog_mode    = SYS_MODE_BEACON;
 
 void keyer_note_cw_freq(uint32_t hz) {  
   s_last_cw_freq = hz;  
-  if (!hw_cfg.key_freq_hz && !s_active_freq) s_active_freq = hz;
+  if (!hw_cfg.key_freq_hz && !s_active_freq) { s_active_freq = hz; s_actual_freq = 0; }
   s_grid_freq = 0;              // CW-задача перестроила VFO — кэш невалиден  
 }  
 
@@ -110,10 +111,14 @@ bool sysmode_set(SysOpMode m) {
   if (sysmode_is_hw_locked()) return false; // тумблер LOW принудительно держит ТЛГ
   if (s_prog_mode == m) return true;
   s_prog_mode = m;
+  // Энергосбережение (48 МГц) разрешено только в режиме МАЯК; в ТЛГ и АПРС держим 192 МГц
+  if (vfo_active_backend() == VFO_BACKEND_DDS) {
+    vfo_dds_set_idle_clock(m == SYS_MODE_BEACON);
+  }
   if (m == SYS_MODE_CW) {
     uint32_t f0 = keyer_get_freq_hz();
     if (f0) { power_set_subband(f0); s_subband_freq = f0; }
-    s_prep_due_ms = millis() + 10000UL;
+    s_prep_due_ms = millis() + 200UL;
     if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) {
       beacon_request_tx_stop(TX_STOP_KEY);
     }
@@ -151,10 +156,36 @@ uint32_t keyer_get_freq_hz(void) {
   return hw_cfg.panel_freq_hz;
 }
 
+uint32_t keyer_get_actual_freq_hz(void) {
+  uint32_t target = keyer_get_freq_hz();
+  if (s_actual_freq && s_grid_freq == target) return s_actual_freq;
+  return target;
+}
+
+uint32_t keyer_snap_actual_freq(void) {
+  uint32_t f = keyer_get_freq_hz();
+  if (!f) return 0;
+  if (s_grid_freq == f && s_actual_freq) return s_actual_freq;
+  if (!s_key_down && !rt.is_transmitting) {
+    if (vfo_active_backend() == VFO_BACKEND_DDS) vfo_dds_set_idle_clock(false);
+    if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
+    pdds_cw_mode = true;
+    dds_cw_mode  = true;
+    if (vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {
+      vfo_key(false);
+      s_grid_freq = f;
+      uint32_t act = vfo_actual_freq_hz();
+      s_actual_freq = act ? act : f;
+    }
+  }
+  return keyer_get_actual_freq_hz();
+}
+
 void keyer_set_freq_hz(uint32_t hz) {
   if (hz < 8000UL || hz > 256000000UL) return;
   s_active_freq = hz;
-  s_grid_freq = 0;              // сетка будет пересчитана через 10 с после остановки валкодера
+  s_actual_freq = 0;            // сброс реальной частоты до завершения установки
+  s_grid_freq = 0;              // сетка будет пересчитана по окончании установки или через 10 с
   if (keyer_cw_tx_mode() || s_tx_own) {
     power_set_subband(hz);
     s_subband_freq = hz;
@@ -172,7 +203,7 @@ void keyer_set_tone_hz(uint16_t hz) {
 
 void keyer_status_lines(char* line0, size_t len0, char* line1, size_t len1) {
   if (!line0 || !len0 || !line1 || !len1) return;
-  uint32_t f = keyer_get_freq_hz();
+  uint32_t f = keyer_get_actual_freq_hz();
   uint32_t mhz = f / 1000000UL;
   uint32_t khz = (f / 1000UL) % 1000UL;
   uint32_t hz  = f % 1000UL;
@@ -309,7 +340,10 @@ static void tx_begin(void) {
   }
 
   if (s_grid_freq != f) {
+    if (vfo_active_backend() == VFO_BACKEND_DDS) vfo_dds_set_idle_clock(false);
     if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
+    pdds_cw_mode = true;
+    dds_cw_mode  = true;
     if (!vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {  
       diag_count_vfo_error(vfo_active_backend());  
       if (!s_tx_own) beacon_tx_release(TX_OWNER_KEY);  
@@ -318,6 +352,8 @@ static void tx_begin(void) {
     }  
     vfo_key(false);
     s_grid_freq = f;  
+    uint32_t act = vfo_actual_freq_hz();
+    s_actual_freq = act ? act : f;
   }
   s_prep_due_ms = 0;
 
@@ -390,6 +426,7 @@ void keyer_init(void) {
   s_down_since = 0;  
   s_wd_latch = false;  
   s_grid_freq = 0;                        // конфиг мог сменить частоту/бэкенд  
+  s_actual_freq = 0;
   
   s_mode = hw_cfg.key_mode;  
   s_wpm  = constrain(hw_cfg.key_wpm, 5, 60);   // KEY_WPM=0 → деление на ноль в dot_ms()  
@@ -408,7 +445,7 @@ void keyer_init(void) {
     if (s_cw_tx_active) {
       uint32_t f0 = keyer_get_freq_hz();
       if (f0) { power_set_subband(f0); s_subband_freq = f0; }
-      s_prep_due_ms = millis() + 10000UL;
+      s_prep_due_ms = millis() + 200UL;
     } else {
       power_subband_off();
       s_subband_freq = 0;
@@ -485,11 +522,14 @@ void keyer_poll(void) {
       s_cw_tx_active = raw_low;
       Serial.printf("[MODE_SW] переключён в режим %s\n",
                     s_cw_tx_active ? "CW-TX (ключ)" : "BEACON (маяк)");
+      if (vfo_active_backend() == VFO_BACKEND_DDS) {
+        vfo_dds_set_idle_clock(sysmode_get() == SYS_MODE_BEACON);
+      }
       if (s_cw_tx_active) {
         // Перешли в аппаратный режим CW-передатчика: заранее выставляем реле ФНЧ на рабочую частоту
         uint32_t f0 = keyer_get_freq_hz();
         if (f0) { power_set_subband(f0); s_subband_freq = f0; }
-        s_prep_due_ms = millis() + 10000UL;
+        s_prep_due_ms = millis() + 200UL;
         if (rt.is_transmitting && rt.tx_owner != TX_OWNER_KEY) {
           beacon_request_tx_stop(TX_STOP_KEY);
         }
@@ -519,16 +559,21 @@ void keyer_poll(void) {
   
   if (s_tx_own) wd_report(WD_CH_TX);        // сессия ключа жива — канал TX обслуживаем  
 
-  // Отложенный расчёт сетки VFO (GPOUT/DDS) и прогрев через 10 с после остановки валкодера
+  // Отложенный расчёт сетки VFO (GPOUT/DDS) и прогрев после остановки валкодера
   if (s_prep_due_ms != 0 && (int32_t)(now - s_prep_due_ms) >= 0) {
     s_prep_due_ms = 0;
     uint32_t f = keyer_get_freq_hz();
     if (f && s_grid_freq != f && !s_key_down && !rt.is_transmitting) {
+      if (vfo_active_backend() == VFO_BACKEND_DDS) vfo_dds_set_idle_clock(false);
       if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
+      pdds_cw_mode = true;
+      dds_cw_mode  = true;
       if (vfo_prepare_grid((uint64_t)f * 1000ULL, 0, 1, true)) {
         vfo_key(false);   // не допускаем выход несущей в эфир после прогрева сетки!
         s_grid_freq = f;
-        Serial.printf("[KEY] сетка %lu Hz рассчитана и прогрета\n", (unsigned long)f);
+        uint32_t act = vfo_actual_freq_hz();
+        s_actual_freq = act ? act : f;
+        Serial.printf("[KEY] сетка %lu Hz -> узел %lu Hz\n", (unsigned long)f, (unsigned long)s_actual_freq);
       }
     }
   }

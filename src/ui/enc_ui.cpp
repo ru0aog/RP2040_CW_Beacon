@@ -107,10 +107,11 @@ enum UiScreen : uint8_t {
   UI_BCN_INFO           // системная информация (Vbat, температура, позывной)
 };
 
-static UiScreen s_screen      = UI_NORMAL;
-static bool     s_locked      = false;
-static bool     s_cursor_mode = false;
-static uint8_t  s_digit_idx   = 5; // индекс 5 = разряд 1 кГц (0=100МГц .. 7=10Гц)
+static UiScreen s_screen           = UI_NORMAL;
+static bool     s_locked           = false;
+static bool     s_cursor_mode      = false;
+static uint8_t  s_digit_idx        = 5; // индекс 5 = разряд 1 кГц (0=100МГц .. 7=10Гц)
+static uint32_t s_cw_tune_until_ms = 0; // дедлайн активной перестройки частоты ручкой (до притяжки к узлу)
 static uint8_t  s_menu_idx    = 0;
 static uint8_t  s_bcn_view    = 0; // 0=Статус, 1=Часы, 2=Телеметрия, 3+=Задачи TX.TXT
 
@@ -425,8 +426,10 @@ static void handle_rotate(int32_t steps) {
     }
     if (s_cursor_mode) {
       s_digit_idx = (uint8_t)wrap_idx((int)s_digit_idx, (int)steps, 8);
+      s_cw_tune_until_ms = millis() + 1200UL;
     } else {
       keyer_set_freq_hz(calc_step_freq(keyer_get_freq_hz(), steps, s_digit_idx));
+      s_cw_tune_until_ms = millis() + 1200UL;
       touch_set_save();
     }
     return;
@@ -566,6 +569,12 @@ static void on_single_click(void) {
   if (s_screen == UI_NORMAL) {
     if (keyer_cw_tx_mode()) {
       s_cursor_mode = !s_cursor_mode;
+      if (s_cursor_mode) {
+        s_cw_tune_until_ms = millis() + 1200UL; // вход в установку — показываем целевую (непритянутую) частоту
+      } else {
+        s_cw_tune_until_ms = 0;                 // выход из установки — притягиваем к узлу и показываем реальную
+        keyer_snap_actual_freq();
+      }
     } else if (rt.is_transmitting || rt.state == ST_TX_PREPARE || rt.state == ST_TX_ACTIVE) {
       beacon_request_tx_stop(TX_STOP_CMD);
     } else if (s_bcn_view >= 3) {
@@ -738,6 +747,12 @@ void enc_ui_poll(void) {
     }
   }
 
+  // Когда вращение ручки прекратилось и курсор выключен — фиксируем узел и выводим реальную частоту
+  if (s_cw_tune_until_ms != 0 && !s_cursor_mode && (int32_t)(now - s_cw_tune_until_ms) >= 0) {
+    s_cw_tune_until_ms = 0;
+    keyer_snap_actual_freq();
+  }
+
   if ((s_dirty_set || s_dirty_tx) && (int32_t)(now - s_save_due_ms) >= 0) flush_autosave_to_flash();
 }
 
@@ -759,7 +774,7 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big_txt, size_t big_
 
   if (s_locked) {
     if (keyer_cw_tx_mode()) {
-      f = keyer_get_freq_hz();
+      f = keyer_get_actual_freq_hz();
     } else {
       f = tx_seq_freq_hz();
       if (f == 0) f = scheduler_next_task_freq_hz();
@@ -821,7 +836,12 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big_txt, size_t big_
     return;
   }
 
-  f = (s_screen == UI_BCN_TASK_FREQ) ? scheduler_tasks()[s_task_idx].freq_hz : keyer_get_freq_hz();
+  if (s_screen == UI_BCN_TASK_FREQ) {
+    f = scheduler_tasks()[s_task_idx].freq_hz;
+  } else {
+    bool tuning = s_cursor_mode || (s_cw_tune_until_ms != 0 && (int32_t)(millis() - s_cw_tune_until_ms) < 0);
+    f = tuning ? keyer_get_freq_hz() : keyer_get_actual_freq_hz();
+  }
   if (f > 256000000UL) f = 256000000UL;
   snprintf(big_txt, big_len, "%8lu", (unsigned long)(f / 10UL));
   if (s_screen == UI_BCN_TASK_FREQ) {

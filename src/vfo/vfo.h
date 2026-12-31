@@ -33,6 +33,9 @@ uint8_t vfo_init(void);
 // Подготовка сетки тонов на активном бэкенде (мГц).  
 bool vfo_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
                       bool allow_snap = true);
+
+// Реальная частота тона 0 (Гц) после притяжки к узлу синтезатора.
+uint32_t vfo_actual_freq_hz(void);
   
 // Ключ передатчика: true = излучаем (тон 0), false = тишина.  
 bool vfo_key(bool on);  

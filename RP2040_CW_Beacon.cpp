@@ -122,6 +122,8 @@ extern uint32_t g_tx_submode;
 static uint8_t s_precache_idx = 0;
 
 static void vfo_precache_schedule_tick(void) {
+  // Предрасчёт сеток расписания и энергосбережение — только в режиме МАЯК
+  if (sysmode_get() != SYS_MODE_BEACON) return;
   if (vfo_active_backend() != VFO_BACKEND_DDS || millis() < 3000) return;
   if (s_precache_idx >= MAX_SCHEDULE_TASKS) return;
   bool boosted = false;
@@ -594,7 +596,10 @@ static void st_tx_stop() {
 
   vfo_set_narrowband(false);  // вернуть штатный дизер
   vfo_dds_release();          // gpout off + running=false (no-op, если DDS не бежал)
-  if (vfo_active_backend() == VFO_BACKEND_DDS) vfo_dds_set_idle_clock(true);
+  // Снижаем частоту в простое ТОЛЬКО в режиме МАЯК (в ТЛГ и АПРС держим 192 МГц)
+  if (vfo_active_backend() == VFO_BACKEND_DDS) {
+    vfo_dds_set_idle_clock(sysmode_get() == SYS_MODE_BEACON);
+  }
   vfo_pdds_release();         // SM off + running=false (no-op, если PIO-DDS не бежал)
   vfo_pdds_clk_boost_exit();  // pll_sys -> 133 МГц, vsel -> default 
   rt.is_transmitting = false;    
@@ -811,7 +816,9 @@ void setup() {
   wd_init(8000);                // watchdog — последним, всё уже живо  
   diag_event(EV_SELFTEST_OK, 0);  
   beacon_set_state(ST_IDLE);
-  if (active_topology == DDS_TOPO_GPOUT) vfo_dds_set_idle_clock(true);
+  if (active_topology == DDS_TOPO_GPOUT && sysmode_get() == SYS_MODE_BEACON) {
+    vfo_dds_set_idle_clock(true);
+  }
   led_set(0, 0, 0);
 }  
 
@@ -873,7 +880,9 @@ void loop() {
   keyer_poll();                 // после тяжёлых веток — до wd_service  
       
   wd_service();      
-  if (rt.state == ST_IDLE && !rt.is_transmitting && !keyer_paddle() && !fm_save_inflight()) {
+  // Лёгкий сон ядра в простое разрешён только в режиме МАЯК (в ТЛГ и АПРС нужен мгновенный отклик)
+  if (sysmode_get() == SYS_MODE_BEACON &&
+      rt.state == ST_IDLE && !rt.is_transmitting && !keyer_paddle() && !fm_save_inflight()) {
     sleep_ms(5);
   }
 }      

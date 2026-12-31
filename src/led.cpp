@@ -123,6 +123,17 @@ void led_poll(void) {
   
   static uint32_t t0 = 0;  
   static uint8_t last_r = 0xFF, last_g = 0xFF, last_b = 0xFF;  
+
+  // В режиме телеграфного передатчика (ТЛГ) или при работе с ключа RGB полностью отключён,
+  // чтобы 650-мкс блокировка прерываний WS2812B не конфликтовала с 1-мс таймером манипуляции
+  SysOpMode sm = sysmode_get();
+  if (sm == SYS_MODE_CW || keyer_tx()) {
+    if (last_r != 0 || last_g != 0 || last_b != 0) {
+      led_off();
+      last_r = 0; last_g = 0; last_b = 0;
+    }
+    return;
+  }
   
   uint32_t ph = (millis() - t0) % 1000;  
   uint8_t e;   // огибающая яркости  
@@ -132,39 +143,23 @@ void led_poll(void) {
   else if (ph < 500)  e = (uint8_t)(50 - ((ph - 220) * 50) / 280); // спад  
   else                e = 0;                                  // тишина  
 
-
   uint8_t r, g, b;  
-  SysOpMode sm = sysmode_get();
   if (rt.state == ST_TX_ACTIVE || rt.is_transmitting) {  
-    if      (sm == SYS_MODE_APRS) { r = e; g = 0; b = e; }         // АПРС TX — малиновый
-    else if (sm == SYS_MODE_CW)   { r = e / 2; g = e / 2; b = 0; } // ТЛГ TX — спокойный тёплый жёлто-зелёный
-    else                          { r = e; g = 0; b = 0; }         // МАЯК TX — красный
+    if (sm == SYS_MODE_APRS) { r = e; g = 0; b = e; }              // АПРС TX — малиновый
+    else                     { r = e; g = 0; b = 0; }              // МАЯК TX — красный
   } else if (rt.state == ST_ERROR_RECOVERY) {  
     r = 0; g = 0; b = e;                                           // ошибка — синий  
   } else if (sm == SYS_MODE_APRS) {  
     r = 0; g = e; b = e;                                           // АПРС ожидание — циановый
-  } else if (sm == SYS_MODE_CW) {  
-    r = e / 3; g = e / 2; b = 0;                                   // ТЛГ ожидание — мягкий салатовый
   } else {  
     r = 0; g = e; b = 0;                                           // МАЯК ожидание — зелёный  
   }  
-
-/*
-  uint8_t r, g, b;  
-  if (rt.state == ST_TX_ACTIVE || rt.is_transmitting) {  
-    r = 10; g = 0; b = 0;             // TX — постоянный слабый красный (без мигания)  
-  } else if (rt.state == ST_ERROR_RECOVERY) { 
-    r = 0; g = 0; b = e;              // ошибка — синий  
-  } else {  
-    r = 0; g = e; b = 0;              // норма — зелёный  
-  }  
-*/
 
   if (r != last_r || g != last_g || b != last_b) {    
     led_set(r, g, b);    
     last_r = r; last_g = g; last_b = b;    
   }    
-  
+
 
   // LED-светодиод отключил т.к. мигание давало помеху на излучаемый сигнал, 
   // возможно при разгоне до 400 МГц не хватает энергии питания.

@@ -36,8 +36,13 @@ bool      keyer_cw_tx_mode(void);            // true, если активен р
 bool      keyer_locked_by_beacon_mode(void); // true, если ключ заблокирован режимом МАЯК или АПРС
 bool      sysmode_aprs_mode(void);           // true, если активен режим АПРС (KISS TNC)
 
-// Рабочая частота ключа + валкодер: перестройка «на лету»
+// Рабочая частота ключа + валкодер:
+// keyer_get_freq_hz()        — целевая (непритянутая) частота для редактирования энкодером
+// keyer_get_actual_freq_hz() — реальная частота чистого узла после притяжки (для экрана ТЛГ)
+// keyer_snap_actual_freq()   — рассчитать сетку по целевой частоте и обновить реальную
 uint32_t keyer_get_freq_hz(void);
+uint32_t keyer_get_actual_freq_hz(void);
+uint32_t keyer_snap_actual_freq(void);
 void     keyer_set_freq_hz(uint32_t hz);
 uint16_t keyer_tone_hz(void);
 void     keyer_set_tone_hz(uint16_t hz);

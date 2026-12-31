@@ -92,6 +92,12 @@ bool vfo_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,
                 s_active, (unsigned)ok, (unsigned)s_reverse);      
   return ok;      
 }        
+
+uint32_t vfo_actual_freq_hz(void) {
+  if (!s_eng || !s_eng->actual_mHz) return 0;
+  uint64_t mhz = s_eng->actual_mHz();
+  return (uint32_t)((mhz + 500ULL) / 1000ULL);
+}
   
 bool vfo_key(bool on) {  
   if (!s_eng) return false;  
