@@ -323,12 +323,14 @@ bool ft8_load_message(const char* msg, bool wait_slot) {
     ft8_pack_free_text(buf, p77);
   }
 
+  // Актуальное имя активной подмоды для вывода в консоль
+  const char* mname = (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8";
+
   s_total = ft8_build_frame(p77, s_tones);
   s_wait_slot = wait_slot;
   strncpy(s_disp_txt, buf, sizeof(s_disp_txt) - 1);
-  if (Serial) Serial.printf("[%s] ready: '%s' (%u syms, wait_slot=%d)\n",
-                            (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8",
-                            s_disp_txt, (unsigned)s_total, (int)wait_slot);
+  if (Serial) Serial.printf("[%s] готово: '%s' (%u симв., ожидание_слота=%d)\n",
+                            mname, s_disp_txt, (unsigned)s_total, (int)wait_slot);
   return true;
 }
 
@@ -351,6 +353,7 @@ static void ft8_start(uint64_t t0_us) {
   if (vfo_is_keyed()) { vfo_key(false); led_tx(false); }
 
   if (!s_finished && s_wait_slot) {
+    const char* mname = (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8";
     uint16_t y; uint8_t mo, d, h, mi, sec, wd;
     bool rtc_ok = rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd);
     if (rtc_ok) {
@@ -366,8 +369,8 @@ static void ft8_start(uint64_t t0_us) {
       // Резерв при сбое чтения RTC: ждём 3 с упреждения
       s_t0 = t0_us + 3100000ULL;
     }
-    if (Serial) Serial.printf("[FT8] slot-sync: rtc_ok=%d sec=%u wait_ms=%lu\n",
-                              (int)rtc_ok, (unsigned)sec,
+    if (Serial) Serial.printf("[%s] привязка к слоту: rtc_ok=%d сек=%u ожидание=%lu мс\n",
+                              mname, (int)rtc_ok, (unsigned)sec,
                               (unsigned long)((s_t0 - t0_us) / 1000ULL));
   }
   if (!s_finished) {
@@ -379,6 +382,7 @@ static void ft8_start(uint64_t t0_us) {
 static bool ft8_service(void) {
   if (s_finished) return true;
   uint64_t now = time_us_64();
+  const char* mname = (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8";
 
   if (now < s_t0) {
     if (s_pos == 0 && vfo_is_keyed()) { vfo_key(false); led_tx(false); }
@@ -387,8 +391,7 @@ static bool ft8_service(void) {
     if (rem != s_last_wait_s) {
       s_last_wait_s = rem;
       if (Serial) Serial.printf("[%s] старт через %02lu:%02lu...\n",
-                                (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8",
-                                (unsigned long)(rem / 60u), (unsigned long)(rem % 60u));
+                                mname, (unsigned long)(rem / 60u), (unsigned long)(rem % 60u));
     }
     return true;
   }
@@ -401,7 +404,8 @@ static bool ft8_service(void) {
     s_finished = true;
     vfo_key(false);
     led_tx(false);
-    if (Serial) Serial.println(F("[FT8] TX complete"));
+    // Печатаем завершение с реальным именем активной моды (FT8 / FT4 / JS8)
+    if (Serial) Serial.printf("[%s] передача завершена\n", mname);
     return true;
   }
 
@@ -411,15 +415,14 @@ static bool ft8_service(void) {
       if (Serial) {
         uint16_t y; uint8_t mo, d, h, mi, se, wd;
         if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd) && y >= 2024) {
-          Serial.printf("[%s] TX start %02u:%02u:%02u\n",
-                        (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8",
-                        (unsigned)h, (unsigned)mi, (unsigned)se);
+          Serial.printf("[%s] старт передачи %02u:%02u:%02u\n",
+                        mname, (unsigned)h, (unsigned)mi, (unsigned)se);
         } else {
-          Serial.printf("[%s] TX start\n",
-                        (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8");
+          Serial.printf("[%s] старт передачи\n", mname);
         }
       }
     }
+
     if (!vfo_is_keyed()) {
       if (!vfo_key(true)) { diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR); return false; }
     }

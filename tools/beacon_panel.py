@@ -1176,6 +1176,8 @@ class BeaconPanel(tk.Tk):
             while True:  
                 kind, text = self.ui_q.get_nowait()  
                 if kind == "rx":  
+                    if self._last_pong is not None:
+                        self._last_pong = time.monotonic()
                     stxt = text.strip()
                     # Heartbeat PONG и телеметрия [ST] обрабатываются всегда, не блокируясь чтением файлов
                     if stxt == "PONG":

@@ -197,7 +197,8 @@ bool wspr_load_message(const char* callsign, const char* grid4, uint8_t power_db
   s_wait_even = wait_even;
   uint8_t actual_pwr = (uint8_t)((m_gp - 64u) % 128u);
   snprintf(s_info_str, sizeof(s_info_str), "%s %.4s %udBm", call, loc, (unsigned)actual_pwr);
-  if (Serial) Serial.printf("[WSPR] ready: %s (162 syms, wait_even=%d)\n", s_info_str, (int)wait_even);
+  // Выводим статус подготовки кадра WSPR на русском языке
+  if (Serial) Serial.printf("[WSPR] готово: %s (162 симв., чётная_мин=%d)\n", s_info_str, (int)wait_even);
   return true;
 }
 
@@ -262,7 +263,7 @@ static bool wspr_service(void) {
     s_finished = true;
     vfo_key(false);
     led_tx(false);
-    if (Serial) Serial.println(F("[WSPR] TX complete"));
+    if (Serial) Serial.println(F("[WSPR] передача завершена"));
     return true;
   }
 
@@ -272,10 +273,10 @@ static bool wspr_service(void) {
       if (Serial) {
         uint16_t y; uint8_t mo, d, h, mi, se, wd;
         if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd) && y >= 2024) {
-          Serial.printf("[WSPR] TX start %02u:%02u:%02u\n",
+          Serial.printf("[WSPR] старт передачи %02u:%02u:%02u\n",
                         (unsigned)h, (unsigned)mi, (unsigned)se);
         } else {
-          Serial.println(F("[WSPR] TX start"));
+          Serial.println(F("[WSPR] старт передачи"));
         }
       }
     }

@@ -730,10 +730,9 @@ void setup() {
                   (unsigned long)octest_mhz);  
   }  
   uint32_t t0 = millis();    
-  while (!Serial && (millis() - t0) < 1000) { TinyUSBDevice.task(); }    
+  while (!Serial && (millis() - t0) < 2000) { TinyUSBDevice.task(); }    
   gui_status_init();            // телеметрия [ST] выключена до STMON 1
     
-  Serial.println(F("\r\n=== Предстартовый контроль всех систем ==="));
   if (active_topology == DDS_TOPO_GPOUT) {
     Serial.printf("[СТАРТ] Синтезатор: прямой DDS на пине GP%d (pll_sys=192 МГц, pll_usb=ВЧ)\n",
                   (int)hw_cfg.pin_freq_out);

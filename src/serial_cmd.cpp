@@ -1132,13 +1132,30 @@ static void serial_cmd_exec(char* cmd) {
   
 // ----------------------------------------------------------------------------  
 void serial_cmd_init() {  
+  uint16_t y = 0; uint8_t mo = 0, d = 0, h = 0, mi = 0, s = 0, wd = 0;
+  bool sys_rtc_ok = rtc_get_datetime(&y, &mo, &d, &h, &mi, &s, &wd) && (y >= 2024);
+
+  g_cmd_io->println();
+  g_cmd_io->println(F(" "));
+  g_cmd_io->println(F("=== Предстартовый контроль всех систем ==="));
+  g_cmd_io->printf("[СИСТЕМА] Синтезатор : %s (GP%d)\r\n",
+                   (vfo_active_backend() == VFO_BACKEND_DDS) ? "прямой DDS" :
+                   (vfo_active_backend() == VFO_BACKEND_SI5351) ? "Si5351" : "не готов",
+                   (int)hw_cfg.pin_freq_out);
+  g_cmd_io->printf("[СИСТЕМА] Часы RP2040: %s\r\n",
+                   (sys_rtc_ok && rt.rtc_time_valid) ? "ходят, время достоверно (ОК)" :
+                   sys_rtc_ok ? "ходят, требуют сверки (SETTIME/GPS)" :
+                                "остановлены / время не задано");
+  g_cmd_io->printf("[СИСТЕМА] Ключ CW    : %s\r\n",
+                   (hw_cfg.key_mode == 0) ? "выключен" :
+                   (hw_cfg.pin_key_dit < 0 && hw_cfg.pin_key_dah < 0) ? "режим задан, ожидание пинов" : "активен");
+  g_cmd_io->println(F(" "));
   g_cmd_io->println();
   g_cmd_io->println(F("=========================================="));
   g_cmd_io->printf("   %s %s (%s)\r\n", BCN_NAME, BCN_VER, BCN_DAT);
   g_cmd_io->println(F("=========================================="));
-  uint16_t y; uint8_t mo, d, h, mi, s, wd;
 
-  if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &s, &wd) && y >= 2024) {
+  if (sys_rtc_ok) {
     g_cmd_io->printf("UTC: %04u-%02u-%02u %02u:%02u:%02u%s\r\n",
                      (unsigned)y, (unsigned)mo, (unsigned)d,
                      (unsigned)h, (unsigned)mi, (unsigned)s,
@@ -1147,7 +1164,7 @@ void serial_cmd_init() {
     g_cmd_io->println(F("UTC: время RTC не задано"));
   }
   g_cmd_io->println(F("HELP — список команд"));  
-}  
+}
 
 static void feed_kiss_byte(uint8_t b) {
   static uint8_t  s_kiss_buf[160];
@@ -1263,10 +1280,10 @@ static void feed_cmd_char(char c) {
 }
 
 void serial_cmd_poll() {
-  // Перепечатка баннера, когда хост поднял DTR (открыл терминал)
+  // Перепечатка баннера, когда хост поднял DTR (только вне активной передачи)
   static bool was_conn = false;
   bool conn = tud_cdc_connected();
-  if (conn && !was_conn) serial_cmd_init();
+  if (conn && !was_conn && !rt.is_transmitting) serial_cmd_init();
   was_conn = conn;
 
   if (tud_cdc_available()) {
