@@ -289,10 +289,13 @@ void vfo_dds_set_idle_clock(bool idle_on) {
     if (!dds_inited || dds_running || dds_is_idle_clk == idle_on) return;
     bool parked = core_sync_park_core1(0);
 
-    // На время ~15 мкс перестройки pll_sys переводим clk_usb и clk_adc на кварц XOSC (12 МГц),
-    // не трогая pll_usb — без единого сброса PLL и без срыва USB-транзакций
-    clock_configure(clk_usb, 0, CLOCKS_CLK_USB_CTRL_AUXSRC_VALUE_XOSC_CLKSRC, 12000000u, 12000000u);
-    clock_configure(clk_adc, 0, CLOCKS_CLK_ADC_CTRL_AUXSRC_VALUE_XOSC_CLKSRC, 12000000u, 12000000u);
+    // Сначала поднимаем pll_usb в номинал 48 МГц и ждём захвата (clk_usb в этот миг всё ещё на pll_sys 48 МГц!),
+    // затем переводим clk_usb на уже стабильный pll_usb (48 МГц) — частота USB ни на мгновение не отклоняется от 48.000 МГц
+    pll_init(pll_usb, 1, 1200000000u, DDS_USB_NOM_P1, DDS_USB_NOM_P2);
+    while (!(pll_usb_hw->cs & PLL_CS_LOCK_BITS)) tight_loop_contents();
+    busy_wait_us(20);
+    clock_configure(clk_usb, 0, CLOCKS_CLK_USB_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB, 48000000u, 48000000u);
+    clock_configure(clk_adc, 0, CLOCKS_CLK_ADC_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB, 48000000u, 48000000u);
     clock_configure(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_XOSC_CLKSRC, 12000000u, 12000000u);
 
     if (idle_on) {
