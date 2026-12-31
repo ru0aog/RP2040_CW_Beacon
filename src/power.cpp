@@ -15,37 +15,44 @@
 #include "board_init.h"            // device_SI, board_devices_table
 #include "disp/oled.h"             // oled_get_pins
 #include "pico/stdlib.h"  
+#include "hardware/gpio.h"
   
 extern HwConfig hw_cfg;  
   
 // Период пробуждения для опроса RTC/расписания в SLEEP  
 #define POWER_WAKE_TICK_MS   30000UL   // ~30 с  
 
-// Защита от конфликтов: true, если GPIO занят обнаруженным I2C/OLED-устройством
+// Защита от конфликтов: true, если GPIO занят реальной шиной OLED или активного I2C-устройства
 static bool is_gpio_used_by_bus(int8_t pin) {
   if (pin < 0 || pin >= 30) return true;
-  const uint8_t* dt = board_devices_table();
-  if (dt) {
-    for (uint8_t i = 0; i < 6; i++) {
-      const uint8_t* d = dt + i * 5;
-      if (d[0] != 0 && ((int8_t)d[2] == pin || (int8_t)d[3] == pin)) {
-        return true;
-      }
-    }
-  }
   uint8_t osda = 0, oscl = 0;
   if (oled_get_pins(&osda, &oscl) && ((int8_t)osda == pin || (int8_t)oscl == pin)) {
     return true;
   }
+  const uint8_t* dt = board_devices_table();
+  if (dt) {
+    for (uint8_t i = 0; i < 4; i++) {
+      const uint8_t* d = dt + i * 5;
+      if (d[0] != 0 && d[2] < 30 && d[3] < 30 && d[2] != d[3] &&
+          ((int8_t)d[2] == pin || (int8_t)d[3] == pin)) {
+        return true;
+      }
+    }
+  }
   return false;
+}
+
+static inline void set_sio_out(int8_t pin, bool high) {
+  gpio_set_function((uint)pin, GPIO_FUNC_SIO);
+  gpio_set_dir((uint)pin, GPIO_OUT);
+  gpio_put((uint)pin, high ? 1 : 0);
 }
   
 // ----------------------------------------------------------------------------  
 static inline void write_pwr_pin(int8_t pin, bool on) {
   if (is_gpio_used_by_bus(pin)) return;
   bool lvl = hw_cfg.pwr_invert ? !on : on;
-  digitalWrite(pin, lvl ? HIGH : LOW);
-  pinMode(pin, OUTPUT);
+  set_sio_out(pin, lvl);
 }
 
 void power_set_amp(bool on) {
@@ -84,8 +91,7 @@ void power_subband_off(void) {
   for (int i = 0; i < 4; i++) {
     int8_t p = hw_cfg.subband_pins[i];
     if (is_gpio_used_by_bus(p)) continue;
-    digitalWrite(p, hw_cfg.subband_invert ? HIGH : LOW);
-    pinMode(p, OUTPUT);
+    set_sio_out(p, hw_cfg.subband_invert);
   }
 }
 
@@ -102,8 +108,7 @@ void power_set_subband(uint32_t freq_hz) {
     bool bit_on = hw_cfg.subband_binary ? (((band >> i) & 1u) != 0)
                                         : ((i + 1) == band);
     bool lvl = hw_cfg.subband_invert ? !bit_on : bit_on;
-    digitalWrite(p, lvl ? HIGH : LOW);
-    pinMode(p, OUTPUT);
+    set_sio_out(p, lvl);
   }
 }
 
