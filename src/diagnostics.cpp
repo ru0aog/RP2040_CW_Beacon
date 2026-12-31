@@ -88,9 +88,16 @@ void diag_event(uint8_t event, uint8_t arg) {
     log_ring_append_ev(event, arg, rec->uptime_s);      
       
   if (debug_flag && Serial) {              // guard: без хоста write блокируется → watchdog  
-    Serial.printf("[DIAG %8lus] %s arg=%u\n",      
-                  (unsigned long)rec->uptime_s,      
-                  s_event_names[event], (unsigned)arg);      
+    uint16_t y; uint8_t mo, d, h, mi, se, wd;
+    if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd) && y >= 2024) {
+      Serial.printf("[DIAG %02u:%02u:%02u] %s arg=%u\n",
+                    (unsigned)h, (unsigned)mi, (unsigned)se,
+                    s_event_names[event], (unsigned)arg);
+    } else {
+      Serial.printf("[DIAG %8lus] %s arg=%u\n",      
+                    (unsigned long)rec->uptime_s,      
+                    s_event_names[event], (unsigned)arg);      
+    }
   }      
 }
   

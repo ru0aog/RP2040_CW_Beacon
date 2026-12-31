@@ -269,7 +269,15 @@ static bool wspr_service(void) {
   if (s_pos == 0) {
     if (gui_status_wait_sec() > 0) {
       gui_status_set_wait(0);
-      if (Serial) Serial.println(F("[WSPR] TX start"));
+      if (Serial) {
+        uint16_t y; uint8_t mo, d, h, mi, se, wd;
+        if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd) && y >= 2024) {
+          Serial.printf("[WSPR] TX start %02u:%02u:%02u\n",
+                        (unsigned)h, (unsigned)mi, (unsigned)se);
+        } else {
+          Serial.println(F("[WSPR] TX start"));
+        }
+      }
     }
     power_set_amp(true);
     if (!vfo_is_keyed()) {

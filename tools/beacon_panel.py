@@ -1191,8 +1191,6 @@ class BeaconPanel(tk.Tk):
                             self._confirm_probed_port()
                         for m in ms:
                             self._update_status(m)
-                        if "wait=" not in text:
-                            self._log(text, "st")
                         continue
 
                     if "<<TX_BEGIN>>" in stxt:

@@ -408,8 +408,17 @@ static bool ft8_service(void) {
   if (s_pos == 0) {
     if (gui_status_wait_sec() > 0) {
       gui_status_set_wait(0);
-      if (Serial) Serial.printf("[%s] TX start\n",
-                                (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8");
+      if (Serial) {
+        uint16_t y; uint8_t mo, d, h, mi, se, wd;
+        if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd) && y >= 2024) {
+          Serial.printf("[%s] TX start %02u:%02u:%02u\n",
+                        (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8",
+                        (unsigned)h, (unsigned)mi, (unsigned)se);
+        } else {
+          Serial.printf("[%s] TX start\n",
+                        (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8");
+        }
+      }
     }
     if (!vfo_is_keyed()) {
       if (!vfo_key(true)) { diag_event(EV_TX_ABORT, TX_STOP_VFO_ERROR); return false; }
