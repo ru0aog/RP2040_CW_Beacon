@@ -279,6 +279,7 @@ uint8_t  g_cw_wpm = 20;             // скорость CW по умолчани
 uint8_t  g_tx_wpm_override = 0;     // WPM из CWTX/GTX — одноразовый, сброс в st_tx_stop  
 uint32_t g_tx_submode = 0;          // подрежим моды из GTX (одноразовый, сброс в st_tx_stop)
 uint32_t g_tx_seq = 0;              // счётчик успешных TX — макрос {SEQ}  
+static bool s_amp_on = false;       // флаг текущего состояния питания УМ (для отложенного старта FT8/WSPR)
 
 static void st_tx_prepare() {        
   if (!beacon_tx_acquire(TX_OWNER_SCHED)) {   // тракт занят ключом — отказ  
@@ -514,12 +515,15 @@ static void st_tx_prepare() {
                        mode_id == MODE_FT8 || mode_id == MODE_WSPR ||
                        s_mode == mode_seq());
 
-  // Поднимаем тракт: ФНЧ поддиапазона -> питание Si5351 -> УМ (для FT8/WSPR УМ включится в момент старта слота)
+  // Поднимаем тракт: ФНЧ поддиапазона -> питание Si5351 -> УМ
+  // (для FT8/WSPR УМ включается централизованно в st_tx_active по окончании ожидания слота)
   power_set_subband(freq_hz);
   if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
   delay(5); // пауза на срабатывание реле ФНЧ до подачи ВЧ
+  s_amp_on = false;
   if (mode_id != MODE_FT8 && mode_id != MODE_WSPR) {
     power_set_amp(true);
+    s_amp_on = true;
   }
 
   rt.is_transmitting = true;
@@ -552,6 +556,11 @@ static void st_tx_active() {
     beacon_request_tx_stop(TX_STOP_VFO_ERROR);  
     return;  
   }  
+  // Включаем УМ в момент реального начала передачи (когда обратный отсчёт слота завершён)
+  if (!s_amp_on && gui_status_wait_sec() == 0 && !s_mode->is_finished()) {
+    power_set_amp(true);
+    s_amp_on = true;
+  }
   wd_report(WD_CH_TX);  
   if (s_mode->is_finished()) {    
     if (s_tx_loop) {    
@@ -566,6 +575,7 @@ static void st_tx_active() {
 static void st_tx_stop() {  
   // Физическая последовательность гашения — только здесь  
   power_set_amp(false);
+  s_amp_on = false; // сбрасываем флаг УМ при остановке передачи
   vfo_key(false);
   if (vfo_active_backend() == VFO_BACKEND_SI5351) si5351_set_fast_i2c(false);
   power_subband_off();        // обесточить реле ФНЧ в режиме ожидания IDLE
