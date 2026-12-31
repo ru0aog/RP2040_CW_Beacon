@@ -333,49 +333,42 @@ bool ft8_load_message(const char* msg, bool wait_slot) {
 }
 
 static uint16_t ft8_encode(const char* msg, uint8_t* tones, uint16_t buf_size) {
-  if (!ft8_load_message(msg, false)) return 0;
+  bool saved_wait = s_wait_slot;
+  if (!ft8_load_message(msg, saved_wait)) return 0;
+  s_wait_slot = saved_wait;
   if (tones && buf_size >= s_total) memcpy(tones, s_tones, s_total);
   return s_total;
 }
 
+static uint32_t s_last_wait_s  = 0xFFFFFFFFUL;
+
 static void ft8_start(uint64_t t0_us) {
-  s_pos = 0;
-  s_finished = (s_total == 0);
-  s_t0 = t0_us;
+  s_pos          = 0;
+  s_finished     = (s_total == 0);
+  s_t0           = t0_us;
+  s_last_wait_s  = 0xFFFFFFFFUL;
+
+  if (vfo_is_keyed()) { vfo_key(false); led_tx(false); }
 
   if (!s_finished && s_wait_slot) {
     uint16_t y; uint8_t mo, d, h, mi, sec, wd;
-    if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd)) {
-      // Измеряем остаток текущей секунды до перехода sec -> sec+1 по реальному RTC (точность ~2 мс)
-      uint8_t sec0 = sec;
-      uint64_t t_spin0 = time_us_64();
-      uint64_t sub_us = 0;
-      while ((time_us_64() - t_spin0) < 1050000ULL) {
-        uint8_t s_now = 0;
-        if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &s_now, &wd) && s_now != sec0) {
-          sec = s_now;
-          break;
-        }
-        sleep_us(2000);
-      }
-      uint64_t now_sync = time_us_64();
+    bool rtc_ok = rtc_get_datetime(&y, &mo, &d, &h, &mi, &sec, &wd);
+    if (rtc_ok) {
       if (s_ft_variant == 4u) {
         uint32_t ms_in_15 = (uint32_t)(sec % 15u) * 1000UL;
-        uint32_t rem_ms = (ms_in_15 == 0) ? 0 : (ms_in_15 < 7500UL ? (7500UL - ms_in_15) : (15000UL - ms_in_15));
-        s_t0 = now_sync + (uint64_t)rem_ms * 1000ULL + 500000ULL; // +0.5 с стандартный старт FT4
+        uint32_t rem_ms = (ms_in_15 == 0) ? 7500UL : (ms_in_15 < 7500UL ? (7500UL - ms_in_15) : (15000UL - ms_in_15));
+        s_t0 = t0_us + (uint64_t)rem_ms * 1000ULL + 500000ULL; // +0.5 с стандартный старт FT4
       } else {
-        uint8_t rem = (uint8_t)((15u - (sec % 15u)) % 15u);
-        s_t0 = now_sync + (uint64_t)rem * 1000000ULL + 100000ULL; // +0.1 с стандартный старт FT8
+        uint8_t rem = (uint8_t)(15u - (sec % 15u)); // всегда ждём ближайший будущий слот (1..15 с)
+        s_t0 = t0_us + (uint64_t)rem * 1000000ULL + 100000ULL; // +0.1 с стандартный старт FT8
       }
-      t0_us = now_sync;
-      if (s_t0 > t0_us) {
-        uint32_t rem_s = (uint32_t)((s_t0 - t0_us + 999999ULL) / 1000000ULL);
-        gui_status_set_wait(rem_s);
-        if (Serial) Serial.printf("[%s] ожидание слота UTC: %02lu:%02lu...\n",
-                                  (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8",
-                                  (unsigned long)(rem_s / 60u), (unsigned long)(rem_s % 60u));
-      }
+    } else {
+      // Резерв при сбое чтения RTC: ждём 3 с упреждения
+      s_t0 = t0_us + 3100000ULL;
     }
+    if (Serial) Serial.printf("[FT8] slot-sync: rtc_ok=%d sec=%u wait_ms=%lu\n",
+                              (int)rtc_ok, (unsigned)sec,
+                              (unsigned long)((s_t0 - t0_us) / 1000ULL));
   }
   if (!s_finished) {
     for (const char* p = s_disp_txt; *p; p++) disp_putc(*p);
@@ -391,6 +384,12 @@ static bool ft8_service(void) {
     if (s_pos == 0 && vfo_is_keyed()) { vfo_key(false); led_tx(false); }
     uint32_t rem = (uint32_t)((s_t0 - now + 999999ULL) / 1000000ULL);
     gui_status_set_wait(rem);
+    if (rem != s_last_wait_s) {
+      s_last_wait_s = rem;
+      if (Serial) Serial.printf("[%s] старт через %02lu:%02lu...\n",
+                                (s_ft_variant == 4u) ? "FT4" : (s_ft_variant == 10u) ? "JS8" : "FT8",
+                                (unsigned long)(rem / 60u), (unsigned long)(rem % 60u));
+    }
     return true;
   }
 

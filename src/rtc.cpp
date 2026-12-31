@@ -17,7 +17,7 @@ static TwoWire*  s_wire = nullptr;
 static uint8_t   s_addr = RTC_I2C_ADDRESS;   // адрес из device_DS[4]    
 static RtcStatus s_st   = { RTC_NONE, false, false, false };    
 static uint32_t  s_last_poll_ms = 0;  
-#define RTC_POLL_INTERVAL_MS  30000UL  
+#define RTC_POLL_INTERVAL_MS  2000UL  
   
 // Дефолтное время внутреннего RTC при отсутствии внешнего модуля:    
 // маяк без DS3231/DS1307 стартует с этой даты — расписание работает,    
@@ -157,7 +157,12 @@ static void rtc_check_status() {
 static bool rtc_plausible(uint16_t y, uint8_t mo, uint8_t d) {  
   return (y >= 2024 && y <= 2099 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31);  
 }  
-  
+
+static bool rtc_ext_read(uint16_t* year, uint8_t* mon, uint8_t* day,
+                         uint8_t* hour, uint8_t* min, uint8_t* sec, uint8_t* wday);
+static void rtc_int_write(uint16_t year, uint8_t mon, uint8_t day,
+                          uint8_t hour, uint8_t min, uint8_t sec, uint8_t wday);
+
 // ----------------------------------------------------------------------------  
 // Инициализация  
 // ----------------------------------------------------------------------------  
@@ -241,10 +246,12 @@ void rtc_dev_init(TwoWire* pWire) {
   if (s_st.type == RTC_NONE) s_st.type = RTC_DS3231;  // отвечает, но детект неясен
 
   rtc_check_status();
+  rtc_init(); // всегда поднимаем внутренний RTC RP2040 как основной быстрый источник времени
 
-  // Достоверность времени
+  // Читаем внешний чип при старте и синхронизируем с ним внутренний RTC
   uint16_t y; uint8_t mo, d, h, mi, se, wd;  
-  if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd)) {  
+  if (rtc_ext_read(&y, &mo, &d, &h, &mi, &se, &wd)) {  
+    rtc_int_write(y, mo, d, h, mi, se, wd);
     s_st.time_valid = rtc_plausible(y, mo, d) && s_st.oscillator_status_ok;  
   }  
   
@@ -261,37 +268,46 @@ void rtc_dev_init(TwoWire* pWire) {
 // ----------------------------------------------------------------------------  
 // Чтение времени  
 // ----------------------------------------------------------------------------  
+// Вспомогательное чтение внешнего чипа по I2C (вызывается только при init и в IDLE при сверке)
+static bool rtc_ext_read(uint16_t* year, uint8_t* mon, uint8_t* day,
+                         uint8_t* hour, uint8_t* min, uint8_t* sec, uint8_t* wday) {
+  if (!s_wire || !s_st.responding || beacon_i2c_busy()) return false;
+  rtc_bus_restart();
+  s_wire->beginTransmission(s_addr);
+  s_wire->write(0x00);
+  if (s_wire->endTransmission() != 0) return false;
+  if (s_wire->requestFrom(s_addr, (uint8_t)7) != 7) return false;
+
+  uint8_t b[7];
+  for (uint8_t i = 0; i < 7; i++) b[i] = s_wire->read();
+
+  *sec  = from_bcd(b[0] & 0x7F);
+  *min  = from_bcd(b[1] & 0x7F);
+  *hour = from_bcd(b[2] & 0x3F);
+  *wday = b[3] & 0x07;
+  *day  = from_bcd(b[4] & 0x3F);
+  *mon  = from_bcd(b[5] & 0x1F);
+  *year = 2000 + from_bcd(b[6]);
+  return true;
+}
+
+static void rtc_int_write(uint16_t year, uint8_t mon, uint8_t day,
+                          uint8_t hour, uint8_t min, uint8_t sec, uint8_t wday) {
+  datetime_t t = { (int16_t)year, (int8_t)mon, (int8_t)day,
+                   (int8_t)((wday == 7) ? 0 : wday),
+                   (int8_t)hour, (int8_t)min, (int8_t)sec };
+  rtc_set_datetime(&t);
+}
+
+// Основное чтение времени: всегда мгновенно из внутреннего RTC RP2040 (без I2C)
 bool rtc_get_datetime(uint16_t* year, uint8_t* mon, uint8_t* day,  
                       uint8_t* hour, uint8_t* min, uint8_t* sec,  
                       uint8_t* wday) {  
-  if (s_st.type == RTC_INTERNAL) {  
-    datetime_t t;  
-    if (!rtc_get_datetime(&t)) return false;   // SDK-функция  
-    *year = t.year; *mon = t.month; *day = t.day;  
-    *hour = t.hour; *min = t.min; *sec = t.sec;  
-    *wday = (t.dotw == 0) ? 7 : t.dotw;        // SDK: 0=Вс → 1..7 Пн=1  
-    return true;  
-  }  
-  
-  if (!s_wire || !s_st.responding) return false;      
-  if (beacon_i2c_busy()) return false;   // шина у Si5351  
-      
-  rtc_bus_restart();      
-  s_wire->beginTransmission(s_addr);        
-  s_wire->write(0x00);        
-  if (s_wire->endTransmission() != 0) return false;    
-  if (s_wire->requestFrom(s_addr, (uint8_t)7) != 7) return false;    
-  
-  uint8_t b[7];  
-  for (uint8_t i = 0; i < 7; i++) b[i] = s_wire->read();  
-  
-  *sec  = from_bcd(b[0] & 0x7F);  
-  *min  = from_bcd(b[1] & 0x7F);  
-  *hour = from_bcd(b[2] & 0x3F);        // 24-часовой формат  
-  *wday = b[3] & 0x07;                  // 1..7  
-  *day  = from_bcd(b[4] & 0x3F);  
-  *mon  = from_bcd(b[5] & 0x1F);  
-  *year = 2000 + from_bcd(b[6]);  
+  datetime_t t;  
+  if (!rtc_get_datetime(&t)) return false;
+  *year = t.year; *mon = t.month; *day = t.day;  
+  *hour = t.hour; *min = t.min; *sec = t.sec;  
+  *wday = (t.dotw == 0) ? 7 : t.dotw;
   return true;  
 }  
   
@@ -300,6 +316,7 @@ bool rtc_get_datetime(uint16_t* year, uint8_t* mon, uint8_t* day,
 // ----------------------------------------------------------------------------  
 bool rtc_set_datetime(uint16_t year, uint8_t mon, uint8_t day,  
                       uint8_t hour, uint8_t min, uint8_t sec, uint8_t wday) {  
+  rtc_int_write(year, mon, day, hour, min, sec, wday);
   if (s_st.type == RTC_INTERNAL) {  
     datetime_t t = { (int16_t)year, (int8_t)mon, (int8_t)day,  
                      (int8_t)((wday == 7) ? 0 : wday),  
@@ -393,17 +410,19 @@ void rtc_poll() {
     diag_event(EV_RECOVERY_OK, 0);    
   }    
   
-  // Ревалидация времени: восстановление time_valid после потери связи    
-  // или после снятия OSF (SET TIME / rtc_clear_osf).    
-  if (!s_st.time_valid) {    
-    uint16_t y; uint8_t mo, d, h, mi, se, wd;    
-    if (rtc_get_datetime(&y, &mo, &d, &h, &mi, &se, &wd) &&    
-        rtc_plausible(y, mo, d) && s_st.oscillator_status_ok) {    
-      s_st.time_valid = true;    
-      rt.rtc_time_valid = true;    
-      diag_event(EV_RECOVERY_OK, 1);   // доверие к часам восстановлено    
-    }    
-  }    
+  // Сверка и подстройка внутреннего RTC по внешнему DS3231/DS1307 раз в 2 секунды в IDLE
+  uint16_t ey, iy; uint8_t emo, ed, eh, emi, ese, ewd, imo, id, ih, imi, ise, iwd;
+  if (rtc_ext_read(&ey, &emo, &ed, &eh, &emi, &ese, &ewd) && rtc_plausible(ey, emo, ed)) {
+    if (!rtc_get_datetime(&iy, &imo, &id, &ih, &imi, &ise, &iwd) ||
+        iy != ey || imo != emo || id != ed || ih != eh || imi != emi || ise != ese) {
+      rtc_int_write(ey, emo, ed, eh, emi, ese, ewd);
+    }
+    if (!s_st.time_valid && s_st.oscillator_status_ok) {
+      s_st.time_valid = true;
+      rt.rtc_time_valid = true;
+      diag_event(EV_RECOVERY_OK, 1);
+    }
+  }
 }    
 
 // ----------------------------------------------------------------------------    

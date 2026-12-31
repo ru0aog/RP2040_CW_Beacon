@@ -121,3 +121,8 @@ void vfo_dds_init_lite(void);
    Используется при выборе DDS-топологии в setup() и валидации    
    PIN_FREQ_OUT: true -> GPOUT-DDS, false -> PIO-DDS. */    
 bool     vfo_dds_pin_valid(uint8_t pin);
+
+// Проверка наличия готовой сетки в кэше DDS и фоновый предрасчёт (без включения ВЧ/GPOUT)
+bool     vfo_dds_grid_is_cached(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones, bool allow_snap);
+bool     vfo_dds_precache_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones, bool allow_snap);
+

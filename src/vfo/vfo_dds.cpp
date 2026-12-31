@@ -683,8 +683,34 @@ static bool dds_eng_init(void) {
     return vfo_dds_inited();  
 }  
   
-static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
-                                 bool allow_snap) {
+static int dds_find_cache_slot(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones, bool do_snap) {
+    uint16_t snap_rng = hw_cfg.pdds_snap_range_hz;
+    uint64_t xosc = (uint64_t)calibrated_xosc_hz();
+    for (uint8_t s = 0; s < DDS_GRID_CACHE_SLOTS; ++s) {
+        const DdsGridCacheSlot* sl = &dds_grid_cache[s];
+        if (sl->valid &&
+            sl->snap_on == do_snap &&
+            sl->snap_range == snap_rng &&
+            sl->base_mHz == base_mHz &&
+            sl->step_mHz == step_mHz &&
+            sl->ntones == ntones &&
+            sl->xosc == xosc &&
+            sl->xosc_ppb == hw_cfg.xosc_corr_ppb) {
+            return (int)s;
+        }
+    }
+    return -1;
+}
+
+bool vfo_dds_grid_is_cached(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones, bool allow_snap) {
+    if (ntones == 0 || ntones > DDS_MAX_TONES) return false;
+    bool do_snap = allow_snap && hw_cfg.pdds_clean_snap;
+    if (do_snap && ntones == 1) return true;
+    return dds_find_cache_slot(base_mHz, step_mHz, ntones, do_snap) >= 0;
+}
+
+static bool dds_eng_prepare_grid_ex(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones,  
+                                    bool allow_snap, bool apply_hw) {
     if (ntones == 0 || ntones > DDS_MAX_TONES) return false;  
     bool do_snap = allow_snap && hw_cfg.pdds_clean_snap;
     uint16_t snap_rng = hw_cfg.pdds_snap_range_hz;
@@ -698,6 +724,7 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
             dds_tone_step[0]   = 0;
             dds_tone_hz[0]     = (double)cp.f_act_hz;
             dds_ntones         = 1;
+            if (!apply_hw) return true;
             Serial.printf("[1T] clean-snap: target=%lu actual=%lu err=%+ld Hz\n",
                           (unsigned long)f_hz, (unsigned long)cp.f_act_hz, (long)cp.err_hz);
             return vfo_dds_tune_raw((uint8_t)hw_cfg.pin_freq_out, &cp.pll);
@@ -727,6 +754,7 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
         }    
     }
     if (cache_hit >= 0) {  
+        if (!apply_hw) return true;
         const DdsGridCacheSlot* sl = &dds_grid_cache[cache_hit];  
         for (uint8_t i = 0; i < ntones; ++i) {  
             dds_tone_div_q8[i] = sl->div[i];  
@@ -1014,6 +1042,8 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
                   (unsigned)nanchors);  
 #endif
   
+    if (!apply_hw) return true;
+
     // Применяем раскладку с параметрами тона 0 на пин из SET.TXT    
     // (21/23/24/25 — класс проверен при выборе топологии в setup())    
     DdsPllConfig p0 = plan.pll;    
@@ -1021,6 +1051,15 @@ static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t n
     p0.dither_step  = dds_tone_step[0];    
     return vfo_dds_tune_raw((uint8_t)hw_cfg.pin_freq_out, &p0); 
 }  
+
+static bool dds_eng_prepare_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones, bool allow_snap) {
+    return dds_eng_prepare_grid_ex(base_mHz, step_mHz, ntones, allow_snap, true);
+}
+
+bool vfo_dds_precache_grid(uint64_t base_mHz, uint64_t step_mHz, uint8_t ntones, bool allow_snap) {
+    if (vfo_dds_grid_is_cached(base_mHz, step_mHz, ntones, allow_snap)) return true;
+    return dds_eng_prepare_grid_ex(base_mHz, step_mHz, ntones, allow_snap, false);
+}
     
 static bool dds_eng_start(void) {    
     if (!vfo_dds_running()) return false;    

@@ -119,6 +119,33 @@ extern uint32_t g_tx_freq_override;
 extern uint8_t  g_tx_mode_override;
 extern uint32_t g_tx_submode;
 
+static uint8_t s_precache_idx = 0;
+
+static void vfo_precache_schedule_tick(void) {
+  if (vfo_active_backend() != VFO_BACKEND_DDS || millis() < 3000) return;
+  if (s_precache_idx >= MAX_SCHEDULE_TASKS) return;
+  TaskItem* t = &scheduler_tasks()[s_precache_idx++];
+  if (!t->active || t->freq_hz == 0) return;
+  if (t->mode != MODE_FT8 && t->mode != MODE_WSPR && t->mode != MODE_CW) return;
+
+  uint64_t step_mHz = 0;
+  int64_t  off_mHz  = 0;
+  uint8_t  ntones   = 1;
+  if (t->mode == MODE_WSPR) {
+    step_mHz = 1465ULL; off_mHz = -2197LL; ntones = 4;
+  } else if (t->mode == MODE_FT8) {
+    if (t->param == 4u) { step_mHz = 20833ULL; off_mHz = -31250LL; ntones = 4; }
+    else                { step_mHz = 6250ULL;  off_mHz = -21875LL; ntones = 8; }
+  }
+  uint64_t base_mHz = (uint64_t)t->freq_hz * 1000ULL + off_mHz;
+  bool allow_snap = (t->mode == MODE_CW);
+  if (!vfo_dds_grid_is_cached(base_mHz, step_mHz, ntones, allow_snap)) {
+    Serial.printf("[VFO] предрасчёт сетки TASK_%02u (%lu Гц)...\n",
+                  (unsigned)(s_precache_idx - 1u), (unsigned long)t->freq_hz);
+    vfo_dds_precache_grid(base_mHz, step_mHz, ntones, allow_snap);
+  }
+}
+
 // ============================================================================  
 // Обработчики состояний  
 // ============================================================================  
@@ -153,6 +180,8 @@ static void st_idle() {
       beacon_set_state(ST_TX_PREPARE);      
       return;      
     }      
+    // 1.5. Фоновый предрасчёт сеток для активных задач расписания (по 1 задаче за проход)
+    vfo_precache_schedule_tick();
   }
   // 2. Отложенные записи лога (накопились во время TX)      
   log_ring_flush_deferred();      
@@ -233,6 +262,7 @@ static void st_config_update() {
     watchdog_reboot(0, 0, 0);   // не возвращается
   }
 
+  s_precache_idx = 0;
   beacon_set_state(ST_IDLE);    
 }    
   
@@ -473,19 +503,22 @@ static void st_tx_prepare() {
   rt.is_transmitting = true;
   disp_poll();
 
-  // Поднимаем тракт: ФНЧ поддиапазона -> питание Si5351 -> УМ
+  bool is_ook_start = (mode_id == MODE_CW || mode_id == MODE_QRSS ||
+                       mode_id == MODE_FT8 || mode_id == MODE_WSPR ||
+                       s_mode == mode_seq());
+
+  // Поднимаем тракт: ФНЧ поддиапазона -> питание Si5351 -> УМ (для FT8/WSPR УМ включится в момент старта слота)
   power_set_subband(freq_hz);
   if (vfo_active_backend() == VFO_BACKEND_SI5351) power_set_si(true);
   delay(5); // пауза на срабатывание реле ФНЧ до подачи ВЧ
-  power_set_amp(true);
+  if (mode_id != MODE_FT8 && mode_id != MODE_WSPR) {
+    power_set_amp(true);
+  }
 
   rt.is_transmitting = true;
   wd_resume(WD_CH_TX);
   diag_event(EV_TX_START, (uint8_t)s_tx_task);
 
-  bool is_ook_start = (mode_id == MODE_CW || mode_id == MODE_QRSS ||
-                       mode_id == MODE_FT8 || mode_id == MODE_WSPR ||
-                       s_mode == mode_seq());
   if (!is_ook_start) {
     if (!vfo_key(true)) {
       diag_event(EV_TX_ABORT, 0xE2);

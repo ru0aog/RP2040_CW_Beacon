@@ -8,6 +8,8 @@
 #include "diagnostics.h"  
 #include "modes/mode_iface.h"   // MODE_JTTY/RTTY/RSID
 #include "keyer.h"
+#include "vfo/vfo_dds.h"
+#include "vfo/vfo.h"
   
 static TaskItem s_tasks[MAX_SCHEDULE_TASKS];  
   
@@ -52,28 +54,72 @@ static bool in_window(const TaskItem* t, uint16_t now_min) {
   if (s < e)  return (now_min >= s && now_min <= e);  
   return (now_min >= s || now_min <= e);      // через полночь  
 }  
-  
+
 // ----------------------------------------------------------------------------  
 // Должна ли задача сработать в минуту now_min.  
 // Интервал отсчитывается от начала окна: start + k*interval <= now < start+(k+1)*interval.  
 // Срабатывание — в первую минуту каждого интервала.  
 // ----------------------------------------------------------------------------  
-static bool due_now(const TaskItem* t, uint32_t now_sec) {    
+static uint16_t task_lead_sec(const TaskItem* t) {
+  if (!t || (t->mode != MODE_FT8 && t->mode != MODE_WSPR)) return 0u;
+  bool is_ft4 = (t->mode == MODE_FT8 && t->param == 4u);
+  if (vfo_active_backend() != VFO_BACKEND_DDS || !t->freq_hz) return is_ft4 ? 2u : 3u;
+  uint64_t step_mHz = (t->mode == MODE_WSPR) ? 1465ULL : (is_ft4 ? 20833ULL : 6250ULL);
+  int64_t  off_mHz  = (t->mode == MODE_WSPR) ? -2197LL : (is_ft4 ? -31250LL : -21875LL);
+  uint8_t  ntones   = (t->mode == MODE_WSPR || is_ft4) ? 4u : 8u;
+  uint64_t base_mHz = (uint64_t)t->freq_hz * 1000ULL + off_mHz;
+  bool cached = vfo_dds_grid_is_cached(base_mHz, step_mHz, ntones, false);
+  if (is_ft4) return cached ? 2u : 4u; // для FT4 (слот 7.5 с) упреждение не больше 4 с
+  return cached ? 3u : 12u;
+}
+
+static bool due_now(const TaskItem* t, uint32_t now_sec, uint32_t* out_slot_sec) {    
+  uint16_t lead = task_lead_sec(t);
+  uint32_t eff_sec = (now_sec + lead) % 86400UL;
+  uint32_t slot_sec = eff_sec;
+
   // Режим «активный маяк»: пауза interval_sec от конца предыдущей TX    
   if (t->interval_sec > 0) {    
-    if (s_last_tx_end_s < 0) return true;        // первая TX — сразу в окне    
-    uint32_t d = (now_sec >= (uint32_t)s_last_tx_end_s)    
-               ? (now_sec - (uint32_t)s_last_tx_end_s)    
-               : (now_sec + 86400UL - (uint32_t)s_last_tx_end_s);    
-    return d >= t->interval_sec;    
+    if (s_last_tx_end_s >= 0) {
+      uint32_t d = (eff_sec >= (uint32_t)s_last_tx_end_s)    
+                 ? (eff_sec - (uint32_t)s_last_tx_end_s)    
+                 : (eff_sec + 86400UL - (uint32_t)s_last_tx_end_s);    
+      if (d < t->interval_sec) return false;
+    }
+    // Для синхронных мод (FT8/FT4/WSPR) привязываем S-интервал к сетке слотов UTC с упреждением lead
+    if (t->mode == MODE_WSPR) {
+      uint16_t m_eff = (uint16_t)(eff_sec / 60UL);
+      if ((m_eff % 2u) != 0u || (eff_sec % 60UL) > 1u) return false;
+      slot_sec = (uint32_t)m_eff * 60UL;
+    } else if (t->mode == MODE_FT8) {
+      if (t->param == 4u) {
+        // FT4: слоты каждые 7.5 с (:00, :07.5, :15, :22.5, :30, :37.5, :45, :52.5)
+        uint32_t s15 = eff_sec % 15UL;
+        if (s15 != 0UL && s15 != 7UL && s15 != 8UL) return false;
+        slot_sec = (eff_sec - s15) + ((s15 >= 7UL) ? 7UL : 0UL);
+      } else {
+        // FT8 / JS8: слоты каждые 15 с (:00, :15, :30, :45)
+        uint32_t s15 = eff_sec % 15UL;
+        if (s15 > 2UL) return false;
+        slot_sec = eff_sec - s15;
+      }
+    }
+    if (out_slot_sec) *out_slot_sec = slot_sec;
+    return true;
   }    
     
-  // Режим «ленивый маяк»: сетка минут от начала окна    
-  uint16_t now_min = (uint16_t)(now_sec / 60);    
+  // Режим «ленивый маяк»: сетка минут от начала окна (с упреждением lead для FT8/WSPR)
+  uint16_t now_min = (uint16_t)(eff_sec / 60UL);    
   uint16_t s = (uint16_t)t->start_hour * 60 + t->start_min;    
   uint16_t off = (now_min >= s) ? (now_min - s) : (now_min + 1440 - s);    
-  if (t->interval_min == 0) return (off == 0);   // разовая — ровно в start    
-  return (off % t->interval_min) == 0;    
+  if (t->interval_min == 0) {
+    if (off != 0) return false;
+  } else {
+    if ((off % t->interval_min) != 0) return false;
+  }
+  if (t->mode == MODE_WSPR && (now_min % 2u) != 0u) return false; // WSPR только по чётным минутам UTC
+  if (out_slot_sec) *out_slot_sec = (uint32_t)now_min * 60UL;
+  return true;
 }    
   
 // ----------------------------------------------------------------------------  
@@ -112,19 +158,21 @@ int8_t scheduler_check() {
     if (t->days != 0 && !(t->days & (1 << wd))) continue;  
   
     if (!in_window(t, now_min)) continue;    
-    if (!due_now(t, now_sec))   continue;
+  
+    uint32_t slot_sec = 0;
+    if (!due_now(t, now_sec, &slot_sec)) continue;
   
     // Защита от повторного входа между due_now и фактическим стартом TX    
     // (is_transmitting ещё не выставлен).    
+    uint16_t fire_min = (uint16_t)(slot_sec / 60UL);
     if (t->interval_sec > 0) {    
-      // S-режим: дедупликация по секунде — пауза может истечь    
-      // в той же минуте, что и предыдущее срабатывание    
-      if (s_last_fired_sec[i] == (int32_t)now_sec) continue;    
-      s_last_fired_sec[i] = (int32_t)now_sec;    
+      // S-режим: дедупликация по нормализованному началу слота UTC (slot_sec)
+      if (s_last_fired_sec[i] == (int32_t)slot_sec) continue;    
+      s_last_fired_sec[i] = (int32_t)slot_sec;    
     } else {    
-      // Сетка: одна минута — одно срабатывание    
-      if (s_last_fired[i] == (int16_t)now_min) continue;    
-      s_last_fired[i] = (int16_t)now_min;    
+      // Сетка: запоминаем целевую минуту слота (fire_min), чтобы старт в :57 не дублировался в :00
+      if (s_last_fired[i] == (int16_t)fire_min) continue;    
+      s_last_fired[i] = (int16_t)fire_min;    
     }    
     
     return (int8_t)i; 
