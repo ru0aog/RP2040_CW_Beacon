@@ -124,28 +124,35 @@ static uint8_t s_precache_idx = 0;
 static void vfo_precache_schedule_tick(void) {
   if (vfo_active_backend() != VFO_BACKEND_DDS || millis() < 3000) return;
   if (s_precache_idx >= MAX_SCHEDULE_TASKS) return;
-  TaskItem* t = &scheduler_tasks()[s_precache_idx++];
-  if (!t->active || t->freq_hz == 0) return;
-  if (t->mode != MODE_FT8 && t->mode != MODE_WSPR && t->mode != MODE_CW) return;
+  bool boosted = false;
+  while (s_precache_idx < MAX_SCHEDULE_TASKS) {
+    uint8_t idx = s_precache_idx++;
+    TaskItem* t = &scheduler_tasks()[idx];
+    if (!t->active || t->freq_hz == 0) continue;
+    if (t->mode != MODE_FT8 && t->mode != MODE_WSPR && t->mode != MODE_CW) continue;
 
-  uint64_t step_mHz = 0;
-  int64_t  off_mHz  = 0;
-  uint8_t  ntones   = 1;
-  if (t->mode == MODE_WSPR) {
-    step_mHz = 1465ULL; off_mHz = -2197LL; ntones = 4;
-  } else if (t->mode == MODE_FT8) {
-    if (t->param == 4u) { step_mHz = 20833ULL; off_mHz = -31250LL; ntones = 4; }
-    else                { step_mHz = 6250ULL;  off_mHz = -21875LL; ntones = 8; }
+    uint64_t step_mHz = 0;
+    int64_t  off_mHz  = 0;
+    uint8_t  ntones   = 1;
+    if (t->mode == MODE_WSPR) {
+      step_mHz = 1465ULL; off_mHz = -2197LL; ntones = 4;
+    } else if (t->mode == MODE_FT8) {
+      if (t->param == 4u) { step_mHz = 20833ULL; off_mHz = -31250LL; ntones = 4; }
+      else                { step_mHz = 6250ULL;  off_mHz = -21875LL; ntones = 8; }
+    }
+    uint64_t base_mHz = (uint64_t)t->freq_hz * 1000ULL + off_mHz;
+    bool allow_snap = (t->mode == MODE_CW);
+    if (!vfo_dds_grid_is_cached(base_mHz, step_mHz, ntones, allow_snap)) {
+      if (!boosted) {
+        vfo_dds_set_idle_clock(false);
+        boosted = true;
+      }
+      Serial.printf("[VFO] предрасчёт сетки TASK_%02u (%lu Гц)...\n",
+                    (unsigned)idx, (unsigned long)t->freq_hz);
+      vfo_dds_precache_grid(base_mHz, step_mHz, ntones, allow_snap);
+    }
   }
-  uint64_t base_mHz = (uint64_t)t->freq_hz * 1000ULL + off_mHz;
-  bool allow_snap = (t->mode == MODE_CW);
-  if (!vfo_dds_grid_is_cached(base_mHz, step_mHz, ntones, allow_snap)) {
-    Serial.printf("[VFO] предрасчёт сетки TASK_%02u (%lu Гц)...\n",
-                  (unsigned)(s_precache_idx - 1u), (unsigned long)t->freq_hz);
-    vfo_dds_set_idle_clock(false);
-    vfo_dds_precache_grid(base_mHz, step_mHz, ntones, allow_snap);
-    vfo_dds_set_idle_clock(true);
-  }
+  if (boosted) vfo_dds_set_idle_clock(true);
 }
 
 // ============================================================================  
