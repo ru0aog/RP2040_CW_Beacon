@@ -984,7 +984,7 @@ static void serial_cmd_exec(char* cmd) {
   for (char* p = cmd; *p && *p != ' '; p++) *p = toupper(*p);
   if (!*cmd) return;    
   if (g_cmd_io != &Serial && debug_flag && Serial) {
-    if (!strncmp(cmd, "+CONNECTING", 11) || !strcmp(cmd, "CONNECTED")) {
+    if (strstr(cmd, "CONNECTING<<") != nullptr || !strcmp(cmd, "CONNECTED")) {
       Serial.println(F("[BT] Смартфон подключился"));
       return; // служебное сообщение самого JDY-33 — не передаём в парсер команд
     }

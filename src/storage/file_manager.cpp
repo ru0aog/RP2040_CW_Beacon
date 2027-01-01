@@ -101,9 +101,14 @@ static volatile uint32_t s_pic_pool_lba  = 0;
 static volatile uint8_t  s_pic_pool_slot = 0;
 static volatile uint32_t s_pic_last_ms   = 0;
 
+void fm_pic_touch(void) {
+  uint32_t now = millis();
+  s_pic_last_ms = now ? now : 1u;
+}
+
 bool fm_pic_busy(void) {
   return s_pic_pend_flag || (s_pic_cur_sec >= 0) ||
-         (s_pic_last_ms != 0 && (uint32_t)(millis() - s_pic_last_ms) < 1500u);
+         (s_pic_last_ms != 0 && (uint32_t)(millis() - s_pic_last_ms) < 2500u);
 }
   
 // RAM: boot + dir + SET + TX + DEVICES (~19 КБ). FAT/README/SHEM/LOG — синтез.  

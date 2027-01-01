@@ -369,7 +369,7 @@ static bool cdc_write_chunked(const uint8_t* data, uint32_t len) {
             return false;
         }
         if (off < len) {
-            delay(is_usb ? 1 : 3);
+            delay(is_usb ? 1 : 10);
         }
     }
     return true;
@@ -537,6 +537,7 @@ void gui_cmd_gpic(char* arg) {
         return;
     }
     uint8_t slot = 0; // пользовательский слот PIC_00.BMP для записи
+    fm_pic_touch();   // блокируем запуск задач расписания и тикер OLED на время сессии GPIC
 
     if (op == 'E') {
         if (rt.state == ST_TX_ACTIVE) {
@@ -634,10 +635,11 @@ void gui_cmd_gpic(char* arg) {
             }
         }
 
+        bool is_bt = (g_cmd_io != &Serial);
         char b64[132];
         g_cmd_io->printf("<<PIC_SEC %d>>\r\n", sec);
         g_cmd_io->flush();
-        delay(2);
+        delay(is_bt ? 10 : 2);
         for (uint32_t off = 0; off < FS_SECTOR_SIZE; off += 96u) {
             uint32_t chunk = FS_SECTOR_SIZE - off;
             if (chunk > 96u) chunk = 96u;
@@ -645,8 +647,9 @@ void gui_cmd_gpic(char* arg) {
             g_cmd_io->println(b64);
             TinyUSBDevice.task();
             wd_report(WD_CH_MAIN_LOOP);
-            delay(1);
+            delay(is_bt ? 14 : 1);
         }
+        g_cmd_io->flush();
         g_cmd_io->println(F("<<PIC_SEC_END>>"));
     } else {
         g_cmd_io->println(F("ERR GPIC: use W|R|I"));

@@ -171,7 +171,7 @@ static void st_idle() {
   //    со СТАРЫМИ параметрами до того, как fm_update допарсит файл.    
   //    Дебаунс ~1 с, затем ST_CONFIG_UPDATE применит конфиг —    
   //    и только после этого задача пойдёт с новыми параметрами.    
-  if (!fm_save_inflight() && !rt.config_pending) {    
+  if (!fm_save_inflight() && !rt.config_pending && !fm_pic_busy()) {    
     // 0.5. Очередь пакетов KISS TNC (в режиме АПРС)
     if (sysmode_aprs_mode() && s_kiss_cnt > 0 && !rt.is_transmitting) {
       s_kiss_cur = s_kiss_q[s_kiss_tail];

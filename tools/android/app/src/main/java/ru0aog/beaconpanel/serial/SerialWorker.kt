@@ -58,6 +58,7 @@ class SerialWorker(private val context: Context) {
     @Volatile private var wantStop = false
     @Volatile private var rawTransferActive = false
     @Volatile private var aprsHold = false
+    @Volatile private var lastRxMs = 0L
 
     private val rawLineQueue = kotlinx.coroutines.channels.Channel<String>(
         kotlinx.coroutines.channels.Channel.UNLIMITED
@@ -288,36 +289,59 @@ class SerialWorker(private val context: Context) {
 
             val out = ByteArrayOutputStream()
             var targetFileSize = 245814 // дефолт 320x256 BMP
+            val lineTimeout = if (transport.value == Transport.BLUETOOTH) 5000L else 3000L
             var sec = 0
             while (out.size() < targetFileSize && sec < 234) {
-                var seenLine = ""
-                writeBytes("GPIC R $slot $sec\r\n".toByteArray(Charsets.UTF_8))
-                val hdr = waitRawLine(3000L) {
-                    seenLine = it
-                    it.contains("<<PIC_SEC $sec>>") || it.startsWith("ERR")
-                }
-                if (hdr == null || !hdr.contains("<<PIC_SEC $sec>>")) {
-                    val info = if (seenLine.isNotEmpty()) "ответ: '$seenLine'" else "таймаут"
-                    return@withContext Result.failure(IllegalStateException("Сектор $sec: $info"))
-                }
+                var secBytes: ByteArray? = null
+                var lastErr = "таймаут"
+                for (attempt in 1..3) {
+                    if (attempt > 1) {
+                        delay(250)
+                        clearRawQueue()
+                    }
+                    var seenLine = ""
+                    writeBytes("GPIC R $slot $sec\r\n".toByteArray(Charsets.UTF_8))
+                    val hdr = waitRawLine(lineTimeout) {
+                        seenLine = it
+                        it.contains("<<PIC_SEC $sec>>") || it.startsWith("ERR")
+                    }
+                    if (hdr == null || !hdr.contains("<<PIC_SEC $sec>>")) {
+                        lastErr = if (seenLine.isNotEmpty()) "ответ: '$seenLine'" else "таймаут"
+                        continue
+                    }
 
-                val secBuf = ByteArrayOutputStream(4096)
-                while (true) {
-                    val ln = waitRawLine(3000L) { true }
-                        ?: return@withContext Result.failure(IllegalStateException("Таймаут чтения сектора $sec"))
-                    if (ln.contains("<<PIC_SEC_END>>")) break
-                    val clean = ln.trim()
-                    if (clean.isNotEmpty() && !clean.startsWith("[")) {
-                        secBuf.write(Base64.decode(clean, Base64.DEFAULT))
+                    val secBuf = ByteArrayOutputStream(4096)
+                    var secOk = true
+                    while (true) {
+                        val ln = waitRawLine(lineTimeout) { true }
+                        if (ln == null) {
+                            lastErr = "таймаут чтения сектора $sec"
+                            secOk = false
+                            break
+                        }
+                        if (ln.contains("<<PIC_SEC_END>>")) break
+                        val clean = ln.trim()
+                        if (clean.isNotEmpty() && !clean.startsWith("[")) {
+                            try {
+                                secBuf.write(Base64.decode(clean, Base64.DEFAULT))
+                            } catch (_: Exception) {}
+                        }
+                    }
+                    if (secOk && secBuf.size() == 4096) {
+                        secBytes = secBuf.toByteArray()
+                        break
+                    } else if (secOk) {
+                        lastErr = "неполный сектор $sec (${secBuf.size()}/4096 Б)"
                     }
                 }
-                val secBytes = secBuf.toByteArray()
-                out.write(secBytes)
+                val finalBytes = secBytes
+                    ?: return@withContext Result.failure(IllegalStateException("Сектор $sec: $lastErr"))
+                out.write(finalBytes)
 
-                if (sec == 0 && secBytes.size >= 54 &&
-                    secBytes[0] == 'B'.code.toByte() && secBytes[1] == 'M'.code.toByte()
+                if (sec == 0 && finalBytes.size >= 54 &&
+                    finalBytes[0] == 'B'.code.toByte() && finalBytes[1] == 'M'.code.toByte()
                 ) {
-                    val fsz = ByteBuffer.wrap(secBytes, 2, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                    val fsz = ByteBuffer.wrap(finalBytes, 2, 4).order(ByteOrder.LITTLE_ENDIAN).int
                     if (fsz in 1024..958464) targetFileSize = fsz
                 }
                 sec++
@@ -453,6 +477,7 @@ class SerialWorker(private val context: Context) {
             p.dtr = true
             p.rts = true
             port = p
+            lastRxMs = System.currentTimeMillis()
             startUsbIo(p)
             true
         } catch (e: Exception) {
@@ -473,6 +498,7 @@ class SerialWorker(private val context: Context) {
             sock.connect()
             btSocket = sock
             portName.value = dev.name?.takeIf { it.isNotBlank() } ?: mac
+            lastRxMs = System.currentTimeMillis()
             startBtIo(sock.inputStream)
             true
         } catch (e: Exception) {
@@ -485,6 +511,7 @@ class SerialWorker(private val context: Context) {
     private val rxBuf = ByteArrayOutputStream()
 
     private fun onBytesReceived(data: ByteArray, len: Int) {
+        lastRxMs = System.currentTimeMillis()
         synchronized(rxBuf) {
             rxBuf.write(data, 0, len)
             val bytes = rxBuf.toByteArray()
@@ -565,7 +592,15 @@ class SerialWorker(private val context: Context) {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
             while (isActive && link.value == Link.CONNECTED) {
-                if (!rawTransferActive) send(Protocol.CMD_PING)
+                if (!rawTransferActive) {
+                    val silentMs = System.currentTimeMillis() - lastRxMs
+                    if (lastRxMs > 0L && silentMs > 16000L) {
+                        Log.w(TAG, "link timeout (${silentMs} ms) -> reconnect")
+                        link.value = Link.DISCONNECTED
+                        break
+                    }
+                    send(Protocol.CMD_PING)
+                }
                 delay(Protocol.HEARTBEAT_MS)
             }
         }

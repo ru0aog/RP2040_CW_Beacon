@@ -78,11 +78,14 @@ void gui_status_poll(void) {
     s_rep_wait = 0xFFFFFFFFUL;
   
     uint32_t now = to_ms_since_boot(get_absolute_time());      
-    // Событийный репорт: s_idx сменился — шлём сразу, иначе быстрые  
-    // моды (RTTY ~154 мс/код) теряют символы между периодами 200 мс.  
+    bool is_bt = (g_cmd_io != &Serial);
+    static uint32_t s_bt_min_ms = 0;
     if (s_idx != s_rep_idx) {  
+        // По Bluetooth ограничиваем поток [ST] не чаще 1 раза в 450 мс, чтобы не переполнять JDY-33
+        if (is_bt && (int32_t)(now - s_bt_min_ms) < 0) return;
+        s_bt_min_ms = now + 450u;
         s_rep_idx = s_idx;  
-        s_next_ms = now + 2000u;              // при неизменном символе — не чаще 1 раза в 2 с
+        s_next_ms = now + 2000u;
     } else {  
         if ((int32_t)(now - s_next_ms) < 0) return;      
         s_next_ms = now + 2000u;      
