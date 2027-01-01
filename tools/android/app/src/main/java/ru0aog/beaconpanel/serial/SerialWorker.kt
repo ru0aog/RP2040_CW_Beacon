@@ -223,39 +223,50 @@ class SerialWorker(private val context: Context) {
             var lastErr = ""
             for (sec in 0 until totalSecs) {
                 var secOk = false
-                for (attempt in 1..4) {
+                for (attempt in 1..5) {
                     if (attempt > 1) {
-                        delay(200)
+                        delay(350)
+                        // Если BT-сокет переподключается — ждём восстановления до 5 секунд
+                        var waitMs = 0
+                        while (!isPortOpen() && waitMs < 5000) {
+                            delay(250)
+                            waitMs += 250
+                        }
                         clearRawQueue()
                     }
-                    var seenLine = ""
-                    writeBytes("GPIC W $slot $sec\r\n".toByteArray(Charsets.UTF_8))
-                    val ready = waitRawLine(3000L) {
-                        seenLine = it
-                        it.contains("READY_SEC") || it.startsWith("ERR")
-                    }
-                    if (ready == null || !ready.contains("READY_SEC")) {
-                        lastErr = if (seenLine.isNotEmpty()) "ответ: '$seenLine'" else "таймаут (порт молчит)"
-                        continue
-                    }
+                    try {
+                        var seenLine = ""
+                        writeBytes("GPIC W $slot $sec\r\n".toByteArray(Charsets.UTF_8))
+                        val stepTimeout = if (isBt) 5000L else 3000L
+                        val ready = waitRawLine(stepTimeout) {
+                            seenLine = it
+                            it.contains("READY_SEC") || it.startsWith("ERR")
+                        }
+                        if (ready == null || !ready.contains("READY_SEC")) {
+                            lastErr = if (seenLine.isNotEmpty()) "ответ: '$seenLine'" else "таймаут (порт молчит)"
+                            continue
+                        }
 
-                    val secOffset = sec * 4096
-                    var off = 0
-                    while (off < 4096) {
-                        val chunkLen = minOf(64, 4096 - off)
-                        val b64Line = Base64.encodeToString(padded, secOffset + off, chunkLen, Base64.NO_WRAP) + "\r\n"
-                        writeBytes(b64Line.toByteArray(Charsets.UTF_8))
-                        off += chunkLen
-                        delay(if (isBt) 8 else 3)
-                    }
-                    writeBytes("<<PIC_W_END>>\r\n".toByteArray(Charsets.UTF_8))
+                        val secOffset = sec * 4096
+                        var off = 0
+                        while (off < 4096) {
+                            val chunkLen = minOf(64, 4096 - off)
+                            val b64Line = Base64.encodeToString(padded, secOffset + off, chunkLen, Base64.NO_WRAP) + "\r\n"
+                            writeBytes(b64Line.toByteArray(Charsets.UTF_8))
+                            off += chunkLen
+                            delay(if (isBt) 16 else 3)
+                        }
+                        writeBytes("<<PIC_W_END>>\r\n".toByteArray(Charsets.UTF_8))
 
-                    val ack = waitRawLine(3500L) { it.contains("OK_SEC $sec") || it.contains("ERR_SEC") }
-                    if (ack != null && ack.contains("OK_SEC $sec")) {
-                        secOk = true
-                        break
+                        val ack = waitRawLine(stepTimeout) { it.contains("OK_SEC $sec") || it.contains("ERR_SEC") }
+                        if (ack != null && ack.contains("OK_SEC $sec")) {
+                            secOk = true
+                            break
+                        }
+                        lastErr = ack ?: "нет OK_SEC"
+                    } catch (e: Exception) {
+                        lastErr = e.message ?: "сбой записи"
                     }
-                    lastErr = ack ?: "нет OK_SEC"
                 }
                 if (!secOk) {
                     return@withContext Result.failure(IllegalStateException("Сектор $sec/$totalSecs: $lastErr"))

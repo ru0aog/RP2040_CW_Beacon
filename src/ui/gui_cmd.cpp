@@ -575,6 +575,8 @@ void gui_cmd_gpic(char* arg) {
         while (!done) {
             TinyUSBDevice.task();
             wd_report(WD_CH_MAIN_LOOP);
+            wd_service();
+            fm_pic_touch();
             while (g_cmd_io->available() > 0) {
                 int c = g_cmd_io->read();
                 if (c < 0) break;
@@ -595,21 +597,28 @@ void gui_cmd_gpic(char* arg) {
                     line[lpos++] = ch;
                 }
             }
-            if (!done && (uint32_t)(millis() - t0) > 3500u) {
+            if (!done && (uint32_t)(millis() - t0) > 5000u) {
                 g_cmd_io->printf("ERR_SEC %d timeout (%lu/4096)\r\n", sec, (unsigned long)got);
+                g_cmd_io->flush();
                 return;
             }
         }
 
         if (got != FS_SECTOR_SIZE) {
             g_cmd_io->printf("ERR_SEC %d len=%lu\r\n", sec, (unsigned long)got);
+            g_cmd_io->flush();
             return;
         }
+        wd_report(WD_CH_MAIN_LOOP);
+        wd_service();
         if (flash_pic_write_sector(slot, (uint16_t)sec, buf)) {
             if (sec == 0) fm_refresh_pic_sizes();
+            fm_pic_touch();
             g_cmd_io->printf("OK_SEC %d\r\n", sec);
+            g_cmd_io->flush();
         } else {
             g_cmd_io->printf("ERR_SEC %d flash\r\n", sec);
+            g_cmd_io->flush();
         }
     }
 
