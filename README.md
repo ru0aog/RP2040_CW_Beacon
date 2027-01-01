@@ -122,7 +122,7 @@
 - **Команда Fldigi (David Freese W1HKJ и соавторы)** — за эталонные таблицы varicode, полиномы FEC и параметры модуляции PSK, RTTY, Olivia, Contestia, MFSK, THOR, DominoEX, FSQ, IFKP и коды RSID (`rsid_defs.cxx`).
 - **Команда QSSTV (Johan Maes ON4QZ)** — за эталонные спецификации VIS-кодов и таймингов стандартов SSTV (`sstvparam.cpp`).
 - **Андрей UZ7HO** — за пакетные модемы SoundModem / High-Speed SoundModem, использованные при проверке режимов AX.25 (AFSK 300..2400, FSK G3RUH 4800 и Differential Manchester 1200..3600).
-- **Александр RW2D, Ильсур RN4R, Евгений R1AIT** — за тестирование режимов, особенно CW.
+- **Александр RW2D, Ильсур RN4R, Евгений R1AIT** — за тестирование режимов, особенно CW и Feld Hell.
 
 ---
 
