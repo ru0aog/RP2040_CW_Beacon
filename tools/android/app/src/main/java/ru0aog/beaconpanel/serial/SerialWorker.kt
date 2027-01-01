@@ -181,14 +181,18 @@ class SerialWorker(private val context: Context) {
         if (rawTransferActive || !isPortOpen()) return
         scope.launch(writeDispatcher) {
             if (rawTransferActive || !isPortOpen()) return@launch
+            rawTransferActive = true
+            val stepDelay = if (transport.value == Transport.BLUETOOTH) 35L else 15L
             try {
                 for (c in cmds) {
-                    if (rawTransferActive || !isPortOpen()) return@launch
+                    if (!isPortOpen()) return@launch
                     writeBytes((c + "\r\n").toByteArray(Charsets.UTF_8))
-                    delay(15)
+                    delay(stepDelay)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "sendLines failed: ${e.message}")
+            } finally {
+                rawTransferActive = false
             }
         }
     }

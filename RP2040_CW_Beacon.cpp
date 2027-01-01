@@ -106,6 +106,10 @@ bool kiss_enqueue_frame(const uint8_t* frame, uint16_t len) {
 void kiss_clear_queue(void) {
   s_kiss_head = s_kiss_tail = s_kiss_cnt = 0;
 }
+
+uint8_t kiss_queue_count(void) {
+  return s_kiss_cnt;
+}
   
 // Колбэки TinyUSB: хост подключил/отключил шину.    
 // Без них rt.usb_connected всегда false → power_sleep_allowed()    

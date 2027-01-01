@@ -1281,10 +1281,18 @@ static void feed_cmd_char(char c) {
     return;
   }
 
-  static uint8_t s_upload_mode = 0; // 0 = нет, 1 = TX.TXT, 2 = SET.TXT
+  static uint8_t  s_upload_mode = 0; // 0 = нет, 1 = TX.TXT, 2 = SET.TXT
+  static uint32_t s_upload_t0   = 0;
   uint8_t* const s_upload_buf = (uint8_t*)g_txt_work_buf;
   const uint16_t s_upload_cap = 4076u;
   static uint16_t s_upload_len = 0;
+
+  if (s_upload_mode != 0 && (uint32_t)(millis() - s_upload_t0) > 3000u) {
+    s_upload_mode = 0;
+    s_upload_len = 0;
+    s_len = 0;
+  }
+  if (s_upload_mode != 0) s_upload_t0 = millis();
 
   if (c == '\r' || c == '\n') {
     if (s_upload_mode != 0) {
@@ -1295,12 +1303,18 @@ static void feed_cmd_char(char c) {
       }
       if (s_upload_mode == 1 && !strcmp(s_line, "<<TX_END>>")) {
         s_upload_mode = 0;
+        if (g_cmd_io != &Serial && debug_flag && Serial) {
+          Serial.printf("[BT RX] GTXWRITE (%u B)\r\n", (unsigned)s_upload_len);
+        }
         gui_cmd_gtxwrite_commit(s_upload_buf, s_upload_len);
         s_upload_len = 0;
         return;
       }
       if (s_upload_mode == 2 && !strcmp(s_line, "<<SET_END>>")) {
         s_upload_mode = 0;
+        if (g_cmd_io != &Serial && debug_flag && Serial) {
+          Serial.printf("[BT RX] GSETWRITE (%u B)\r\n", (unsigned)s_upload_len);
+        }
         gui_cmd_gsetwrite_commit(s_upload_buf, s_upload_len);
         s_upload_len = 0;
         return;
@@ -1320,6 +1334,7 @@ static void feed_cmd_char(char c) {
       while (*p == ' ') p++;
       if (!strcasecmp(p, "GTXWRITE")) {
         s_upload_mode = 1;
+        s_upload_t0 = millis();
         s_upload_len = 0;
         s_len = 0;
         g_cmd_io->println(F("READY GTXWRITE (send lines until <<TX_END>>)"));
@@ -1327,6 +1342,7 @@ static void feed_cmd_char(char c) {
       }
       if (!strcasecmp(p, "GSETWRITE")) {
         s_upload_mode = 2;
+        s_upload_t0 = millis();
         s_upload_len = 0;
         s_len = 0;
         g_cmd_io->println(F("READY GSETWRITE (send lines until <<SET_END>>)"));

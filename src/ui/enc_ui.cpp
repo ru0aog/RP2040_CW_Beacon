@@ -27,6 +27,7 @@ extern HwConfig      hw_cfg;
 extern TxConfig      tx_cfg;
 extern void          beacon_manual_run_task(uint8_t idx); // хелпер в RP2040_CW_Beacon.cpp
 extern void          oled_get_tx_marquee(char* out_utf8, size_t out_len);
+extern uint8_t       kiss_queue_count(void);
 
 // ----------------------------------------------------------------------------
 // Квадратурный декодер энкодера (ISR по CHANGE на A и B)
@@ -418,6 +419,17 @@ static void handle_rotate(int32_t steps) {
   if (steps == 0 || s_locked) return;
 
   if (s_screen == UI_NORMAL) {
+    if (sysmode_aprs_mode()) {
+      // Переключение стандартных каналов APRS вращением энкодера: КВ 30м (300 бод) <-> УКВ 2м (1200 бод) <-> МКС (1200 бод)
+      static const uint32_t kAprsFreqs[3] = { 10147600UL, 144800000UL, 145825000UL };
+      static const uint16_t kAprsBauds[3] = { 300u,       1200u,       1200u };
+      int cur = 0;
+      for (int i = 0; i < 3; i++) if (kAprsFreqs[i] == hw_cfg.aprs_freq_hz) cur = i;
+      int nxt = wrap_idx(cur, (int)steps, 3);
+      hw_cfg.aprs_freq_hz = kAprsFreqs[nxt];
+      hw_cfg.aprs_baud    = kAprsBauds[nxt];
+      return;
+    }
     if (!keyer_cw_tx_mode()) {
       uint8_t tlist[MAX_SCHEDULE_TASKS];
       uint8_t total = (uint8_t)(3 + bcn_collect_tasks(tlist));
@@ -697,8 +709,17 @@ void enc_ui_init(void) {
 
 void enc_ui_poll(void) {
   uint32_t now = millis();
+  static bool s_was_aprs = false;
+  bool is_aprs = sysmode_aprs_mode();
+  if (is_aprs && !s_was_aprs) {
+    s_screen = UI_NORMAL;
+    s_cursor_mode = false;
+    s_bcn_view = 0;
+    oled_notify_activity();
+  }
+  s_was_aprs = is_aprs;
   if (!keyer_cw_tx_mode() && (s_screen == UI_CW_LIST || s_screen == UI_CW_EDIT)) s_screen = UI_NORMAL;
-  if (keyer_cw_tx_mode() && s_screen >= UI_BCN_ROOT) s_screen = UI_NORMAL;
+  if ((keyer_cw_tx_mode() || is_aprs) && s_screen >= UI_BCN_ROOT) s_screen = UI_NORMAL;
 
   int32_t steps = 0;
   noInterrupts(); steps = s_enc_steps; s_enc_steps = 0; interrupts();
@@ -764,7 +785,7 @@ bool enc_ui_owns_oled(void) {
 
 bool enc_ui_is_big_freq(void) {
   if (s_locked) return true;
-  if (s_screen == UI_NORMAL) return (keyer_cw_tx_mode() || s_bcn_view == 0);
+  if (s_screen == UI_NORMAL) return (keyer_cw_tx_mode() || sysmode_aprs_mode() || s_bcn_view == 0);
   return (s_screen == UI_CW_WPM_BIG) || (s_screen == UI_BCN_TASK_FREQ);
 }
 
@@ -777,6 +798,8 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big_txt, size_t big_
   if (s_locked) {
     if (keyer_cw_tx_mode()) {
       f = keyer_get_actual_freq_hz();
+    } else if (sysmode_aprs_mode()) {
+      f = hw_cfg.aprs_freq_hz ? hw_cfg.aprs_freq_hz : 10147600UL;
     } else {
       f = tx_seq_freq_hz();
       if (f == 0) f = scheduler_next_task_freq_hz();
@@ -799,6 +822,20 @@ void enc_ui_render_big_freq(char* line0, size_t len0, char* big_txt, size_t big_
   if (s_screen == UI_CW_WPM_BIG) {
     snprintf(line0, len0, " СКОРОСТЬ КЛЮЧА WPM");
     snprintf(big_txt, big_len, "   %2u   ", (unsigned)keyer_wpm());
+    return;
+  }
+
+  // Главный экран АПРС (KISS TNC): крупная частота + актуальные боды и статус TX/очереди
+  if (s_screen == UI_NORMAL && sysmode_aprs_mode()) {
+    uint32_t af = hw_cfg.aprs_freq_hz ? hw_cfg.aprs_freq_hz : 10147600UL;
+    if (af > 256000000UL) af = 256000000UL;
+    uint16_t ab = hw_cfg.aprs_baud ? hw_cfg.aprs_baud : 300u;
+    bool active_tx = (rt.is_transmitting || rt.state == ST_TX_PREPARE || rt.state == ST_TX_ACTIVE);
+    snprintf(line0, len0, "АПРС %4uб %s Q:%u",
+             (unsigned)ab,
+             active_tx ? "TX" : "ОЖ",
+             (unsigned)kiss_queue_count());
+    snprintf(big_txt, big_len, "%8lu", (unsigned long)(af / 10UL));
     return;
   }
 

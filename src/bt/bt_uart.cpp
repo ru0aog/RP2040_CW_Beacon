@@ -73,15 +73,18 @@ void bt_uart_init(void) {
     if (s_uart0_opened) { Serial1.end(); s_uart0_opened = false; }
     Serial1.setRX((pin_size_t)rx);
     Serial1.setTX((pin_size_t)tx);
+    Serial1.setFIFOSize(1024);
     port = &Serial1;
     opened_flag = &s_uart0_opened;
   } else if (is_uart1_rx(rx) && is_uart1_tx(tx)) {
     if (s_uart1_opened) { Serial2.end(); s_uart1_opened = false; }
     Serial2.setRX((pin_size_t)rx);
     Serial2.setTX((pin_size_t)tx);
+    Serial2.setFIFOSize(1024);
     port = &Serial2;
     opened_flag = &s_uart1_opened;
-  } else {
+  }
+  else {
     Serial.printf("[BT] ошибка: пара RX=GP%d TX=GP%d не принадлежит одному аппаратному UART\r\n",
                   (int)rx, (int)tx);
     return;
