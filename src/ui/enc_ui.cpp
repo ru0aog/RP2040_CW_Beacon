@@ -682,10 +682,12 @@ void enc_ui_init(void) {
 
   if (hw_cfg.pin_enc_a >= 0 && hw_cfg.pin_enc_b >= 0 && hw_cfg.pin_enc_a != hw_cfg.pin_enc_b) {
     s_pin_a = hw_cfg.pin_enc_a; s_pin_b = hw_cfg.pin_enc_b;
-    pinMode(s_pin_a, INPUT_PULLUP); pinMode(s_pin_b, INPUT_PULLUP);
-    s_ab_prev = ((uint8_t)(digitalRead(s_pin_a) == LOW) << 1) | (uint8_t)(digitalRead(s_pin_b) == LOW);
     attachInterrupt(digitalPinToInterrupt(s_pin_a), enc_isr, CHANGE);
     attachInterrupt(digitalPinToInterrupt(s_pin_b), enc_isr, CHANGE);
+    // В arduino-pico attachInterrupt() сбрасывает pad-контроллер GPIO, поэтому INPUT_PULLUP ставим ПОСЛЕ него
+    pinMode(s_pin_a, INPUT_PULLUP);
+    pinMode(s_pin_b, INPUT_PULLUP);
+    s_ab_prev = ((uint8_t)(digitalRead(s_pin_a) == LOW) << 1) | (uint8_t)(digitalRead(s_pin_b) == LOW);
   }
   if (hw_cfg.pin_enc_btn >= 0) {
     s_pin_btn = hw_cfg.pin_enc_btn;

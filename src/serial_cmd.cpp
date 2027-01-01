@@ -983,6 +983,27 @@ static void serial_cmd_exec(char* cmd) {
   while (*cmd == ' ') cmd++;    
   for (char* p = cmd; *p && *p != ' '; p++) *p = toupper(*p);
   if (!*cmd) return;    
+  if (g_cmd_io != &Serial && debug_flag && Serial) {
+    if (!strncmp(cmd, "+CONNECTING", 11) || !strcmp(cmd, "CONNECTED")) {
+      Serial.println(F("[BT] Смартфон подключился"));
+      return; // служебное сообщение самого JDY-33 — не передаём в парсер команд
+    }
+    if (!strncmp(cmd, "+DISC", 5) || !strcmp(cmd, "DISCONNECTED")) {
+      Serial.println(F("[BT] Смартфон отключился"));
+      return;
+    }
+    // Фильтруем фоновый периодический опрос приложения (PING, TIME, GGPS, STMON, GREV, GFREQ, SYSMODE без аргументов)
+    bool is_poll = (!strcmp(cmd, "PING") ||
+                    !strcmp(cmd, "TIME") ||
+                    !strcmp(cmd, "GGPS") ||
+                    !strcmp(cmd, "GREV") ||
+                    !strcmp(cmd, "GFREQ") ||
+                    !strcmp(cmd, "SYSMODE") ||
+                    !strncmp(cmd, "STMON", 5));
+    if (!is_poll) {
+      Serial.printf("[BT RX] %s\r\n", cmd);
+    }
+  }
   if (!strncmp(cmd, "BTAT", 4) && (cmd[4] == ' ' || cmd[4] == 0)) {
     const char* a = cmd + 4;
     while (*a == ' ') a++;
