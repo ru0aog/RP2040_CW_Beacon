@@ -248,10 +248,12 @@ void board_full_scan() {
   for (uint8_t i = 0; i < SCAN_PAIRS_COUNT; i++) {  
     uint8_t bus = SCAN_PAIRS[i][0];
     uint8_t sda = SCAN_PAIRS[i][1], scl = SCAN_PAIRS[i][2];
-    // Системные пины: LED (GP16/GP23) и heartbeat (GP25) — не сканировать
-    // никогда, иначе ломается LED и ловятся ложные устройства (DL-мусор)
-    if (sda == 16 || scl == 16 || sda == 23 || scl == 23 ||
-        sda == 25 || scl == 25) continue;
+    // Системные пины, назначенные под LED/RGB или heartbeat (GP25) — не сканировать,
+    // иначе ломается индикация. Если GP16/GP23 не заняты RGB/LED в SET.TXT — разрешаем скан I2C!
+    if (sda == 25 || scl == 25) continue;
+    if ((hw_cfg.pin_rgb == 16 || hw_cfg.pin_led == 16) && (sda == 16 || scl == 16)) continue;
+    if ((hw_cfg.pin_rgb == 23 || hw_cfg.pin_led == 23) && (sda == 23 || scl == 23)) continue;
+    if (pin_excluded(sda) || pin_excluded(scl)) continue;
     if (pin_excluded(sda) || pin_excluded(scl)) continue;
     uint8_t found[8]; uint8_t n;
     TwoWire* w = bus ? &Wire1 : &Wire;

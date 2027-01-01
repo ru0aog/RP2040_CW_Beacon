@@ -566,7 +566,7 @@ void fm_default_set_txt(uint8_t* buf, uint32_t* out_len) {
     "[KEY_FREQ]=14075000\r\n"
     "\r\n"
     ";=== 7. Система и AX.25 / APRS ===\r\n"
-    "[SCAN_EXCLUDE]=16,25\r\n"
+    "[SCAN_EXCLUDE]=\r\n"
     "[LOG_FORMAT]=0\r\n"
     "[DEBUG]=1\r\n"
     "; APRS_FREQ: частота АПРС / KISS TNC, Гц (10147600=КВ, 144800000=УКВ); APRS_BAUD: 300 или 1200\r\n"

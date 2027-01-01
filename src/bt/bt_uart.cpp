@@ -15,17 +15,29 @@ static bool is_uart0_rx(int8_t p) { return p == 1 || p == 13 || p == 17 || p == 
 static bool is_uart1_tx(int8_t p) { return p == 4 || p == 8  || p == 20 || p == 24; }
 static bool is_uart1_rx(int8_t p) { return p == 5 || p == 9  || p == 21 || p == 25; }
 
-static bool probe_at_ok(HardwareSerial* port, uint32_t baud) {
-  port->end();
+#include <Adafruit_TinyUSB.h>
+
+static bool s_bt_at_ok = false;
+
+static void bt_usb_delay_ms(uint32_t ms) {
+  uint32_t t0 = millis();
+  while ((uint32_t)(millis() - t0) < ms) {
+    TinyUSBDevice.task();
+  }
+}
+
+static bool probe_at_ok(HardwareSerial* port, uint32_t baud, bool need_end) {
+  if (need_end) port->end();
   port->begin(baud);
-  delay(40);
+  bt_usb_delay_ms(30);
   while (port->available()) port->read();
   port->print("AT\r\n");
   port->flush();
   uint32_t t0 = millis();
-  char buf[16] = {0};
+  char buf[24] = {0};
   uint8_t n = 0;
   while ((uint32_t)(millis() - t0) < 150u && n < sizeof(buf) - 1) {
+    TinyUSBDevice.task();
     if (port->available()) {
       buf[n++] = (char)port->read();
       buf[n] = 0;
@@ -36,7 +48,11 @@ static bool probe_at_ok(HardwareSerial* port, uint32_t baud) {
 }
 
 void bt_uart_init(void) {
+  static bool s_uart0_opened = false;
+  static bool s_uart1_opened = false;
+
   s_bt_ready = false;
+  s_bt_at_ok = false;
   s_bt_port = nullptr;
   s_bt_active = false;
   g_cmd_io = &Serial;
@@ -51,39 +67,58 @@ void bt_uart_init(void) {
     return;
   }
 
-  pinMode((pin_size_t)rx, INPUT_PULLUP); // защита от наводок на RX при отключённом JDY-33
-
   HardwareSerial* port = nullptr;
+  bool* opened_flag = nullptr;
   if (is_uart0_rx(rx) && is_uart0_tx(tx)) {
+    if (s_uart0_opened) { Serial1.end(); s_uart0_opened = false; }
     Serial1.setRX((pin_size_t)rx);
     Serial1.setTX((pin_size_t)tx);
     port = &Serial1;
+    opened_flag = &s_uart0_opened;
   } else if (is_uart1_rx(rx) && is_uart1_tx(tx)) {
+    if (s_uart1_opened) { Serial2.end(); s_uart1_opened = false; }
     Serial2.setRX((pin_size_t)rx);
     Serial2.setTX((pin_size_t)tx);
     port = &Serial2;
+    opened_flag = &s_uart1_opened;
   } else {
     Serial.printf("[BT] ошибка: пара RX=GP%d TX=GP%d не принадлежит одному аппаратному UART\r\n",
                   (int)rx, (int)tx);
     return;
   }
 
-  // Проверяем, настроен ли JDY-33 уже на 115200 бод; если отвечает на 9600 — переводим на 115200
-  if (!probe_at_ok(port, 115200UL)) {
-    if (probe_at_ok(port, 9600UL)) {
-      port->print("AT+BAUD8\r\n"); // 8 = 115200 бод в JDY-33
-      port->flush();
-      delay(150);
+  uint32_t active_baud = 115200UL;
+  if (probe_at_ok(port, 115200UL, false)) {
+    s_bt_at_ok = true;
+  } else if (probe_at_ok(port, 9600UL, true)) {
+    s_bt_at_ok = true;
+    port->print("AT+NAME=RP2040-Beacon\r\n");
+    port->flush();
+    bt_usb_delay_ms(60);
+    port->print("AT+NAMB=RP2040-Beacon-BLE\r\n");
+    port->flush();
+    bt_usb_delay_ms(60);
+    port->print("AT+BAUD8\r\n"); // 8 = 115200 бод в JDY-33
+    port->flush();
+    bt_usb_delay_ms(120);
+    // Проверяем, перешёл ли модуль на 115200; если нет — остаёмся на 9600
+    if (!probe_at_ok(port, 115200UL, true)) {
+      probe_at_ok(port, 9600UL, true);
+      active_baud = 9600UL;
     }
+  } else {
     port->end();
     port->begin(115200UL);
-    delay(30);
+    bt_usb_delay_ms(20);
   }
+  *opened_flag = true;
   while (port->available()) port->read();
 
   s_bt_port = port;
   s_bt_ready = true;
-  Serial.printf("[BT] JDY-33 UART готов: RX=GP%d TX=GP%d (115200 бод)\r\n", (int)rx, (int)tx);
+  Serial.printf("[BT] JDY-33 UART: RX=GP%d TX=GP%d (%lu бод, AT=%s)\r\n",
+                (int)rx, (int)tx, (unsigned long)active_baud,
+                s_bt_at_ok ? "ОК" : "нет ответа — проверьте TX/RX и +5В");
 }
 
 bool bt_uart_ready(void) {

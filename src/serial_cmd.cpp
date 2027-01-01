@@ -945,11 +945,50 @@ static void cmd_sysmode(const char* args) {
   }
 }
 
+// BTAT <AT-команда> — прямой проброс AT-команды в модуль JDY-33 (работает до подключения смартфона)
+static void cmd_btat(const char* args) {
+  Stream* bt = bt_uart_stream();
+  if (!bt) {
+    g_cmd_io->println(F("BTAT: модуль Bluetooth не инициализирован"));
+    return;
+  }
+  if (!args || !*args) {
+    g_cmd_io->println(F("Формат: BTAT <AT-команда> (напр. BTAT AT+VERSION)"));
+    return;
+  }
+  while (bt->available()) bt->read();
+  bt->print(args);
+  bt->print("\r\n");
+  bt->flush();
+
+  uint32_t t0 = millis();
+  bool got_any = false;
+  while ((uint32_t)(millis() - t0) < 300u) {
+    TinyUSBDevice.task();
+    while (bt->available()) {
+      char ch = (char)bt->read();
+      g_cmd_io->write((uint8_t)ch);
+      got_any = true;
+    }
+  }
+  if (!got_any) {
+    g_cmd_io->println(F("BTAT: нет ответа (смартфон уже подключён или модуль спит)"));
+  } else {
+    g_cmd_io->println();
+  }
+}
+
 static void serial_cmd_exec(char* cmd) {          
   // обрезка пробелов, верхний регистр    
   while (*cmd == ' ') cmd++;    
   for (char* p = cmd; *p && *p != ' '; p++) *p = toupper(*p);
   if (!*cmd) return;    
+  if (!strncmp(cmd, "BTAT", 4) && (cmd[4] == ' ' || cmd[4] == 0)) {
+    const char* a = cmd + 4;
+    while (*a == ' ') a++;
+    cmd_btat(a);
+    return;
+  }
   
   // Эхо команды с меткой времени: ЧЧ:ММ:СС>>КОМАНДА  
   {  
@@ -1149,6 +1188,9 @@ void serial_cmd_init() {
   g_cmd_io->printf("[СИСТЕМА] Ключ CW    : %s\r\n",
                    (hw_cfg.key_mode == 0) ? "выключен" :
                    (hw_cfg.pin_key_dit < 0 && hw_cfg.pin_key_dah < 0) ? "режим задан, ожидание пинов" : "активен");
+  g_cmd_io->printf("[СИСТЕМА] Bluetooth  : %s\r\n",
+                   (hw_cfg.pin_bt_rx < 0 || hw_cfg.pin_bt_tx < 0) ? "выключен" :
+                   bt_uart_ready() ? "UART активен (JDY-33)" : "ошибка пинов");
   g_cmd_io->println(F(" "));
   g_cmd_io->println();
   g_cmd_io->println(F("=========================================="));
