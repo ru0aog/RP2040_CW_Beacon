@@ -527,6 +527,8 @@ bool vfo_dds_tune_raw(uint8_t pin, const DdsPllConfig* pll) {
     // Прямая настройка clk_gpoutN без clock_configure():
     // исключает цикл «выкл -> глитч AUXSRC -> вкл» и преждевременный вывод на GP21
     gpio_set_function(pin, GPIO_FUNC_SIO);
+    gpio_set_drive_strength(pin, GPIO_DRIVE_STRENGTH_12MA);
+    gpio_set_slew_rate(pin, GPIO_SLEW_RATE_FAST);
     gpio_set_dir(pin, GPIO_OUT);
     gpio_put(pin, 0);
     hw_clear_bits(&clocks_hw->clk[dds_clk_idx].ctrl, CLOCKS_CLK_GPOUT0_CTRL_ENABLE_BITS);

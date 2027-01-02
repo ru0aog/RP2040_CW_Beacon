@@ -992,6 +992,8 @@ static bool vfo_pdds_init_mhz(uint64_t base_mHz,
     sm_config_set_wrap(&c, pdds_pio_offset + 0, pdds_pio_offset + 1);  
     sm_config_set_set_pins(&c, pin, 1);  
     pio_gpio_init(pdds_pio, pin);  
+    gpio_set_drive_strength(pin, GPIO_DRIVE_STRENGTH_12MA);
+    gpio_set_slew_rate(pin, GPIO_SLEW_RATE_FAST);
     pio_sm_set_consecutive_pindirs(pdds_pio, pdds_sm, pin, 1, true);  
     pio_sm_init(pdds_pio, pdds_sm, pdds_pio_offset, &c);  
     pio_sm_set_enabled(pdds_pio, pdds_sm, true);  

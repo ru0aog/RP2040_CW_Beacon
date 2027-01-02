@@ -44,6 +44,7 @@ static bool is_gpio_used_by_bus(int8_t pin) {
 
 static inline void set_sio_out(int8_t pin, bool high) {
   gpio_set_function((uint)pin, GPIO_FUNC_SIO);
+  gpio_set_drive_strength((uint)pin, GPIO_DRIVE_STRENGTH_12MA);
   gpio_set_dir((uint)pin, GPIO_OUT);
   gpio_put((uint)pin, high ? 1 : 0);
 }
